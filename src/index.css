@@ -1,0 +1,14 @@
+:root {
+  color-scheme: dark;
+}
+
+body {
+  margin: 0;
+  font-family: -apple-system, 'Segoe UI', system-ui, sans-serif;
+  background: #121212;
+  color: #eee;
+}
+
+.app-shell {
+  padding: 2rem;
+}
