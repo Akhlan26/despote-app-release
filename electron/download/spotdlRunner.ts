@@ -1,13 +1,79 @@
 import { spawn } from 'node:child_process'
 import fs from 'node:fs/promises'
 import path from 'node:path'
-import { getValidAccessToken } from '../auth/spotifyAuth'
+import { fetchFullTrack } from '../spotify/api'
 
 export const AUDIO_FORMAT = 'mp3'
 
 export interface SpotdlResult {
   audioPath: string
   lyricsPath: string | null
+}
+
+// spotDL peut charger les métadonnées d'un titre depuis un fichier .spotdl
+// (JSON) au lieu d'interroger l'API Spotify lui-même — vérifié dans son code
+// source (spotdl/utils/search.py: `request.endswith(".spotdl")` ->
+// `Song.from_dict(json.load(...))`, aucun appel réseau Spotify dans cette
+// branche). On construit ce fichier nous-mêmes à partir d'un appel Spotify
+// qu'on fait de notre côté (header Authorization, jamais argv).
+//
+// Comparé à passer notre token via `--auth-token` (option testée avant
+// celle-ci) : même vitesse ou plus rapide (mesuré ~28s -> ~8-10s pour la
+// métadonnée), et cette fois le token Spotify ne transite JAMAIS vers le
+// process spotDL — donc aucune exposition via la ligne de commande, même
+// théorique. Contrepartie assumée : on dépend du format JSON interne du
+// fichier .spotdl (non documenté comme API publique stable, contrairement à
+// --auth-token) — si spotDL change ce schéma dans une future version, le
+// symptôme sera un échec explicite (TypeError propagée), pas un
+// comportement silencieux dangereux.
+interface SpotdlSongFile {
+  name: string
+  artists: string[]
+  artist: string
+  genres: string[]
+  disc_number: number
+  disc_count: number
+  album_name: string
+  album_artist: string
+  duration: number
+  year: number
+  date: string
+  track_number: number
+  tracks_count: number
+  song_id: string
+  explicit: boolean
+  publisher: string
+  url: string
+  isrc: string | null
+  cover_url: string | null
+  copyright_text: string | null
+}
+
+async function buildSongFile(spotifyId: string): Promise<SpotdlSongFile> {
+  const t = await fetchFullTrack(spotifyId)
+
+  return {
+    name: t.name,
+    artists: t.artists.map((a) => a.name),
+    artist: t.artists[0].name,
+    genres: [],
+    disc_number: t.disc_number,
+    disc_count: 1,
+    album_name: t.album.name,
+    album_artist: t.album.artists[0]?.name ?? t.artists[0].name,
+    duration: Math.round(t.duration_ms / 1000),
+    year: Number.parseInt(t.album.release_date.slice(0, 4), 10) || 0,
+    date: t.album.release_date,
+    track_number: t.track_number,
+    tracks_count: t.album.total_tracks,
+    song_id: t.id,
+    explicit: t.explicit,
+    publisher: '',
+    url: t.external_urls.spotify,
+    isrc: t.external_ids?.isrc ?? null,
+    cover_url: t.album.images?.[0]?.url ?? null,
+    copyright_text: null,
+  }
 }
 
 // spotDL 4.5.0 (vérifié : `python -m spotdl --version`, `python -m spotdl
@@ -22,12 +88,16 @@ export interface SpotdlResult {
 // Genius, puis une source synchronisée pour générer le .lrc (--generate-lrc).
 // --headless : jamais de prompt interactif, on pilote ça depuis un process
 // enfant sans TTY.
-export async function runSpotdl(spotifyTrackUrl: string, stagingDir: string): Promise<SpotdlResult> {
+export async function runSpotdl(spotifyId: string, stagingDir: string): Promise<SpotdlResult> {
   await fs.mkdir(stagingDir, { recursive: true })
+
+  const song = await buildSongFile(spotifyId)
+  const songFilePath = path.join(stagingDir, 'track.spotdl')
+  await fs.writeFile(songFilePath, JSON.stringify([song]))
 
   const args = [
     '-m', 'spotdl',
-    'download', spotifyTrackUrl,
+    'download', songFilePath,
     '--output', path.join(stagingDir, `{title}.{output-ext}`),
     '--format', AUDIO_FORMAT,
     '--lyrics', 'musixmatch', 'genius', 'synced',
@@ -36,25 +106,6 @@ export async function runSpotdl(spotifyTrackUrl: string, stagingDir: string): Pr
     '--headless',
     '--log-level', 'ERROR',
   ]
-
-  // Mesuré le 14/07/2026 : le client Spotify par défaut de spotDL (méthode
-  // non-officielle "SpotipyFree", sans auth) met ~28s pour la métadonnée d'un
-  // seul titre. Avec notre propre token OAuth (déjà obtenu à l'étape 2) via
-  // --use-official-api, ce même appel tombe à ~8.7s — l'essentiel du temps
-  // total par titre. Le token transite en argument de ligne de commande (donc
-  // techniquement visible via un lister de process sur la même session
-  // Windows) plutôt que via variable d'environnement, car spotDL ne
-  // documente pas d'alternative ; risque jugé acceptable ici : c'est un token
-  // d'accès (pas le refresh token), à durée de vie ~1h, sur une machine
-  // personnelle mono-utilisateur — pas de gain réel pour un attaquant qui a
-  // déjà un accès local à ce compte Windows.
-  try {
-    const accessToken = await getValidAccessToken()
-    args.push('--use-official-api', '--auth-token', accessToken)
-  } catch {
-    // Pas connecté à Spotify (rare à ce stade, cf. étape 2) : on retombe sur
-    // le client par défaut de spotDL, plus lent mais toujours fonctionnel.
-  }
 
   const { stdout, stderr } = await new Promise<{ stdout: string; stderr: string }>((resolve, reject) => {
     const child = spawn('python', args, { windowsHide: true })

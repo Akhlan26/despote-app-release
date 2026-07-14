@@ -158,10 +158,7 @@ export async function processQueue(
       const stagingDir = path.join(getStagingRoot(), next.spotifyId)
 
       try {
-        const { audioPath, lyricsPath } = await runSpotdl(
-          `https://open.spotify.com/track/${next.spotifyId}`,
-          stagingDir,
-        )
+        const { audioPath, lyricsPath } = await runSpotdl(next.spotifyId, stagingDir)
 
         const artistDir = sanitizeFilename(next.artistName)
         const albumDir = sanitizeFilename(next.albumTitle ?? 'Titres divers')

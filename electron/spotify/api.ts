@@ -114,3 +114,29 @@ export async function fetchLikedTracks(): Promise<ImportedEntry[]> {
     .filter((entry): entry is SavedTrackEntry & { track: SpotifyTrack } => Boolean(entry.track) && !entry.track!.is_local)
     .map((entry) => ({ addedAt: entry.added_at, track: entry.track }))
 }
+
+export interface FullSpotifyTrack {
+  id: string
+  name: string
+  duration_ms: number
+  disc_number: number
+  track_number: number
+  explicit: boolean
+  external_urls: { spotify: string }
+  external_ids: { isrc?: string }
+  artists: SpotifyArtist[]
+  album: {
+    name: string
+    release_date: string
+    total_tracks: number
+    artists: SpotifyArtist[]
+    images: { url: string }[]
+  }
+}
+
+// Objet track complet (utilisé pour construire un fichier .spotdl et éviter
+// que spotDL n'ait besoin de son propre appel à l'API Spotify — voir
+// spotdlRunner.ts pour le raisonnement complet).
+export async function fetchFullTrack(spotifyId: string): Promise<FullSpotifyTrack> {
+  return spotifyFetch<FullSpotifyTrack>(`${API_BASE}/tracks/${spotifyId}`)
+}
