@@ -16,8 +16,10 @@ export interface SpotdlResult {
 // avec pertes, un conteneur FLAC n'apporterait aucun gain réel de qualité
 // pour un espace disque bien plus important — voir CLAUDE.md pour ce
 // compromis explicite.
-// --lyrics essaie Genius puis Musixmatch (paroles à intégrer aux tags), puis
-// une source synchronisée pour générer le .lrc (--generate-lrc).
+// --lyrics essaie Musixmatch en premier (base plus forte sur les paroles
+// synchronisées/multilingues que Genius, qui est plus large mais orienté
+// contenu anglophone annoté — pertinent vu la bibliothèque importée), puis
+// Genius, puis une source synchronisée pour générer le .lrc (--generate-lrc).
 // --headless : jamais de prompt interactif, on pilote ça depuis un process
 // enfant sans TTY.
 export async function runSpotdl(spotifyTrackUrl: string, stagingDir: string): Promise<SpotdlResult> {
@@ -28,7 +30,7 @@ export async function runSpotdl(spotifyTrackUrl: string, stagingDir: string): Pr
     'download', spotifyTrackUrl,
     '--output', path.join(stagingDir, `{title}.{output-ext}`),
     '--format', AUDIO_FORMAT,
-    '--lyrics', 'genius', 'musixmatch', 'synced',
+    '--lyrics', 'musixmatch', 'genius', 'synced',
     '--generate-lrc',
     '--overwrite', 'skip',
     '--headless',
