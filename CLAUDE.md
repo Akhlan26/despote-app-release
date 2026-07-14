@@ -1,7 +1,9 @@
 # Déspote Hi-Fi — App de bibliothèque musicale personnelle
 
 ## Contexte
-App Windows desktop, usage strictement personnel (pas de distribution, pas de partage/publication). Objectif : reprendre le contrôle de sa bibliothèque musicale sans dépendre d'un service de streaming, en combinant import cloud, téléchargement/organisation automatique, et lecture locale dans une UI moderne unique.
+App Windows desktop, usage personnel et cercle proche (pas de distribution publique ni de publication). Objectif : reprendre le contrôle de sa bibliothèque musicale sans dépendre d'un service de streaming, en combinant import cloud, téléchargement/organisation automatique, et lecture locale dans une UI moderne unique.
+
+Passer une copie de l'app à un ami est acceptable (chacun fait tourner sa propre instance locale, avec son propre `despote.db` et son propre compte Spotify) — voir la note OAuth ci-dessous pour ce que ça implique côté Spotify Developer Dashboard. Ce qui reste exclu : publication publique/store, et toute fonctionnalité de partage entre bibliothèques (voir Contraintes).
 
 ## Stack
 - Framework : Electron + React (Tauri + React envisageable si binaire plus léger souhaité — demander avant de trancher si ambigu)
@@ -31,6 +33,7 @@ App Windows desktop, usage strictement personnel (pas de distribution, pas de pa
 - `contextIsolation: true` et `nodeIntegration: false` obligatoires dans toute config `BrowserWindow`.
 - SQLite : chiffrement au repos si possible (SQLCipher), au minimum les tokens OAuth chiffrés — jamais en clair.
 - OAuth : ne stocker que le refresh token, chiffré. Jamais de mot de passe. Rotation/expiration automatique.
+- L'app Spotify Developer (Client ID) reste en mode Development (pas de soumission à la review Spotify) : seuls les comptes explicitement ajoutés dans le dashboard (Settings → User Management, max 25) peuvent s'authentifier. C'est ce qui borne le "cercle proche" du Contexte — pas une app publique nécessitant l'Extended Quota Mode.
 - À chaque étape sensible (auth, stockage, IPC), expliquer explicitement pourquoi le choix est sûr — ne pas juste livrer du code qui "marche" sans justifier le niveau de protection réel.
 
 ## Hygiène des dépendances — à revérifier à chaque session
@@ -40,7 +43,7 @@ Les recommandations logicielles (libs, versions, patterns) évoluent vite ; ne j
 - Si un choix technique de ce fichier se révèle dépassé, corriger le document directement (comme cette section le fait pour keytar) plutôt que de contourner silencieusement en code — la doc doit rester la source de vérité pour les sessions futures.
 
 ## Contraintes
-- Usage strictement personnel : pas de fonctionnalité de partage, seed, ou upload public, jamais.
+- Usage personnel et cercle proche uniquement : pas de publication publique/store. Pas de fonctionnalité de partage *entre bibliothèques* (pas de seed, pas d'upload public, pas de streaming vers d'autres utilisateurs) — chaque instance de l'app reste indépendante, avec sa propre base locale et son propre compte Spotify.
 - Le téléchargement audio via sources tierces (YouTube etc.) est une zone grise légale assumée pour usage privé — ne jamais construire de fonctionnalité de partage autour.
 - Réutiliser les outils matures existants (spotDL, MusicBrainz Picard, mutagen) plutôt que réinventer le parsing de métadonnées.
 - Dédoublonnage = validation manuelle obligatoire avant fusion définitive. Jamais d'auto-merge silencieux.
