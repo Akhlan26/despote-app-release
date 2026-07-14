@@ -15,6 +15,14 @@ const MAX_ATTEMPTS = 3
 // (cf. CLAUDE.md, test "couper le wifi en plein téléchargement").
 const CONSECUTIVE_FAILURE_LIMIT = 3
 
+// Plusieurs téléchargements à la fois : le temps par titre est dominé par de
+// l'attente réseau (YouTube, paroles), pas du calcul — le paralléliser réduit
+// le temps total sans rien changer à la sécurité (chaque titre a déjà son
+// propre dossier de staging isolé, cf. spotdlRunner.ts). 3 à la fois est un
+// compromis : assez pour accélérer nettement, pas assez pour se faire
+// throttle/bannir par YouTube comme le ferait un scraping massif en parallèle.
+const CONCURRENT_DOWNLOADS = 3
+
 export interface DownloadProgress {
   trackId: number
   title: string
@@ -110,8 +118,12 @@ interface QueuedTrack {
   albumTitle: string | null
 }
 
-function getNextQueuedTrack(db: Database.Database): QueuedTrack | undefined {
-  return db
+// Lit ET marque "downloading" en deux appels synchrones consécutifs, sans
+// `await` entre les deux : Node étant mono-thread, aucun autre worker ne peut
+// s'intercaler entre la lecture et l'écriture, donc deux workers concurrents
+// ne peuvent jamais réclamer la même ligne malgré l'absence de verrou explicite.
+function claimNextTrack(db: Database.Database): QueuedTrack | undefined {
+  const next = db
     .prepare(
       `SELECT
          q.id AS queueId, q.attempts AS attempts,
@@ -126,9 +138,88 @@ function getNextQueuedTrack(db: Database.Database): QueuedTrack | undefined {
        LIMIT 1`,
     )
     .get() as QueuedTrack | undefined
+
+  if (next) {
+    db.prepare("UPDATE download_queue SET status = 'downloading' WHERE id = ?").run(next.queueId)
+  }
+
+  return next
 }
 
 export type StopReason = 'empty' | 'stopped' | 'circuit-breaker'
+
+// Traite un titre déjà réclamé (claimNextTrack) et renvoie true en cas de
+// succès, false en cas d'échec — utilisé par chaque worker de processQueue.
+async function downloadOneTrack(
+  db: Database.Database,
+  next: QueuedTrack,
+  onProgress: (progress: DownloadProgress) => void,
+): Promise<boolean> {
+  const remaining = (
+    db.prepare("SELECT count(*) AS c FROM download_queue WHERE status IN ('pending', 'downloading')").get() as {
+      c: number
+    }
+  ).c
+
+  const stagingDir = path.join(getStagingRoot(), next.spotifyId)
+
+  try {
+    const { audioPath, lyricsPath } = await runSpotdl(next.spotifyId, stagingDir)
+
+    const artistDir = sanitizeFilename(next.artistName)
+    const albumDir = sanitizeFilename(next.albumTitle ?? 'Titres divers')
+    const fileBase = sanitizeFilename(next.title)
+    const finalDir = path.join(getMusicRoot(), artistDir, albumDir)
+    await fs.mkdir(finalDir, { recursive: true })
+
+    const finalAudioPath = path.join(finalDir, `${fileBase}.${AUDIO_FORMAT}`)
+    await fs.rename(audioPath, finalAudioPath)
+
+    let finalLyricsPath: string | null = null
+    if (lyricsPath) {
+      finalLyricsPath = path.join(finalDir, `${fileBase}.lrc`)
+      await fs.rename(lyricsPath, finalLyricsPath)
+    }
+
+    db.prepare('UPDATE tracks SET file_path = ?, lyrics_path = ? WHERE id = ?').run(
+      finalAudioPath,
+      finalLyricsPath,
+      next.trackId,
+    )
+    db.prepare('DELETE FROM download_queue WHERE id = ?').run(next.queueId)
+
+    onProgress({
+      trackId: next.trackId,
+      title: next.title,
+      artist: next.artistName,
+      status: 'completed',
+      remaining: remaining - 1,
+    })
+    return true
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err)
+    const attempts = next.attempts + 1
+    const status = attempts >= MAX_ATTEMPTS ? 'failed' : 'pending'
+    db.prepare('UPDATE download_queue SET status = ?, attempts = ?, last_error = ? WHERE id = ?').run(
+      status,
+      attempts,
+      message,
+      next.queueId,
+    )
+
+    onProgress({
+      trackId: next.trackId,
+      title: next.title,
+      artist: next.artistName,
+      status: 'failed',
+      error: message,
+      remaining: remaining - (status === 'failed' ? 1 : 0),
+    })
+    return false
+  } finally {
+    await fs.rm(stagingDir, { recursive: true, force: true })
+  }
+}
 
 export async function processQueue(
   onProgress: (progress: DownloadProgress) => void,
@@ -137,88 +228,44 @@ export async function processQueue(
   isProcessing = true
   stopRequested = false
   let consecutiveFailures = 0
+  let circuitBroken = false
 
   const db = getDb()
 
-  try {
+  // CONCURRENT_DOWNLOADS workers tournent en parallèle, chacun réclamant le
+  // prochain titre disponible via claimNextTrack (sûr sans verrou explicite,
+  // cf. son commentaire) jusqu'à ce qu'il n'y ait plus rien, qu'un arrêt soit
+  // demandé, ou que le coupe-circuit se déclenche (partagé entre workers :
+  // un problème réseau touche généralement plusieurs téléchargements
+  // simultanés en même temps, pas un seul).
+  async function worker(): Promise<void> {
     for (;;) {
-      if (stopRequested) return 'stopped'
+      if (stopRequested || circuitBroken) return
 
-      const next = getNextQueuedTrack(db)
-      if (!next) return 'empty'
+      const next = claimNextTrack(db)
+      if (!next) return
 
-      db.prepare("UPDATE download_queue SET status = 'downloading' WHERE id = ?").run(next.queueId)
+      const success = await downloadOneTrack(db, next, onProgress)
 
-      const remaining = (
-        db.prepare("SELECT count(*) AS c FROM download_queue WHERE status IN ('pending', 'downloading')").get() as {
-          c: number
-        }
-      ).c
-
-      const stagingDir = path.join(getStagingRoot(), next.spotifyId)
-
-      try {
-        const { audioPath, lyricsPath } = await runSpotdl(next.spotifyId, stagingDir)
-
-        const artistDir = sanitizeFilename(next.artistName)
-        const albumDir = sanitizeFilename(next.albumTitle ?? 'Titres divers')
-        const fileBase = sanitizeFilename(next.title)
-        const finalDir = path.join(getMusicRoot(), artistDir, albumDir)
-        await fs.mkdir(finalDir, { recursive: true })
-
-        const finalAudioPath = path.join(finalDir, `${fileBase}.${AUDIO_FORMAT}`)
-        await fs.rename(audioPath, finalAudioPath)
-
-        let finalLyricsPath: string | null = null
-        if (lyricsPath) {
-          finalLyricsPath = path.join(finalDir, `${fileBase}.lrc`)
-          await fs.rename(lyricsPath, finalLyricsPath)
-        }
-
-        db.prepare('UPDATE tracks SET file_path = ?, lyrics_path = ? WHERE id = ?').run(
-          finalAudioPath,
-          finalLyricsPath,
-          next.trackId,
-        )
-        db.prepare('DELETE FROM download_queue WHERE id = ?').run(next.queueId)
+      if (success) {
         consecutiveFailures = 0
-
-        onProgress({
-          trackId: next.trackId,
-          title: next.title,
-          artist: next.artistName,
-          status: 'completed',
-          remaining: remaining - 1,
-        })
-      } catch (err) {
-        const message = err instanceof Error ? err.message : String(err)
-        const attempts = next.attempts + 1
-        const status = attempts >= MAX_ATTEMPTS ? 'failed' : 'pending'
-        db.prepare('UPDATE download_queue SET status = ?, attempts = ?, last_error = ? WHERE id = ?').run(
-          status,
-          attempts,
-          message,
-          next.queueId,
-        )
+      } else {
         consecutiveFailures++
-
-        onProgress({
-          trackId: next.trackId,
-          title: next.title,
-          artist: next.artistName,
-          status: 'failed',
-          error: message,
-          remaining: remaining - (status === 'failed' ? 1 : 0),
-        })
-
         if (consecutiveFailures >= CONSECUTIVE_FAILURE_LIMIT) {
-          return 'circuit-breaker'
+          circuitBroken = true
+          return
         }
-      } finally {
-        await fs.rm(stagingDir, { recursive: true, force: true })
       }
     }
+  }
+
+  try {
+    await Promise.all(Array.from({ length: CONCURRENT_DOWNLOADS }, () => worker()))
   } finally {
     isProcessing = false
   }
+
+  if (stopRequested) return 'stopped'
+  if (circuitBroken) return 'circuit-breaker'
+  return 'empty'
 }
