@@ -21,7 +21,10 @@ export function applySchema(db: Database.Database): void {
       artist_id INTEGER NOT NULL REFERENCES artists(id) ON DELETE CASCADE,
       title TEXT NOT NULL,
       duration_seconds INTEGER,
-      file_path TEXT NOT NULL UNIQUE,
+      -- NULL tant que le titre n'est qu'importé (métadonnées Spotify) et pas
+      -- encore téléchargé par spotDL (étape 4). UNIQUE tolère plusieurs NULL
+      -- en SQLite, donc pas de conflit entre titres en attente.
+      file_path TEXT UNIQUE,
       lyrics_path TEXT,
       spotify_id TEXT UNIQUE,
       added_at TEXT NOT NULL DEFAULT (datetime('now'))
@@ -33,6 +36,7 @@ export function applySchema(db: Database.Database): void {
     CREATE TABLE IF NOT EXISTS playlists (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       name TEXT NOT NULL,
+      spotify_id TEXT UNIQUE,
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
 

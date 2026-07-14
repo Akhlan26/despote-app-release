@@ -11,4 +11,9 @@ contextBridge.exposeInMainWorld('despote', {
   authStatus: (): Promise<{ connected: boolean }> => ipcRenderer.invoke('auth:status'),
   authLogin: (): Promise<{ connected: boolean }> => ipcRenderer.invoke('auth:login'),
   authLogout: (): Promise<{ connected: boolean }> => ipcRenderer.invoke('auth:logout'),
+  importFromSpotify: (): Promise<{
+    playlistsImported: number
+    playlistsSkipped: { name: string; reason: string }[]
+    totalTracksInLibrary: number
+  }> => ipcRenderer.invoke('library:importFromSpotify'),
 })

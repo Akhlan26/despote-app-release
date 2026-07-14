@@ -21,6 +21,9 @@ Passer une copie de l'app à un ami est acceptable (chacun fait tourner sa propr
 6. Playlists : créer, ajouter/retirer, renommer, supprimer
 7. UI : dark mode par défaut, layout sidebar + liste + lecteur en bas (type Spotify/Navidrome), animations légères, pas de surcharge visuelle
 
+## Points bloquants connus (limites plateforme, pas des bugs à corriger)
+- **Playlists suivies mais non possédées non importables.** Depuis le changement d'API Spotify de février 2026, `/v1/playlists/{id}/items` renvoie 403 pour toute playlist dont l'utilisateur n'est ni propriétaire ni collaborateur, même si elle apparaît dans `/me/playlists` (ex. playlists de marque/algorithmiques suivies comme "Lofi Girl"). Confirmé en conditions réelles : sur 32 playlists, 10 possédées se sont importées, 22 suivies ont été bloquées. Comportement actuel de l'app : ces playlists sont listées comme "ignorées" avec le nom, l'import continue pour le reste. Aucun contournement via l'API publique — pas la peine de rouvrir ce sujet sans un changement d'API annoncé par Spotify.
+
 ## Phase 2 — après MVP fonctionnel uniquement
 - Connexion multi-plateformes (autre cloud, FTP/SFTP, dossier réseau, autre service de streaming)
 - Fusion de bibliothèques avec dédoublonnage (empreinte audio ou fuzzy-match titre+artiste+durée) — jamais de nom de fichier seul

@@ -2,6 +2,7 @@ import { app, BrowserWindow, session, ipcMain } from 'electron'
 import path from 'node:path'
 import { getDb } from './db/connection'
 import { login, logout, isConnected } from './auth/spotifyAuth'
+import { importFromSpotify } from './import/spotifyImport'
 
 try {
   // Charge SPOTIFY_CLIENT_ID depuis .env (non versionné, cf. .env.example).
@@ -94,6 +95,12 @@ ipcMain.handle('auth:logout', () => {
   logout()
   return { connected: isConnected() }
 })
+
+// Canal IPC de l'étape 3 : import des playlists + titres likés depuis
+// Spotify (métadonnées uniquement, pas de téléchargement audio — ça viendra
+// à l'étape 4). Toute la logique réseau + écriture SQLite tourne dans le
+// main process.
+ipcMain.handle('library:importFromSpotify', () => importFromSpotify())
 
 app.whenReady().then(() => {
   // Content-Security-Policy stricte appliquée à toutes les réponses.

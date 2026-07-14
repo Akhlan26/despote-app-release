@@ -1,0 +1,131 @@
+import type Database from 'better-sqlite3-multiple-ciphers'
+import { getDb } from '../db/connection'
+import {
+  fetchAllPlaylists,
+  fetchPlaylistItems,
+  fetchLikedTracks,
+  type SpotifyTrack,
+  type SpotifyPlaylist,
+  type ImportedEntry,
+} from '../spotify/api'
+
+export interface ImportSummary {
+  playlistsImported: number
+  playlistsSkipped: { name: string; reason: string }[]
+  totalTracksInLibrary: number
+}
+
+function msToSeconds(ms: number): number {
+  return Math.round(ms / 1000)
+}
+
+function upsertArtist(db: Database.Database, name: string): number {
+  db.prepare('INSERT INTO artists (name) VALUES (?) ON CONFLICT(name) DO NOTHING').run(name)
+  return (db.prepare('SELECT id FROM artists WHERE name = ?').get(name) as { id: number }).id
+}
+
+function upsertAlbum(db: Database.Database, artistId: number, title: string): number {
+  db.prepare(
+    'INSERT INTO albums (artist_id, title) VALUES (?, ?) ON CONFLICT(artist_id, title) DO NOTHING',
+  ).run(artistId, title)
+  return (
+    db.prepare('SELECT id FROM albums WHERE artist_id = ? AND title = ?').get(artistId, title) as {
+      id: number
+    }
+  ).id
+}
+
+// Titre importé (métadonnées Spotify uniquement) : file_path reste NULL
+// jusqu'au téléchargement effectif par spotDL (étape 4).
+function upsertTrack(db: Database.Database, track: SpotifyTrack, addedAt: string): number {
+  const artistName = track.artists[0]?.name ?? 'Artiste inconnu'
+  const artistId = upsertArtist(db, artistName)
+  const albumId = upsertAlbum(db, artistId, track.album.name)
+
+  db.prepare(
+    `INSERT INTO tracks (album_id, artist_id, title, duration_seconds, spotify_id, added_at)
+     VALUES (@albumId, @artistId, @title, @duration, @spotifyId, @addedAt)
+     ON CONFLICT(spotify_id) DO NOTHING`,
+  ).run({
+    albumId,
+    artistId,
+    title: track.name,
+    duration: msToSeconds(track.duration_ms),
+    spotifyId: track.id,
+    addedAt,
+  })
+
+  return (db.prepare('SELECT id FROM tracks WHERE spotify_id = ?').get(track.id) as { id: number })
+    .id
+}
+
+function upsertPlaylist(db: Database.Database, playlist: SpotifyPlaylist): number {
+  db.prepare(
+    `INSERT INTO playlists (name, spotify_id) VALUES (@name, @spotifyId)
+     ON CONFLICT(spotify_id) DO UPDATE SET name = excluded.name`,
+  ).run({ name: playlist.name, spotifyId: playlist.id })
+  return (
+    db.prepare('SELECT id FROM playlists WHERE spotify_id = ?').get(playlist.id) as { id: number }
+  ).id
+}
+
+export async function importFromSpotify(): Promise<ImportSummary> {
+  const db = getDb()
+
+  // Toutes les requêtes réseau d'abord (async) : une transaction
+  // better-sqlite3 doit être synchrone de bout en bout, donc l'écriture en
+  // base se fait ensuite en un seul bloc, atomique et rapide (important pour
+  // les grosses playlists / bibliothèques de titres likés, cf. test CLAUDE.md
+  // sur les playlists 500+ titres).
+  const playlists = await fetchAllPlaylists()
+  const playlistsWithEntries: { playlist: SpotifyPlaylist; entries: ImportedEntry[] }[] = []
+  const playlistsSkipped: { name: string; reason: string }[] = []
+
+  // Certaines playlists (éditoriales/algorithmiques ou de marque, suivies
+  // mais pas possédées — ex. "Sleep lofi" de Lofi Girl) renvoient 403 sur
+  // leurs items pour des raisons de licence côté Spotify, même si elles
+  // apparaissent normalement dans /me/playlists. On les saute plutôt que
+  // d'annuler tout l'import pour une seule playlist inaccessible.
+  for (const playlist of playlists) {
+    try {
+      const entries = await fetchPlaylistItems(playlist.id)
+      playlistsWithEntries.push({ playlist, entries })
+    } catch (err) {
+      playlistsSkipped.push({
+        name: playlist.name,
+        reason: err instanceof Error ? err.message : String(err),
+      })
+    }
+  }
+  const likedEntries = await fetchLikedTracks()
+
+  const applyImport = db.transaction(() => {
+    for (const entry of likedEntries) {
+      upsertTrack(db, entry.track, entry.addedAt)
+    }
+
+    for (const { playlist, entries } of playlistsWithEntries) {
+      const playlistRowId = upsertPlaylist(db, playlist)
+      entries.forEach((entry, index) => {
+        const trackId = upsertTrack(db, entry.track, entry.addedAt)
+        db.prepare(
+          `INSERT INTO playlist_tracks (playlist_id, track_id, position)
+           VALUES (?, ?, ?)
+           ON CONFLICT(playlist_id, track_id) DO UPDATE SET position = excluded.position`,
+        ).run(playlistRowId, trackId, index)
+      })
+    }
+  })
+
+  applyImport()
+
+  const totalTracksInLibrary = (
+    db.prepare('SELECT count(*) AS count FROM tracks').get() as { count: number }
+  ).count
+
+  return {
+    playlistsImported: playlistsWithEntries.length,
+    playlistsSkipped,
+    totalTracksInLibrary,
+  }
+}

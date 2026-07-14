@@ -7,5 +7,10 @@ interface Window {
     authStatus: () => Promise<{ connected: boolean }>
     authLogin: () => Promise<{ connected: boolean }>
     authLogout: () => Promise<{ connected: boolean }>
+    importFromSpotify: () => Promise<{
+      playlistsImported: number
+      playlistsSkipped: { name: string; reason: string }[]
+      totalTracksInLibrary: number
+    }>
   }
 }

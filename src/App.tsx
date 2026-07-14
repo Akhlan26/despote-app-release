@@ -8,6 +8,13 @@ export default function App() {
   const [connected, setConnected] = useState(false)
   const [authError, setAuthError] = useState<string | null>(null)
   const [loggingIn, setLoggingIn] = useState(false)
+  const [importing, setImporting] = useState(false)
+  const [importResult, setImportResult] = useState<{
+    playlistsImported: number
+    playlistsSkipped: { name: string; reason: string }[]
+    totalTracksInLibrary: number
+  } | null>(null)
+  const [importError, setImportError] = useState<string | null>(null)
 
   useEffect(() => {
     window.despote.getVersion().then(setElectronVersion)
@@ -31,6 +38,19 @@ export default function App() {
   async function handleLogout() {
     const status = await window.despote.authLogout()
     setConnected(status.connected)
+  }
+
+  async function handleImport() {
+    setImportError(null)
+    setImporting(true)
+    try {
+      const result = await window.despote.importFromSpotify()
+      setImportResult(result)
+    } catch (err) {
+      setImportError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setImporting(false)
+    }
   }
 
   return (
@@ -62,6 +82,28 @@ export default function App() {
         </button>
       )}
       {authError && <p style={{ color: '#f87171' }}>Erreur : {authError}</p>}
+
+      {connected && (
+        <>
+          <h2>Import Spotify — Étape 3</h2>
+          <button onClick={handleImport} disabled={importing}>
+            {importing ? 'Import en cours (peut prendre plusieurs minutes)...' : 'Importer playlists + titres likés'}
+          </button>
+          {importResult && (
+            <ul>
+              <li>Playlists importées : {importResult.playlistsImported}</li>
+              {importResult.playlistsSkipped.length > 0 && (
+                <li>
+                  Playlists ignorées (inaccessibles via l'API, ex. playlists de marque) :{' '}
+                  {importResult.playlistsSkipped.map((p) => p.name).join(', ')}
+                </li>
+              )}
+              <li>Titres dans la bibliothèque : {importResult.totalTracksInLibrary}</li>
+            </ul>
+          )}
+          {importError && <p style={{ color: '#f87171' }}>Erreur : {importError}</p>}
+        </>
+      )}
     </div>
   )
 }
