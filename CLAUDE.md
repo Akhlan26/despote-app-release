@@ -26,12 +26,18 @@ App Windows desktop, usage strictement personnel (pas de distribution, pas de pa
 
 ## Sécurité — priorité haute dès le MVP, non négociable
 - Aucune clé API (Spotify, Genius, Musixmatch...) dans le code front-end/renderer. Les clés vivent uniquement dans le main process Node ou un fichier de config chiffré.
-- Secrets stockés via le trousseau natif Windows (keytar / Windows Credential Manager), pas de `.env` en clair. Si fichier local malgré tout : chiffrement AES-256, clé dérivée localement (jamais codée en dur dans le binaire).
+- Secrets stockés via le trousseau natif Windows (Gestionnaire d'identifiants Windows), pas de `.env` en clair. Choisir la lib d'accès active/maintenue au moment de l'implémentation plutôt qu'un nom figé ici (ex. `keytar` est abandonné depuis 2022 et n'a plus de binaire précompilé pour les versions récentes d'Electron — `@napi-rs/keyring` est l'alternative maintenue utilisée depuis l'étape 1). Si fichier local malgré tout : chiffrement AES-256, clé dérivée localement (jamais codée en dur dans le binaire).
 - Tous les appels API externes transitent par le main process via IPC (`contextBridge` + `ipcMain`), jamais direct depuis le renderer.
 - `contextIsolation: true` et `nodeIntegration: false` obligatoires dans toute config `BrowserWindow`.
 - SQLite : chiffrement au repos si possible (SQLCipher), au minimum les tokens OAuth chiffrés — jamais en clair.
 - OAuth : ne stocker que le refresh token, chiffré. Jamais de mot de passe. Rotation/expiration automatique.
 - À chaque étape sensible (auth, stockage, IPC), expliquer explicitement pourquoi le choix est sûr — ne pas juste livrer du code qui "marche" sans justifier le niveau de protection réel.
+
+## Hygiène des dépendances — à revérifier à chaque session
+Les recommandations logicielles (libs, versions, patterns) évoluent vite ; ne jamais assumer qu'un choix cité dans ce fichier ou issu des connaissances d'entraînement est toujours d'actualité au moment de coder.
+- Avant d'ajouter ou de garder une dépendance sensible (sécurité, crypto, auth, stockage, Electron lui-même) : vérifier `npm view <pkg> deprecated`, `npm view <pkg> time` (dernière publication) et `npm audit`. Une lib non maintenue depuis 2+ ans ou dépréciée doit être remplacée par une alternative active, même si son nom apparaît plus haut dans ce document.
+- Lancer `npm run security-check` (audit + outdated) à chaque nouvelle étape/session, pas seulement à l'installation initiale — Electron en particulier publie des correctifs de sécurité fréquents (CVE ASAR, sandbox, IPC...). Pas de cron/tâche planifiée séparée : l'app ne tourne que pendant les sessions de dev, donc le risque n'existe qu'à ce moment-là.
+- Si un choix technique de ce fichier se révèle dépassé, corriger le document directement (comme cette section le fait pour keytar) plutôt que de contourner silencieusement en code — la doc doit rester la source de vérité pour les sessions futures.
 
 ## Contraintes
 - Usage strictement personnel : pas de fonctionnalité de partage, seed, ou upload public, jamais.

@@ -1,5 +1,17 @@
 import { app, BrowserWindow, session, ipcMain } from 'electron'
 import path from 'node:path'
+import { getDb } from './db/connection'
+import { login, logout, isConnected } from './auth/spotifyAuth'
+
+try {
+  // Charge SPOTIFY_CLIENT_ID depuis .env (non versionné, cf. .env.example).
+  // Absent en premier lancement tant que l'app Spotify Developer n'est pas
+  // créée : pas bloquant, isConfigured() le signale à l'usage plutôt que de
+  // planter au démarrage.
+  process.loadEnvFile()
+} catch {
+  // .env absent : normal avant configuration Spotify.
+}
 
 // En dev, Vite sert le renderer sur ce serveur ; en prod on charge le build statique.
 const VITE_DEV_SERVER_URL = process.env.VITE_DEV_SERVER_URL
@@ -35,6 +47,8 @@ function createWindow(): void {
 
   mainWindow.once('ready-to-show', () => mainWindow?.show())
 
+  if (VITE_DEV_SERVER_URL) { mainWindow.webContents.openDevTools() }
+  
   if (VITE_DEV_SERVER_URL) {
     mainWindow.loadURL(VITE_DEV_SERVER_URL)
   } else {
@@ -52,18 +66,55 @@ function createWindow(): void {
 // download) dans les étapes suivantes.
 ipcMain.handle('app:getVersion', () => app.getVersion())
 
+// Canal IPC de test pour l'étape 1 : ouvre (ou crée) la base SQLCipher et
+// renvoie la liste des tables + le nombre de titres, sans jamais exposer la
+// clé de chiffrement ni l'instance de base au renderer.
+ipcMain.handle('db:health', () => {
+  const db = getDb()
+  const tables = db
+    .prepare("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name")
+    .all() as { name: string }[]
+  const trackCount = (
+    db.prepare('SELECT count(*) AS count FROM tracks').get() as { count: number }
+  ).count
+  return { encrypted: true, tables: tables.map((t) => t.name), trackCount }
+})
+
+// Canaux IPC de l'étape 2 : le renderer ne voit jamais de token, seulement un
+// statut booléen et des erreurs textuelles. Le flow OAuth (PKCE, serveur de
+// callback local, échange de code) tourne entièrement dans le main process.
+ipcMain.handle('auth:status', () => ({ connected: isConnected() }))
+
+ipcMain.handle('auth:login', async () => {
+  await login()
+  return { connected: isConnected() }
+})
+
+ipcMain.handle('auth:logout', () => {
+  logout()
+  return { connected: isConnected() }
+})
+
 app.whenReady().then(() => {
   // Content-Security-Policy stricte appliquée à toutes les réponses.
   // 'self' uniquement : aucun script/style/media externe ne doit charger
   // depuis le renderer. Les appels réseau (Spotify, spotDL...) passent tous
   // par le main process, jamais par une requête initiée dans la page.
+  //
+  // En dev, Vite/React Fast Refresh injecte un script "preamble" inline dans
+  // index.html et communique via un websocket HMR — ça exige 'unsafe-inline'
+  // et un connect-src local. Ce relâchement ne concerne que le serveur Vite
+  // de développement : le build packagé (branche prod ci-dessous, celle
+  // livrée à l'utilisateur final) reste sur la CSP strict sans 'unsafe-inline'.
+  const csp = VITE_DEV_SERVER_URL
+    ? "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: file:; media-src 'self' file:; connect-src 'self' ws://localhost:* http://localhost:*;"
+    : "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: file:; media-src 'self' file:; connect-src 'self';"
+
   session.defaultSession.webRequest.onHeadersReceived((details, callback) => {
     callback({
       responseHeaders: {
         ...details.responseHeaders,
-        'Content-Security-Policy': [
-          "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: file:; media-src 'self' file:; connect-src 'self';",
-        ],
+        'Content-Security-Policy': [csp],
       },
     })
   })

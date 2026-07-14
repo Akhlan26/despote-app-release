@@ -3,5 +3,9 @@
 interface Window {
   despote: {
     getVersion: () => Promise<string>
+    dbHealth: () => Promise<{ encrypted: boolean; tables: string[]; trackCount: number }>
+    authStatus: () => Promise<{ connected: boolean }>
+    authLogin: () => Promise<{ connected: boolean }>
+    authLogout: () => Promise<{ connected: boolean }>
   }
 }

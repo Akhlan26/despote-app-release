@@ -6,4 +6,9 @@ import { contextBridge, ipcRenderer } from 'electron'
 // (fs, child_process...) ni de référence directe.
 contextBridge.exposeInMainWorld('despote', {
   getVersion: (): Promise<string> => ipcRenderer.invoke('app:getVersion'),
+  dbHealth: (): Promise<{ encrypted: boolean; tables: string[]; trackCount: number }> =>
+    ipcRenderer.invoke('db:health'),
+  authStatus: (): Promise<{ connected: boolean }> => ipcRenderer.invoke('auth:status'),
+  authLogin: (): Promise<{ connected: boolean }> => ipcRenderer.invoke('auth:login'),
+  authLogout: (): Promise<{ connected: boolean }> => ipcRenderer.invoke('auth:logout'),
 })
