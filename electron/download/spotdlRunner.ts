@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process'
 import fs from 'node:fs/promises'
 import path from 'node:path'
+import { getValidAccessToken } from '../auth/spotifyAuth'
 
 export const AUDIO_FORMAT = 'mp3'
 
@@ -33,6 +34,25 @@ export async function runSpotdl(spotifyTrackUrl: string, stagingDir: string): Pr
     '--headless',
     '--log-level', 'ERROR',
   ]
+
+  // Mesuré le 14/07/2026 : le client Spotify par défaut de spotDL (méthode
+  // non-officielle "SpotipyFree", sans auth) met ~28s pour la métadonnée d'un
+  // seul titre. Avec notre propre token OAuth (déjà obtenu à l'étape 2) via
+  // --use-official-api, ce même appel tombe à ~8.7s — l'essentiel du temps
+  // total par titre. Le token transite en argument de ligne de commande (donc
+  // techniquement visible via un lister de process sur la même session
+  // Windows) plutôt que via variable d'environnement, car spotDL ne
+  // documente pas d'alternative ; risque jugé acceptable ici : c'est un token
+  // d'accès (pas le refresh token), à durée de vie ~1h, sur une machine
+  // personnelle mono-utilisateur — pas de gain réel pour un attaquant qui a
+  // déjà un accès local à ce compte Windows.
+  try {
+    const accessToken = await getValidAccessToken()
+    args.push('--use-official-api', '--auth-token', accessToken)
+  } catch {
+    // Pas connecté à Spotify (rare à ce stade, cf. étape 2) : on retombe sur
+    // le client par défaut de spotDL, plus lent mais toujours fonctionnel.
+  }
 
   const { stdout, stderr } = await new Promise<{ stdout: string; stderr: string }>((resolve, reject) => {
     const child = spawn('python', args, { windowsHide: true })
