@@ -51,7 +51,12 @@ interface Window {
       }) => void,
     ) => () => void
     onPlaylistFinished: (
-      callback: (result: { playlistId: number; copied: number; failed: number }) => void,
+      callback: (result: {
+        playlistId: number
+        copied: number
+        failed: number
+        stopReason: 'done' | 'circuit-breaker'
+      }) => void,
     ) => () => void
   }
 }

@@ -2,7 +2,14 @@ import fs from 'node:fs/promises'
 import path from 'node:path'
 import { getDb } from '../db/connection'
 import { sanitizeFilename } from './sanitize'
-import { getMusicRoot, downloadTrackToLibrary, CONCURRENT_DOWNLOADS, type TrackToDownload } from './downloadManager'
+import {
+  getMusicRoot,
+  downloadTrackToLibrary,
+  CONCURRENT_DOWNLOADS,
+  MAX_ATTEMPTS,
+  CONSECUTIVE_FAILURE_LIMIT,
+  type TrackToDownload,
+} from './downloadManager'
 
 export interface PlaylistInfo {
   id: number
@@ -61,6 +68,8 @@ export interface PlaylistDownloadProgress {
   remaining: number
 }
 
+export type PlaylistStopReason = 'done' | 'circuit-breaker'
+
 // Un seul par playlist à la fois (même logique que isProcessing dans
 // downloadManager.ts, mais indépendant : une playlist en cours ne doit pas
 // empêcher qu'on en démarre une autre).
@@ -79,7 +88,7 @@ export function isPlaylistDownloading(playlistId: number): boolean {
 export async function downloadPlaylist(
   playlistId: number,
   onProgress: (progress: PlaylistDownloadProgress) => void,
-): Promise<{ copied: number; failed: number }> {
+): Promise<{ copied: number; failed: number; stopReason: PlaylistStopReason }> {
   if (activeDownloads.has(playlistId)) {
     throw new Error('Cette playlist est déjà en cours de téléchargement.')
   }
@@ -102,13 +111,16 @@ export async function downloadPlaylist(
     let copied = 0
     let failed = 0
     let cursor = 0
+    let consecutiveFailures = 0
+    let circuitBroken = false
 
-    async function worker(): Promise<void> {
-      for (;;) {
-        const track = tracks[cursor++]
-        if (!track) return
-        const remaining = tracks.length - cursor
-
+    // Même résilience que la queue principale (downloadManager.ts) : chaque
+    // titre a droit à MAX_ATTEMPTS essais, et un coupe-circuit partagé entre
+    // workers arrête les nouvelles prises en cas de problème systémique
+    // (réseau coupé, spotDL cassé) plutôt que d'essayer aveuglément tous les
+    // titres restants un par un.
+    async function attemptTrack(track: PlaylistTrack): Promise<{ ok: boolean; error?: string }> {
+      for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
         try {
           if (!track.filePath) {
             await downloadTrackToLibrary(track)
@@ -131,24 +143,49 @@ export async function downloadPlaylist(
             await fs.copyFile(track.lyricsPath, path.join(playlistDir, `${destBase}.lrc`))
           }
 
-          copied++
-          onProgress({ title: track.title, artist: track.artistName, status: 'copied', remaining })
+          return { ok: true }
         } catch (err) {
+          const message = err instanceof Error ? err.message : String(err)
+          if (attempt === MAX_ATTEMPTS - 1) return { ok: false, error: message }
+        }
+      }
+      return { ok: false, error: 'Échec inconnu.' }
+    }
+
+    async function worker(): Promise<void> {
+      for (;;) {
+        if (circuitBroken) return
+
+        const track = tracks[cursor++]
+        if (!track) return
+        const remaining = tracks.length - cursor
+
+        const result = await attemptTrack(track)
+
+        if (result.ok) {
+          copied++
+          consecutiveFailures = 0
+          onProgress({ title: track.title, artist: track.artistName, status: 'copied', remaining })
+        } else {
           failed++
+          consecutiveFailures++
           onProgress({
             title: track.title,
             artist: track.artistName,
             status: 'failed',
-            error: err instanceof Error ? err.message : String(err),
+            error: result.error,
             remaining,
           })
+          if (consecutiveFailures >= CONSECUTIVE_FAILURE_LIMIT) {
+            circuitBroken = true
+          }
         }
       }
     }
 
     await Promise.all(Array.from({ length: CONCURRENT_DOWNLOADS }, () => worker()))
 
-    return { copied, failed }
+    return { copied, failed, stopReason: circuitBroken ? 'circuit-breaker' : 'done' }
   } finally {
     activeDownloads.delete(playlistId)
   }

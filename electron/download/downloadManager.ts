@@ -6,14 +6,17 @@ import { getDb } from '../db/connection'
 import { runSpotdl, AUDIO_FORMAT } from './spotdlRunner'
 import { sanitizeFilename } from './sanitize'
 
-const MAX_ATTEMPTS = 3
+// Exportées : réutilisées telles quelles par playlistDownload.ts, pour que le
+// téléchargement de playlist ait la même résilience (retries, coupe-circuit)
+// que la queue principale plutôt qu'une version au rabais.
+export const MAX_ATTEMPTS = 3
 // Coupe-circuit : plusieurs échecs consécutifs (pas forcément le même titre)
 // indiquent probablement un problème systémique (réseau coupé, spotDL/ffmpeg
 // cassé) plutôt que des titres individuellement introuvables. Sans ça, une
 // coupure réseau pendant un import de plusieurs milliers de titres
 // épuiserait les tentatives de TOUTE la bibliothèque en quelques minutes
 // (cf. CLAUDE.md, test "couper le wifi en plein téléchargement").
-const CONSECUTIVE_FAILURE_LIMIT = 3
+export const CONSECUTIVE_FAILURE_LIMIT = 3
 
 // Plusieurs téléchargements à la fois : le temps par titre est dominé par de
 // l'attente réseau (YouTube, paroles), pas du calcul — le paralléliser réduit

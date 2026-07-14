@@ -1,5 +1,22 @@
 import { useEffect, useState } from 'react'
 
+function ProgressBar({ percent }: { percent: number }) {
+  const clamped = Math.min(100, Math.max(0, percent))
+  return (
+    <div style={{ background: '#333', borderRadius: 4, height: 8, width: '100%', margin: '0.3em 0' }}>
+      <div
+        style={{
+          background: '#4ade80',
+          borderRadius: 4,
+          height: '100%',
+          width: `${clamped}%`,
+          transition: 'width 0.3s',
+        }}
+      />
+    </div>
+  )
+}
+
 export default function App() {
   const [electronVersion, setElectronVersion] = useState<string | null>(null)
   const [dbHealth, setDbHealth] = useState<
@@ -35,8 +52,12 @@ export default function App() {
   const [playlists, setPlaylists] = useState<
     { id: number; name: string; trackCount: number; downloadedCount: number }[]
   >([])
+  const [selectedPlaylistId, setSelectedPlaylistId] = useState<number | null>(null)
   const [playlistProgress, setPlaylistProgress] = useState<
-    Record<number, { title: string; artist: string; status: 'copied' | 'failed'; error?: string }>
+    Record<
+      number,
+      { title: string; artist: string; status: 'copied' | 'failed'; error?: string; remaining: number }
+    >
   >({})
 
   function refreshDownloadStatus() {
@@ -198,13 +219,22 @@ export default function App() {
 
       <h2>Téléchargement — Étape 4</h2>
       {downloadStatus && (
-        <ul>
-          <li>
-            Téléchargés : {downloadStatus.downloadedTracks} / {downloadStatus.totalTracks}
-          </li>
-          <li>En attente : {downloadStatus.pending}</li>
-          <li>Échecs définitifs : {downloadStatus.failed}</li>
-        </ul>
+        <>
+          <ul>
+            <li>
+              Téléchargés : {downloadStatus.downloadedTracks} / {downloadStatus.totalTracks}
+            </li>
+            <li>En attente : {downloadStatus.pending}</li>
+            <li>Échecs définitifs : {downloadStatus.failed}</li>
+          </ul>
+          <ProgressBar
+            percent={
+              downloadStatus.totalTracks > 0
+                ? (100 * downloadStatus.downloadedTracks) / downloadStatus.totalTracks
+                : 0
+            }
+          />
+        </>
       )}
       <button onClick={handleEnqueue}>Mettre en file les titres non téléchargés</button>{' '}
       {downloadStatus?.isDownloading ? (
@@ -253,24 +283,45 @@ export default function App() {
         Télécharge une playlist indépendamment du reste : les titres déjà en bibliothèque sont
         simplement copiés (pas retéléchargés) dans Musique/Despote Hi-Fi/Playlists/&lt;nom&gt;/.
       </p>
-      <ul>
-        {playlists.map((p) => {
-          const progress = playlistProgress[p.id]
+      <select
+        value={selectedPlaylistId ?? ''}
+        onChange={(e) => setSelectedPlaylistId(e.target.value ? Number(e.target.value) : null)}
+      >
+        <option value="">Choisir une playlist...</option>
+        {playlists.map((p) => (
+          <option key={p.id} value={p.id}>
+            {p.name} ({p.downloadedCount}/{p.trackCount})
+          </option>
+        ))}
+      </select>{' '}
+      <button
+        onClick={() => selectedPlaylistId !== null && handleDownloadPlaylist(selectedPlaylistId)}
+        disabled={selectedPlaylistId === null}
+      >
+        Télécharger
+      </button>
+      {selectedPlaylistId !== null &&
+        (() => {
+          const playlist = playlists.find((p) => p.id === selectedPlaylistId)
+          const progress = playlistProgress[selectedPlaylistId]
+          if (!playlist || !progress) return null
           return (
-            <li key={p.id}>
-              {p.name} ({p.downloadedCount}/{p.trackCount} déjà en bibliothèque){' '}
-              <button onClick={() => handleDownloadPlaylist(p.id)}>Télécharger</button>
-              {progress && (
-                <span style={{ marginLeft: '0.5em', fontSize: '0.85em' }}>
-                  {progress.status === 'copied'
-                    ? `✓ ${progress.artist} — ${progress.title}`
-                    : `✗ ${progress.artist} — ${progress.title} (${progress.error})`}
-                </span>
-              )}
-            </li>
+            <>
+              <p style={{ fontSize: '0.85em' }}>
+                {progress.status === 'copied'
+                  ? `✓ ${progress.artist} — ${progress.title}`
+                  : `✗ ${progress.artist} — ${progress.title} (${progress.error})`}
+              </p>
+              <ProgressBar
+                percent={
+                  playlist.trackCount > 0
+                    ? (100 * (playlist.trackCount - progress.remaining)) / playlist.trackCount
+                    : 0
+                }
+              />
+            </>
           )
-        })}
-      </ul>
+        })()}
     </div>
   )
 }

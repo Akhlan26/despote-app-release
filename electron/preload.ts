@@ -73,7 +73,12 @@ contextBridge.exposeInMainWorld('despote', {
     return () => ipcRenderer.removeListener('playlist:progress', listener)
   },
   onPlaylistFinished: (
-    callback: (result: { playlistId: number; copied: number; failed: number }) => void,
+    callback: (result: {
+      playlistId: number
+      copied: number
+      failed: number
+      stopReason: 'done' | 'circuit-breaker'
+    }) => void,
   ): (() => void) => {
     const listener = (_event: Electron.IpcRendererEvent, result: unknown) => callback(result as never)
     ipcRenderer.on('playlist:finished', listener)
