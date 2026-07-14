@@ -48,6 +48,15 @@ export function applySchema(db: Database.Database): void {
     );
     CREATE INDEX IF NOT EXISTS idx_playlist_tracks_playlist ON playlist_tracks(playlist_id);
 
+    -- Distingue les titres likés des titres qui ne viennent que d'une
+    -- playlist : sans cette table, impossible de proposer "Titres likés"
+    -- comme collection téléchargeable à part (comme une playlist), les deux
+    -- étaient auparavant mélangés indistinctement dans tracks.
+    CREATE TABLE IF NOT EXISTS liked_tracks (
+      track_id INTEGER PRIMARY KEY REFERENCES tracks(id) ON DELETE CASCADE,
+      added_at TEXT NOT NULL
+    );
+
     -- Le refresh token est déjà protégé par le chiffrement SQLCipher de
     -- l'ensemble du fichier .db (au repos) : pas besoin d'un second chiffrement
     -- par colonne, qui n'ajouterait qu'une clé supplémentaire à gérer pour une

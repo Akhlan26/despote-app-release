@@ -101,7 +101,11 @@ export async function importFromSpotify(): Promise<ImportSummary> {
 
   const applyImport = db.transaction(() => {
     for (const entry of likedEntries) {
-      upsertTrack(db, entry.track, entry.addedAt)
+      const trackId = upsertTrack(db, entry.track, entry.addedAt)
+      db.prepare(
+        `INSERT INTO liked_tracks (track_id, added_at) VALUES (?, ?)
+         ON CONFLICT(track_id) DO UPDATE SET added_at = excluded.added_at`,
+      ).run(trackId, entry.addedAt)
     }
 
     for (const { playlist, entries } of playlistsWithEntries) {

@@ -235,6 +235,14 @@ async function downloadOneTrack(
     }
   ).c
 
+  onProgress({
+    trackId: next.trackId,
+    title: next.title,
+    artist: next.artistName,
+    status: 'downloading',
+    remaining,
+  })
+
   try {
     await downloadTrackToLibrary(next)
     db.prepare('DELETE FROM download_queue WHERE id = ?').run(next.queueId)

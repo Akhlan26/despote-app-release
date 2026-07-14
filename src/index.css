@@ -12,3 +12,9 @@ body {
 .app-shell {
   padding: 2rem;
 }
+
+@keyframes despote-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}

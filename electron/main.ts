@@ -15,7 +15,13 @@ import {
   retryFailedTracks,
   getFailedTracks,
 } from './download/downloadManager'
-import { listPlaylists, downloadPlaylist, isPlaylistDownloading } from './download/playlistDownload'
+import {
+  listPlaylists,
+  downloadPlaylist,
+  isPlaylistDownloading,
+  requestPlaylistStop,
+  getPlaylistFailures,
+} from './download/playlistDownload'
 
 try {
   // Charge SPOTIFY_CLIENT_ID depuis .env (non versionné, cf. .env.example).
@@ -164,6 +170,12 @@ ipcMain.handle('download:playlist', (_event, playlistId: number) => {
   return { started: true }
 })
 
+ipcMain.handle('download:pausePlaylist', (_event, playlistId: number) => {
+  requestPlaylistStop(playlistId)
+})
+
+ipcMain.handle('download:listPlaylistFailed', (_event, playlistId: number) => getPlaylistFailures(playlistId))
+
 // Ouvre le dossier de la bibliothèque dans l'explorateur Windows. shell.openPath
 // est l'API Electron dédiée à ça (pas de spawn manuel d'explorer.exe) ; le
 // dossier est créé au besoin s'il n'existe pas encore (avant tout téléchargement).
@@ -175,6 +187,7 @@ ipcMain.handle('download:openMusicFolder', async () => {
 })
 
 app.whenReady().then(async () => {
+
   // Toute ligne encore "downloading" vient d'un crash/coupure survenu pendant
   // un téléchargement précédent — on la remet en pending avant que l'UI ne
   // permette de relancer la queue (test CLAUDE.md #7).

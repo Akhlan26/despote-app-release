@@ -63,7 +63,7 @@ contextBridge.exposeInMainWorld('despote', {
       playlistId: number
       title: string
       artist: string
-      status: 'copied' | 'failed'
+      status: 'downloading' | 'copied' | 'failed'
       error?: string
       remaining: number
     }) => void,
@@ -77,11 +77,15 @@ contextBridge.exposeInMainWorld('despote', {
       playlistId: number
       copied: number
       failed: number
-      stopReason: 'done' | 'circuit-breaker'
+      stopReason: 'done' | 'stopped' | 'circuit-breaker'
     }) => void,
   ): (() => void) => {
     const listener = (_event: Electron.IpcRendererEvent, result: unknown) => callback(result as never)
     ipcRenderer.on('playlist:finished', listener)
     return () => ipcRenderer.removeListener('playlist:finished', listener)
   },
+  pausePlaylistDownload: (playlistId: number): Promise<void> =>
+    ipcRenderer.invoke('download:pausePlaylist', playlistId),
+  listPlaylistFailed: (playlistId: number): Promise<{ title: string; artist: string; error: string }[]> =>
+    ipcRenderer.invoke('download:listPlaylistFailed', playlistId),
 })

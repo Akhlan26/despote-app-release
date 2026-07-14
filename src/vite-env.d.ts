@@ -45,7 +45,7 @@ interface Window {
         playlistId: number
         title: string
         artist: string
-        status: 'copied' | 'failed'
+        status: 'downloading' | 'copied' | 'failed'
         error?: string
         remaining: number
       }) => void,
@@ -55,8 +55,10 @@ interface Window {
         playlistId: number
         copied: number
         failed: number
-        stopReason: 'done' | 'circuit-breaker'
+        stopReason: 'done' | 'stopped' | 'circuit-breaker'
       }) => void,
     ) => () => void
+    pausePlaylistDownload: (playlistId: number) => Promise<void>
+    listPlaylistFailed: (playlistId: number) => Promise<{ title: string; artist: string; error: string }[]>
   }
 }
