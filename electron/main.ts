@@ -1,5 +1,6 @@
-import { app, BrowserWindow, session, ipcMain } from 'electron'
+import { app, BrowserWindow, session, ipcMain, shell } from 'electron'
 import path from 'node:path'
+import fs from 'node:fs/promises'
 import { getDb } from './db/connection'
 import { login, logout, isConnected } from './auth/spotifyAuth'
 import { importFromSpotify } from './import/spotifyImport'
@@ -10,6 +11,7 @@ import {
   requestStop,
   resetStaleDownloads,
   isDownloading,
+  getMusicRoot,
 } from './download/downloadManager'
 
 try {
@@ -133,6 +135,16 @@ ipcMain.handle('download:start', () => {
   })
 
   return { started: true }
+})
+
+// Ouvre le dossier de la bibliothèque dans l'explorateur Windows. shell.openPath
+// est l'API Electron dédiée à ça (pas de spawn manuel d'explorer.exe) ; le
+// dossier est créé au besoin s'il n'existe pas encore (avant tout téléchargement).
+ipcMain.handle('download:openMusicFolder', async () => {
+  const musicRoot = getMusicRoot()
+  await fs.mkdir(musicRoot, { recursive: true })
+  const error = await shell.openPath(musicRoot)
+  if (error) throw new Error(error)
 })
 
 app.whenReady().then(async () => {

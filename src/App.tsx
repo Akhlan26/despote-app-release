@@ -102,6 +102,10 @@ export default function App() {
     await window.despote.stopDownloads()
   }
 
+  async function handleOpenMusicFolder() {
+    await window.despote.openMusicFolder()
+  }
+
   return (
     <div className="app-shell">
       <h1>Déspote Hi-Fi</h1>
@@ -169,7 +173,8 @@ export default function App() {
         <button onClick={handleStopDownloads}>Arrêter (après le titre en cours)</button>
       ) : (
         <button onClick={handleStartDownloads}>Démarrer le téléchargement</button>
-      )}
+      )}{' '}
+      <button onClick={handleOpenMusicFolder}>Ouvrir le dossier des musiques</button>
       {lastProgress && (
         <p>
           {lastProgress.status === 'downloading' && `Téléchargement : ${lastProgress.artist} — ${lastProgress.title}`}

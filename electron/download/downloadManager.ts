@@ -31,7 +31,7 @@ export interface QueueSummary {
   downloadedTracks: number
 }
 
-function getMusicRoot(): string {
+export function getMusicRoot(): string {
   return path.join(app.getPath('music'), 'Despote Hi-Fi')
 }
 

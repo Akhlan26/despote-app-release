@@ -48,4 +48,5 @@ contextBridge.exposeInMainWorld('despote', {
     ipcRenderer.on('download:finished', listener)
     return () => ipcRenderer.removeListener('download:finished', listener)
   },
+  openMusicFolder: (): Promise<void> => ipcRenderer.invoke('download:openMusicFolder'),
 })

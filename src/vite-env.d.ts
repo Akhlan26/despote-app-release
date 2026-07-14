@@ -33,5 +33,6 @@ interface Window {
       }) => void,
     ) => () => void
     onDownloadFinished: (callback: (result: { reason: string }) => void) => () => void
+    openMusicFolder: () => Promise<void>
   }
 }
