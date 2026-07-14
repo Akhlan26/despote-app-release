@@ -21,7 +21,7 @@ const CONSECUTIVE_FAILURE_LIMIT = 3
 // propre dossier de staging isolé, cf. spotdlRunner.ts). 3 à la fois est un
 // compromis : assez pour accélérer nettement, pas assez pour se faire
 // throttle/bannir par YouTube comme le ferait un scraping massif en parallèle.
-const CONCURRENT_DOWNLOADS = 3
+export const CONCURRENT_DOWNLOADS = 3
 
 export interface DownloadProgress {
   trackId: number
@@ -43,7 +43,7 @@ export function getMusicRoot(): string {
   return path.join(app.getPath('music'), 'Despote Hi-Fi')
 }
 
-function getStagingRoot(): string {
+export function getStagingRoot(): string {
   return path.join(app.getPath('temp'), 'despote-hifi-staging')
 }
 
@@ -90,6 +90,37 @@ export function enqueuePendingTracks(): number {
   return result.changes
 }
 
+// Remet à zéro les titres définitivement échoués : ils repartent pour
+// MAX_ATTEMPTS tentatives fraîches (sans ça, un seul nouvel échec les
+// renverrait direct en "failed" puisque `attempts` resterait à son maximum).
+export function retryFailedTracks(): number {
+  const db = getDb()
+  const result = db
+    .prepare("UPDATE download_queue SET status = 'pending', attempts = 0, last_error = NULL WHERE status = 'failed'")
+    .run()
+  return result.changes
+}
+
+export interface FailedTrackInfo {
+  title: string
+  artist: string
+  error: string
+}
+
+export function getFailedTracks(): FailedTrackInfo[] {
+  const db = getDb()
+  return db
+    .prepare(
+      `SELECT t.title AS title, a.name AS artist, q.last_error AS error
+       FROM download_queue q
+       JOIN tracks t ON t.spotify_id = q.spotify_track_id
+       JOIN artists a ON a.id = t.artist_id
+       WHERE q.status = 'failed'
+       ORDER BY q.id`,
+    )
+    .all() as FailedTrackInfo[]
+}
+
 export function getQueueSummary(): QueueSummary {
   const db = getDb()
   const pending = (
@@ -108,14 +139,54 @@ export function getQueueSummary(): QueueSummary {
   return { pending, failed, totalTracks, downloadedTracks }
 }
 
-interface QueuedTrack {
-  queueId: number
-  attempts: number
+export interface TrackToDownload {
   trackId: number
   spotifyId: string
   title: string
   artistName: string
   albumTitle: string | null
+}
+
+// Cœur du téléchargement, réutilisé par la queue principale et par le
+// téléchargement de playlist (electron/download/playlistDownload.ts) :
+// télécharge, place le fichier dans Artiste/Album/Titre.mp3, met à jour
+// tracks.file_path/lyrics_path. Ne touche pas à download_queue — c'est aux
+// appelants de gérer leur propre suivi (queue partagée ou liste de playlist).
+export async function downloadTrackToLibrary(track: TrackToDownload): Promise<void> {
+  const db = getDb()
+  const stagingDir = path.join(getStagingRoot(), track.spotifyId)
+
+  try {
+    const { audioPath, lyricsPath } = await runSpotdl(track.spotifyId, stagingDir)
+
+    const artistDir = sanitizeFilename(track.artistName)
+    const albumDir = sanitizeFilename(track.albumTitle ?? 'Titres divers')
+    const fileBase = sanitizeFilename(track.title)
+    const finalDir = path.join(getMusicRoot(), artistDir, albumDir)
+    await fs.mkdir(finalDir, { recursive: true })
+
+    const finalAudioPath = path.join(finalDir, `${fileBase}.${AUDIO_FORMAT}`)
+    await fs.rename(audioPath, finalAudioPath)
+
+    let finalLyricsPath: string | null = null
+    if (lyricsPath) {
+      finalLyricsPath = path.join(finalDir, `${fileBase}.lrc`)
+      await fs.rename(lyricsPath, finalLyricsPath)
+    }
+
+    db.prepare('UPDATE tracks SET file_path = ?, lyrics_path = ? WHERE id = ?').run(
+      finalAudioPath,
+      finalLyricsPath,
+      track.trackId,
+    )
+  } finally {
+    await fs.rm(stagingDir, { recursive: true, force: true })
+  }
+}
+
+interface QueuedTrack extends TrackToDownload {
+  queueId: number
+  attempts: number
 }
 
 // Lit ET marque "downloading" en deux appels synchrones consécutifs, sans
@@ -161,31 +232,8 @@ async function downloadOneTrack(
     }
   ).c
 
-  const stagingDir = path.join(getStagingRoot(), next.spotifyId)
-
   try {
-    const { audioPath, lyricsPath } = await runSpotdl(next.spotifyId, stagingDir)
-
-    const artistDir = sanitizeFilename(next.artistName)
-    const albumDir = sanitizeFilename(next.albumTitle ?? 'Titres divers')
-    const fileBase = sanitizeFilename(next.title)
-    const finalDir = path.join(getMusicRoot(), artistDir, albumDir)
-    await fs.mkdir(finalDir, { recursive: true })
-
-    const finalAudioPath = path.join(finalDir, `${fileBase}.${AUDIO_FORMAT}`)
-    await fs.rename(audioPath, finalAudioPath)
-
-    let finalLyricsPath: string | null = null
-    if (lyricsPath) {
-      finalLyricsPath = path.join(finalDir, `${fileBase}.lrc`)
-      await fs.rename(lyricsPath, finalLyricsPath)
-    }
-
-    db.prepare('UPDATE tracks SET file_path = ?, lyrics_path = ? WHERE id = ?').run(
-      finalAudioPath,
-      finalLyricsPath,
-      next.trackId,
-    )
+    await downloadTrackToLibrary(next)
     db.prepare('DELETE FROM download_queue WHERE id = ?').run(next.queueId)
 
     onProgress({
@@ -216,8 +264,6 @@ async function downloadOneTrack(
       remaining: remaining - (status === 'failed' ? 1 : 0),
     })
     return false
-  } finally {
-    await fs.rm(stagingDir, { recursive: true, force: true })
   }
 }
 

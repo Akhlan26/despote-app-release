@@ -12,7 +12,10 @@ import {
   resetStaleDownloads,
   isDownloading,
   getMusicRoot,
+  retryFailedTracks,
+  getFailedTracks,
 } from './download/downloadManager'
+import { listPlaylists, downloadPlaylist, isPlaylistDownloading } from './download/playlistDownload'
 
 try {
   // Charge SPOTIFY_CLIENT_ID depuis .env (non versionné, cf. .env.example).
@@ -132,6 +135,30 @@ ipcMain.handle('download:start', () => {
     mainWindow?.webContents.send('download:progress', progress)
   }).then((reason) => {
     mainWindow?.webContents.send('download:finished', { reason })
+  })
+
+  return { started: true }
+})
+
+// Réessaie les titres définitivement échoués : ils repartent en pending avec
+// des tentatives fraîches (cf. retryFailedTracks). Le petit panneau d'échecs
+// (getFailedTracks) donne juste titre/artiste/raison, sans détail technique.
+ipcMain.handle('download:retryFailed', () => ({ retried: retryFailedTracks() }))
+
+ipcMain.handle('download:listFailed', () => getFailedTracks())
+
+// Canaux playlist : téléchargement indépendant de la queue principale, dans
+// Musique/Despote Hi-Fi/Playlists/<nom>/. Un titre déjà en bibliothèque est
+// simplement copié, jamais retéléchargé (cf. playlistDownload.ts).
+ipcMain.handle('library:listPlaylists', () => listPlaylists())
+
+ipcMain.handle('download:playlist', (_event, playlistId: number) => {
+  if (isPlaylistDownloading(playlistId)) return { started: false }
+
+  downloadPlaylist(playlistId, (progress) => {
+    mainWindow?.webContents.send('playlist:progress', { playlistId, ...progress })
+  }).then((result) => {
+    mainWindow?.webContents.send('playlist:finished', { playlistId, ...result })
   })
 
   return { started: true }

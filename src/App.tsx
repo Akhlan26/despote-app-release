@@ -30,9 +30,25 @@ export default function App() {
     error?: string
   } | null>(null)
   const [finishedReason, setFinishedReason] = useState<string | null>(null)
+  const [failedTracks, setFailedTracks] = useState<{ title: string; artist: string; error: string }[]>([])
+
+  const [playlists, setPlaylists] = useState<
+    { id: number; name: string; trackCount: number; downloadedCount: number }[]
+  >([])
+  const [playlistProgress, setPlaylistProgress] = useState<
+    Record<number, { title: string; artist: string; status: 'copied' | 'failed'; error?: string }>
+  >({})
 
   function refreshDownloadStatus() {
     window.despote.downloadStatus().then(setDownloadStatus)
+  }
+
+  function refreshFailedTracks() {
+    window.despote.listFailedDownloads().then(setFailedTracks)
+  }
+
+  function refreshPlaylists() {
+    window.despote.listPlaylists().then(setPlaylists)
   }
 
   useEffect(() => {
@@ -40,19 +56,31 @@ export default function App() {
     window.despote.dbHealth().then(setDbHealth).catch(() => setDbHealth('error'))
     window.despote.authStatus().then((s) => setConnected(s.connected))
     refreshDownloadStatus()
+    refreshFailedTracks()
+    refreshPlaylists()
 
     const unsubProgress = window.despote.onDownloadProgress((progress) => {
       setLastProgress(progress)
       refreshDownloadStatus()
+      if (progress.status === 'failed') refreshFailedTracks()
     })
     const unsubFinished = window.despote.onDownloadFinished(({ reason }) => {
       setFinishedReason(reason)
       refreshDownloadStatus()
+      refreshFailedTracks()
+    })
+    const unsubPlaylistProgress = window.despote.onPlaylistProgress((progress) => {
+      setPlaylistProgress((prev) => ({ ...prev, [progress.playlistId]: progress }))
+    })
+    const unsubPlaylistFinished = window.despote.onPlaylistFinished(() => {
+      refreshPlaylists()
     })
 
     return () => {
       unsubProgress()
       unsubFinished()
+      unsubPlaylistProgress()
+      unsubPlaylistFinished()
     }
   }, [])
 
@@ -104,6 +132,16 @@ export default function App() {
 
   async function handleOpenMusicFolder() {
     await window.despote.openMusicFolder()
+  }
+
+  async function handleRetryFailed() {
+    await window.despote.retryFailedDownloads()
+    refreshDownloadStatus()
+    refreshFailedTracks()
+  }
+
+  async function handleDownloadPlaylist(playlistId: number) {
+    await window.despote.downloadPlaylist(playlistId)
   }
 
   return (
@@ -174,7 +212,27 @@ export default function App() {
       ) : (
         <button onClick={handleStartDownloads}>Démarrer le téléchargement</button>
       )}{' '}
-      <button onClick={handleOpenMusicFolder}>Ouvrir le dossier des musiques</button>
+      <button onClick={handleOpenMusicFolder}>Ouvrir le dossier des musiques</button>{' '}
+      {failedTracks.length > 0 && <button onClick={handleRetryFailed}>Réessayer les échecs ({failedTracks.length})</button>}
+      {failedTracks.length > 0 && (
+        <div
+          style={{
+            maxHeight: '6em',
+            overflowY: 'auto',
+            fontSize: '0.8em',
+            border: '1px solid #444',
+            borderRadius: 4,
+            padding: '0.4em 0.6em',
+            marginTop: '0.4em',
+          }}
+        >
+          {failedTracks.map((f, i) => (
+            <div key={i}>
+              {f.artist} — {f.title} : {f.error}
+            </div>
+          ))}
+        </div>
+      )}
       {lastProgress && (
         <p>
           {lastProgress.status === 'downloading' && `Téléchargement : ${lastProgress.artist} — ${lastProgress.title}`}
@@ -189,6 +247,30 @@ export default function App() {
         </p>
       )}
       {finishedReason === 'empty' && <p>File d'attente terminée.</p>}
+
+      <h2>Playlists — dossiers dédiés</h2>
+      <p>
+        Télécharge une playlist indépendamment du reste : les titres déjà en bibliothèque sont
+        simplement copiés (pas retéléchargés) dans Musique/Despote Hi-Fi/Playlists/&lt;nom&gt;/.
+      </p>
+      <ul>
+        {playlists.map((p) => {
+          const progress = playlistProgress[p.id]
+          return (
+            <li key={p.id}>
+              {p.name} ({p.downloadedCount}/{p.trackCount} déjà en bibliothèque){' '}
+              <button onClick={() => handleDownloadPlaylist(p.id)}>Télécharger</button>
+              {progress && (
+                <span style={{ marginLeft: '0.5em', fontSize: '0.85em' }}>
+                  {progress.status === 'copied'
+                    ? `✓ ${progress.artist} — ${progress.title}`
+                    : `✗ ${progress.artist} — ${progress.title} (${progress.error})`}
+                </span>
+              )}
+            </li>
+          )
+        })}
+      </ul>
     </div>
   )
 }

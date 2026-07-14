@@ -49,4 +49,34 @@ contextBridge.exposeInMainWorld('despote', {
     return () => ipcRenderer.removeListener('download:finished', listener)
   },
   openMusicFolder: (): Promise<void> => ipcRenderer.invoke('download:openMusicFolder'),
+
+  retryFailedDownloads: (): Promise<{ retried: number }> => ipcRenderer.invoke('download:retryFailed'),
+  listFailedDownloads: (): Promise<{ title: string; artist: string; error: string }[]> =>
+    ipcRenderer.invoke('download:listFailed'),
+
+  listPlaylists: (): Promise<{ id: number; name: string; trackCount: number; downloadedCount: number }[]> =>
+    ipcRenderer.invoke('library:listPlaylists'),
+  downloadPlaylist: (playlistId: number): Promise<{ started: boolean }> =>
+    ipcRenderer.invoke('download:playlist', playlistId),
+  onPlaylistProgress: (
+    callback: (progress: {
+      playlistId: number
+      title: string
+      artist: string
+      status: 'copied' | 'failed'
+      error?: string
+      remaining: number
+    }) => void,
+  ): (() => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, progress: unknown) => callback(progress as never)
+    ipcRenderer.on('playlist:progress', listener)
+    return () => ipcRenderer.removeListener('playlist:progress', listener)
+  },
+  onPlaylistFinished: (
+    callback: (result: { playlistId: number; copied: number; failed: number }) => void,
+  ): (() => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, result: unknown) => callback(result as never)
+    ipcRenderer.on('playlist:finished', listener)
+    return () => ipcRenderer.removeListener('playlist:finished', listener)
+  },
 })

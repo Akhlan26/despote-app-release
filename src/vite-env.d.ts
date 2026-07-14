@@ -34,5 +34,24 @@ interface Window {
     ) => () => void
     onDownloadFinished: (callback: (result: { reason: string }) => void) => () => void
     openMusicFolder: () => Promise<void>
+
+    retryFailedDownloads: () => Promise<{ retried: number }>
+    listFailedDownloads: () => Promise<{ title: string; artist: string; error: string }[]>
+
+    listPlaylists: () => Promise<{ id: number; name: string; trackCount: number; downloadedCount: number }[]>
+    downloadPlaylist: (playlistId: number) => Promise<{ started: boolean }>
+    onPlaylistProgress: (
+      callback: (progress: {
+        playlistId: number
+        title: string
+        artist: string
+        status: 'copied' | 'failed'
+        error?: string
+        remaining: number
+      }) => void,
+    ) => () => void
+    onPlaylistFinished: (
+      callback: (result: { playlistId: number; copied: number; failed: number }) => void,
+    ) => () => void
   }
 }
