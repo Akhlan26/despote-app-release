@@ -3,6 +3,14 @@ import path from 'node:path'
 import { getDb } from './db/connection'
 import { login, logout, isConnected } from './auth/spotifyAuth'
 import { importFromSpotify } from './import/spotifyImport'
+import {
+  enqueuePendingTracks,
+  getQueueSummary,
+  processQueue,
+  requestStop,
+  resetStaleDownloads,
+  isDownloading,
+} from './download/downloadManager'
 
 try {
   // Charge SPOTIFY_CLIENT_ID depuis .env (non versionné, cf. .env.example).
@@ -102,7 +110,37 @@ ipcMain.handle('auth:logout', () => {
 // main process.
 ipcMain.handle('library:importFromSpotify', () => importFromSpotify())
 
-app.whenReady().then(() => {
+// Canaux IPC de l'étape 4 : téléchargement audio (wrapper spotDL) + tags +
+// paroles. Le téléchargement d'une bibliothèque complète peut prendre des
+// heures — 'download:start' ne bloque donc pas en attendant la fin, il lance
+// le traitement et pousse la progression via un événement, plutôt qu'une
+// seule grosse promesse IPC qui bloquerait le renderer.
+ipcMain.handle('download:enqueueAll', () => ({ enqueued: enqueuePendingTracks() }))
+
+ipcMain.handle('download:status', () => ({ ...getQueueSummary(), isDownloading: isDownloading() }))
+
+ipcMain.handle('download:stop', () => {
+  requestStop()
+})
+
+ipcMain.handle('download:start', () => {
+  if (isDownloading()) return { started: false }
+
+  processQueue((progress) => {
+    mainWindow?.webContents.send('download:progress', progress)
+  }).then((reason) => {
+    mainWindow?.webContents.send('download:finished', { reason })
+  })
+
+  return { started: true }
+})
+
+app.whenReady().then(async () => {
+  // Toute ligne encore "downloading" vient d'un crash/coupure survenu pendant
+  // un téléchargement précédent — on la remet en pending avant que l'UI ne
+  // permette de relancer la queue (test CLAUDE.md #7).
+  await resetStaleDownloads()
+
   // Content-Security-Policy stricte appliquée à toutes les réponses.
   // 'self' uniquement : aucun script/style/media externe ne doit charger
   // depuis le renderer. Les appels réseau (Spotify, spotDL...) passent tous

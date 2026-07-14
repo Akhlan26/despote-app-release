@@ -1,0 +1,227 @@
+import { app } from 'electron'
+import fs from 'node:fs/promises'
+import path from 'node:path'
+import type Database from 'better-sqlite3-multiple-ciphers'
+import { getDb } from '../db/connection'
+import { runSpotdl, AUDIO_FORMAT } from './spotdlRunner'
+import { sanitizeFilename } from './sanitize'
+
+const MAX_ATTEMPTS = 3
+// Coupe-circuit : plusieurs échecs consécutifs (pas forcément le même titre)
+// indiquent probablement un problème systémique (réseau coupé, spotDL/ffmpeg
+// cassé) plutôt que des titres individuellement introuvables. Sans ça, une
+// coupure réseau pendant un import de plusieurs milliers de titres
+// épuiserait les tentatives de TOUTE la bibliothèque en quelques minutes
+// (cf. CLAUDE.md, test "couper le wifi en plein téléchargement").
+const CONSECUTIVE_FAILURE_LIMIT = 3
+
+export interface DownloadProgress {
+  trackId: number
+  title: string
+  artist: string
+  status: 'downloading' | 'completed' | 'failed'
+  error?: string
+  remaining: number
+}
+
+export interface QueueSummary {
+  pending: number
+  failed: number
+  totalTracks: number
+  downloadedTracks: number
+}
+
+function getMusicRoot(): string {
+  return path.join(app.getPath('music'), 'Despote Hi-Fi')
+}
+
+function getStagingRoot(): string {
+  return path.join(app.getPath('temp'), 'despote-hifi-staging')
+}
+
+// Un seul traitement de queue à la fois (protège contre un double-clic sur
+// "Démarrer" qui lancerait deux boucles concurrentes sur la même base).
+let isProcessing = false
+let stopRequested = false
+
+export function requestStop(): void {
+  stopRequested = true
+}
+
+export function isDownloading(): boolean {
+  return isProcessing
+}
+
+// À appeler une fois au démarrage de l'app : toute ligne encore "downloading"
+// vient d'un crash/coupure pendant un téléchargement précédent (test CLAUDE.md
+// #7). On la remet en pending pour qu'elle soit retentée, et on nettoie le
+// dossier de staging correspondant (fichier potentiellement à moitié écrit).
+export async function resetStaleDownloads(): Promise<void> {
+  const db = getDb()
+  const stale = db
+    .prepare("SELECT spotify_track_id FROM download_queue WHERE status = 'downloading'")
+    .all() as { spotify_track_id: string }[]
+
+  db.prepare("UPDATE download_queue SET status = 'pending' WHERE status = 'downloading'").run()
+
+  for (const { spotify_track_id: spotifyId } of stale) {
+    await fs.rm(path.join(getStagingRoot(), spotifyId), { recursive: true, force: true })
+  }
+}
+
+export function enqueuePendingTracks(): number {
+  const db = getDb()
+  const result = db
+    .prepare(
+      `INSERT INTO download_queue (spotify_track_id)
+       SELECT spotify_id FROM tracks
+       WHERE file_path IS NULL AND spotify_id IS NOT NULL
+       ON CONFLICT(spotify_track_id) DO NOTHING`,
+    )
+    .run()
+  return result.changes
+}
+
+export function getQueueSummary(): QueueSummary {
+  const db = getDb()
+  const pending = (
+    db.prepare("SELECT count(*) AS c FROM download_queue WHERE status IN ('pending', 'downloading')").get() as {
+      c: number
+    }
+  ).c
+  const failed = (
+    db.prepare("SELECT count(*) AS c FROM download_queue WHERE status = 'failed'").get() as { c: number }
+  ).c
+  const totalTracks = (db.prepare('SELECT count(*) AS c FROM tracks').get() as { c: number }).c
+  const downloadedTracks = (
+    db.prepare('SELECT count(*) AS c FROM tracks WHERE file_path IS NOT NULL').get() as { c: number }
+  ).c
+
+  return { pending, failed, totalTracks, downloadedTracks }
+}
+
+interface QueuedTrack {
+  queueId: number
+  attempts: number
+  trackId: number
+  spotifyId: string
+  title: string
+  artistName: string
+  albumTitle: string | null
+}
+
+function getNextQueuedTrack(db: Database.Database): QueuedTrack | undefined {
+  return db
+    .prepare(
+      `SELECT
+         q.id AS queueId, q.attempts AS attempts,
+         t.id AS trackId, t.spotify_id AS spotifyId, t.title AS title,
+         a.name AS artistName, al.title AS albumTitle
+       FROM download_queue q
+       JOIN tracks t ON t.spotify_id = q.spotify_track_id
+       JOIN artists a ON a.id = t.artist_id
+       LEFT JOIN albums al ON al.id = t.album_id
+       WHERE q.status = 'pending'
+       ORDER BY q.id
+       LIMIT 1`,
+    )
+    .get() as QueuedTrack | undefined
+}
+
+export type StopReason = 'empty' | 'stopped' | 'circuit-breaker'
+
+export async function processQueue(
+  onProgress: (progress: DownloadProgress) => void,
+): Promise<StopReason> {
+  if (isProcessing) return 'stopped'
+  isProcessing = true
+  stopRequested = false
+  let consecutiveFailures = 0
+
+  const db = getDb()
+
+  try {
+    for (;;) {
+      if (stopRequested) return 'stopped'
+
+      const next = getNextQueuedTrack(db)
+      if (!next) return 'empty'
+
+      db.prepare("UPDATE download_queue SET status = 'downloading' WHERE id = ?").run(next.queueId)
+
+      const remaining = (
+        db.prepare("SELECT count(*) AS c FROM download_queue WHERE status IN ('pending', 'downloading')").get() as {
+          c: number
+        }
+      ).c
+
+      const stagingDir = path.join(getStagingRoot(), next.spotifyId)
+
+      try {
+        const { audioPath, lyricsPath } = await runSpotdl(
+          `https://open.spotify.com/track/${next.spotifyId}`,
+          stagingDir,
+        )
+
+        const artistDir = sanitizeFilename(next.artistName)
+        const albumDir = sanitizeFilename(next.albumTitle ?? 'Titres divers')
+        const fileBase = sanitizeFilename(next.title)
+        const finalDir = path.join(getMusicRoot(), artistDir, albumDir)
+        await fs.mkdir(finalDir, { recursive: true })
+
+        const finalAudioPath = path.join(finalDir, `${fileBase}.${AUDIO_FORMAT}`)
+        await fs.rename(audioPath, finalAudioPath)
+
+        let finalLyricsPath: string | null = null
+        if (lyricsPath) {
+          finalLyricsPath = path.join(finalDir, `${fileBase}.lrc`)
+          await fs.rename(lyricsPath, finalLyricsPath)
+        }
+
+        db.prepare('UPDATE tracks SET file_path = ?, lyrics_path = ? WHERE id = ?').run(
+          finalAudioPath,
+          finalLyricsPath,
+          next.trackId,
+        )
+        db.prepare('DELETE FROM download_queue WHERE id = ?').run(next.queueId)
+        consecutiveFailures = 0
+
+        onProgress({
+          trackId: next.trackId,
+          title: next.title,
+          artist: next.artistName,
+          status: 'completed',
+          remaining: remaining - 1,
+        })
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err)
+        const attempts = next.attempts + 1
+        const status = attempts >= MAX_ATTEMPTS ? 'failed' : 'pending'
+        db.prepare('UPDATE download_queue SET status = ?, attempts = ?, last_error = ? WHERE id = ?').run(
+          status,
+          attempts,
+          message,
+          next.queueId,
+        )
+        consecutiveFailures++
+
+        onProgress({
+          trackId: next.trackId,
+          title: next.title,
+          artist: next.artistName,
+          status: 'failed',
+          error: message,
+          remaining: remaining - (status === 'failed' ? 1 : 0),
+        })
+
+        if (consecutiveFailures >= CONSECUTIVE_FAILURE_LIMIT) {
+          return 'circuit-breaker'
+        }
+      } finally {
+        await fs.rm(stagingDir, { recursive: true, force: true })
+      }
+    }
+  } finally {
+    isProcessing = false
+  }
+}

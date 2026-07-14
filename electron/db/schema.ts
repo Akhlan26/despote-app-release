@@ -58,9 +58,11 @@ export function applySchema(db: Database.Database): void {
       updated_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
 
+    -- spotify_track_id UNIQUE : un seul job de téléchargement par titre, même
+    -- si enqueueAll() est appelé plusieurs fois (idempotent).
     CREATE TABLE IF NOT EXISTS download_queue (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
-      spotify_track_id TEXT NOT NULL,
+      spotify_track_id TEXT NOT NULL UNIQUE,
       status TEXT NOT NULL DEFAULT 'pending',
       attempts INTEGER NOT NULL DEFAULT 0,
       last_error TEXT,

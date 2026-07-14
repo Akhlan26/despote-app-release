@@ -16,10 +16,44 @@ export default function App() {
   } | null>(null)
   const [importError, setImportError] = useState<string | null>(null)
 
+  const [downloadStatus, setDownloadStatus] = useState<{
+    pending: number
+    failed: number
+    totalTracks: number
+    downloadedTracks: number
+    isDownloading: boolean
+  } | null>(null)
+  const [lastProgress, setLastProgress] = useState<{
+    title: string
+    artist: string
+    status: 'downloading' | 'completed' | 'failed'
+    error?: string
+  } | null>(null)
+  const [finishedReason, setFinishedReason] = useState<string | null>(null)
+
+  function refreshDownloadStatus() {
+    window.despote.downloadStatus().then(setDownloadStatus)
+  }
+
   useEffect(() => {
     window.despote.getVersion().then(setElectronVersion)
     window.despote.dbHealth().then(setDbHealth).catch(() => setDbHealth('error'))
     window.despote.authStatus().then((s) => setConnected(s.connected))
+    refreshDownloadStatus()
+
+    const unsubProgress = window.despote.onDownloadProgress((progress) => {
+      setLastProgress(progress)
+      refreshDownloadStatus()
+    })
+    const unsubFinished = window.despote.onDownloadFinished(({ reason }) => {
+      setFinishedReason(reason)
+      refreshDownloadStatus()
+    })
+
+    return () => {
+      unsubProgress()
+      unsubFinished()
+    }
   }, [])
 
   async function handleLogin() {
@@ -51,6 +85,21 @@ export default function App() {
     } finally {
       setImporting(false)
     }
+  }
+
+  async function handleEnqueue() {
+    await window.despote.enqueueDownloads()
+    refreshDownloadStatus()
+  }
+
+  async function handleStartDownloads() {
+    setFinishedReason(null)
+    await window.despote.startDownloads()
+    refreshDownloadStatus()
+  }
+
+  async function handleStopDownloads() {
+    await window.despote.stopDownloads()
   }
 
   return (
@@ -104,6 +153,37 @@ export default function App() {
           {importError && <p style={{ color: '#f87171' }}>Erreur : {importError}</p>}
         </>
       )}
+
+      <h2>Téléchargement — Étape 4</h2>
+      {downloadStatus && (
+        <ul>
+          <li>
+            Téléchargés : {downloadStatus.downloadedTracks} / {downloadStatus.totalTracks}
+          </li>
+          <li>En attente : {downloadStatus.pending}</li>
+          <li>Échecs définitifs : {downloadStatus.failed}</li>
+        </ul>
+      )}
+      <button onClick={handleEnqueue}>Mettre en file les titres non téléchargés</button>{' '}
+      {downloadStatus?.isDownloading ? (
+        <button onClick={handleStopDownloads}>Arrêter (après le titre en cours)</button>
+      ) : (
+        <button onClick={handleStartDownloads}>Démarrer le téléchargement</button>
+      )}
+      {lastProgress && (
+        <p>
+          {lastProgress.status === 'downloading' && `Téléchargement : ${lastProgress.artist} — ${lastProgress.title}`}
+          {lastProgress.status === 'completed' && `✓ ${lastProgress.artist} — ${lastProgress.title}`}
+          {lastProgress.status === 'failed' &&
+            `✗ ${lastProgress.artist} — ${lastProgress.title} (${lastProgress.error})`}
+        </p>
+      )}
+      {finishedReason === 'circuit-breaker' && (
+        <p style={{ color: '#f87171' }}>
+          Arrêté après plusieurs échecs consécutifs — vérifie ta connexion réseau puis relance.
+        </p>
+      )}
+      {finishedReason === 'empty' && <p>File d'attente terminée.</p>}
     </div>
   )
 }

@@ -16,4 +16,36 @@ contextBridge.exposeInMainWorld('despote', {
     playlistsSkipped: { name: string; reason: string }[]
     totalTracksInLibrary: number
   }> => ipcRenderer.invoke('library:importFromSpotify'),
+
+  enqueueDownloads: (): Promise<{ enqueued: number }> => ipcRenderer.invoke('download:enqueueAll'),
+  downloadStatus: (): Promise<{
+    pending: number
+    failed: number
+    totalTracks: number
+    downloadedTracks: number
+    isDownloading: boolean
+  }> => ipcRenderer.invoke('download:status'),
+  startDownloads: (): Promise<{ started: boolean }> => ipcRenderer.invoke('download:start'),
+  stopDownloads: (): Promise<void> => ipcRenderer.invoke('download:stop'),
+  onDownloadProgress: (
+    callback: (progress: {
+      trackId: number
+      title: string
+      artist: string
+      status: 'downloading' | 'completed' | 'failed'
+      error?: string
+      remaining: number
+    }) => void,
+  ): (() => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, progress: unknown) =>
+      callback(progress as never)
+    ipcRenderer.on('download:progress', listener)
+    return () => ipcRenderer.removeListener('download:progress', listener)
+  },
+  onDownloadFinished: (callback: (result: { reason: string }) => void): (() => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, result: unknown) =>
+      callback(result as never)
+    ipcRenderer.on('download:finished', listener)
+    return () => ipcRenderer.removeListener('download:finished', listener)
+  },
 })
