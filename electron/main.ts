@@ -22,7 +22,7 @@ import {
   requestPlaylistStop,
   getPlaylistFailures,
 } from './download/playlistDownload'
-import { getTracks, type TrackSortBy, type SortDir } from './library/tracks'
+import { getTracks, getLyrics, getTrackCover, type TrackSortBy, type SortDir } from './library/tracks'
 
 try {
   // Charge SPOTIFY_CLIENT_ID depuis .env (non versionné, cf. .env.example).
@@ -129,6 +129,12 @@ ipcMain.handle(
   'library:getTracks',
   (_event, options: { search?: string; sortBy?: TrackSortBy; sortDir?: SortDir }) => getTracks(options),
 )
+
+// Étape 6 : le lecteur ne lit ni le fichier .lrc ni les tags audio lui-même
+// (pas d'accès fs côté renderer) — le main process lit et renvoie le texte
+// brut / une data URL, jamais un chemin de fichier arbitraire à ouvrir.
+ipcMain.handle('library:getLyrics', (_event, trackId: number) => getLyrics(trackId))
+ipcMain.handle('library:getTrackCover', (_event, trackId: number) => getTrackCover(trackId))
 
 // Canaux IPC de l'étape 4 : téléchargement audio (wrapper spotDL) + tags +
 // paroles. Le téléchargement d'une bibliothèque complète peut prendre des

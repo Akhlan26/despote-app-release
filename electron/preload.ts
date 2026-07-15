@@ -102,6 +102,11 @@ contextBridge.exposeInMainWorld('despote', {
       duration: number | null
       addedAt: string
       downloaded: boolean
+      filePath: string | null
     }[]
   > => ipcRenderer.invoke('library:getTracks', options),
+
+  getLyrics: (trackId: number): Promise<string | null> => ipcRenderer.invoke('library:getLyrics', trackId),
+  getTrackCover: (trackId: number): Promise<string | null> =>
+    ipcRenderer.invoke('library:getTrackCover', trackId),
 })

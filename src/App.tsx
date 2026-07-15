@@ -1,11 +1,6 @@
 import { useEffect, useState } from 'react'
-
-function formatDuration(seconds: number | null): string {
-  if (seconds === null) return '--:--'
-  const m = Math.floor(seconds / 60)
-  const s = seconds % 60
-  return `${m}:${String(s).padStart(2, '0')}`
-}
+import Player from './Player'
+import { formatDuration } from './lib/format'
 
 function ProgressBar({ percent }: { percent: number }) {
   const clamped = Math.min(100, Math.max(0, percent))
@@ -116,8 +111,18 @@ export default function App() {
   }
 
   const [libraryTracks, setLibraryTracks] = useState<
-    { id: number; title: string; artist: string; album: string | null; duration: number | null; addedAt: string; downloaded: boolean }[]
+    {
+      id: number
+      title: string
+      artist: string
+      album: string | null
+      duration: number | null
+      addedAt: string
+      downloaded: boolean
+      filePath: string | null
+    }[]
   >([])
+  const [currentTrackId, setCurrentTrackId] = useState<number | null>(null)
   const [librarySearch, setLibrarySearch] = useState('')
   const [librarySortBy, setLibrarySortBy] = useState<'added_at' | 'title' | 'artist' | 'album'>('added_at')
   const [librarySortDir, setLibrarySortDir] = useState<'asc' | 'desc'>('desc')
@@ -462,6 +467,9 @@ export default function App() {
           )
         })()}
 
+      <h2>Lecteur — Étape 6</h2>
+      <Player tracks={libraryTracks} currentTrackId={currentTrackId} onSelectTrack={setCurrentTrackId} />
+
       <h2>Bibliothèque — Tous les titres</h2>
       <input
         type="text"
@@ -492,16 +500,27 @@ export default function App() {
               <th style={{ textAlign: 'left', padding: '0.3em 0.5em' }}>Album</th>
               <th style={{ textAlign: 'right', padding: '0.3em 0.5em' }}>Durée</th>
               <th style={{ textAlign: 'center', padding: '0.3em 0.5em' }}>Téléchargé</th>
+              <th style={{ padding: '0.3em 0.5em' }}></th>
             </tr>
           </thead>
           <tbody>
             {libraryTracks.slice(0, 200).map((t) => (
-              <tr key={t.id} style={{ borderTop: '1px solid #333' }}>
+              <tr
+                key={t.id}
+                style={{ borderTop: '1px solid #333', background: t.id === currentTrackId ? '#1f2d24' : undefined }}
+              >
                 <td style={{ padding: '0.3em 0.5em' }}>{t.title}</td>
                 <td style={{ padding: '0.3em 0.5em' }}>{t.artist}</td>
                 <td style={{ padding: '0.3em 0.5em' }}>{t.album ?? '—'}</td>
                 <td style={{ padding: '0.3em 0.5em', textAlign: 'right' }}>{formatDuration(t.duration)}</td>
                 <td style={{ padding: '0.3em 0.5em', textAlign: 'center' }}>{t.downloaded ? '✓' : ''}</td>
+                <td style={{ padding: '0.3em 0.5em' }}>
+                  {t.downloaded && (
+                    <button onClick={() => setCurrentTrackId(t.id)} title="Lire">
+                      ▶
+                    </button>
+                  )}
+                </td>
               </tr>
             ))}
           </tbody>

@@ -74,7 +74,10 @@ interface Window {
         duration: number | null
         addedAt: string
         downloaded: boolean
+        filePath: string | null
       }[]
     >
+    getLyrics: (trackId: number) => Promise<string | null>
+    getTrackCover: (trackId: number) => Promise<string | null>
   }
 }

@@ -1,3 +1,5 @@
+import fs from 'node:fs/promises'
+import { parseFile } from 'music-metadata'
 import { getDb } from '../db/connection'
 
 export interface LibraryTrack {
@@ -8,6 +10,7 @@ export interface LibraryTrack {
   duration: number | null
   addedAt: string
   downloaded: boolean
+  filePath: string | null
 }
 
 export type TrackSortBy = 'added_at' | 'title' | 'artist' | 'album'
@@ -58,5 +61,43 @@ export function getTracks(options: GetTracksOptions = {}): LibraryTrack[] {
     filePath: string | null
   }[]
 
-  return rows.map(({ filePath, ...rest }) => ({ ...rest, downloaded: filePath !== null }))
+  return rows.map((r) => ({ ...r, downloaded: r.filePath !== null }))
+}
+
+// Le renderer ne lit jamais le fichier .lrc lui-même (pas d'accès fs côté
+// renderer, sandbox oblige) : le main process lit le texte et le renvoie tel
+// quel, le parsing du format LRC ([mm:ss.xx]texte) se fait côté UI.
+export async function getLyrics(trackId: number): Promise<string | null> {
+  const db = getDb()
+  const row = db.prepare('SELECT lyrics_path AS lyricsPath FROM tracks WHERE id = ?').get(trackId) as
+    | { lyricsPath: string | null }
+    | undefined
+  if (!row?.lyricsPath) return null
+
+  try {
+    return await fs.readFile(row.lyricsPath, 'utf-8')
+  } catch {
+    return null
+  }
+}
+
+// spotDL embarque la jaquette directement dans les tags du fichier audio (pas
+// de fichier cover.jpg séparé) : on l'extrait à la demande plutôt qu'à
+// l'import, pour ne payer ce coût que pour le titre réellement affiché dans
+// le lecteur.
+export async function getTrackCover(trackId: number): Promise<string | null> {
+  const db = getDb()
+  const row = db.prepare('SELECT file_path AS filePath FROM tracks WHERE id = ?').get(trackId) as
+    | { filePath: string | null }
+    | undefined
+  if (!row?.filePath) return null
+
+  try {
+    const metadata = await parseFile(row.filePath, { skipCovers: false })
+    const picture = metadata.common.picture?.[0]
+    if (!picture) return null
+    return `data:${picture.format};base64,${Buffer.from(picture.data).toString('base64')}`
+  } catch {
+    return null
+  }
 }
