@@ -14,6 +14,10 @@ interface PlayerProps {
   tracks: PlayableTrack[]
   currentTrackId: number | null
   onSelectTrack: (trackId: number) => void
+  // "Suivant" (bouton ⏭ ou fin de lecture) dépend de la file d'attente (étape
+  // 7), gérée par App.tsx — Player ne sait pas si une file existe, il délègue
+  // entièrement cette décision plutôt que de dupliquer la logique.
+  onNext: () => void
 }
 
 // file:// est explicitement autorisé par la CSP (media-src 'self' file:,
@@ -24,7 +28,7 @@ function toFileUrl(path: string): string {
   return `file://${normalized.startsWith('/') ? '' : '/'}${encodeURI(normalized)}`
 }
 
-export default function Player({ tracks, currentTrackId, onSelectTrack }: PlayerProps) {
+export default function Player({ tracks, currentTrackId, onSelectTrack, onNext }: PlayerProps) {
   const audioRef = useRef<HTMLAudioElement>(null)
   const [isPlaying, setIsPlaying] = useState(false)
   const [currentTime, setCurrentTime] = useState(0)
@@ -75,14 +79,14 @@ export default function Player({ tracks, currentTrackId, onSelectTrack }: Player
     }
   }
 
-  function playAtOffset(offset: number) {
-    // Ne saute que parmi les titres réellement téléchargés — inutile
-    // d'essayer de lire un titre dont le fichier n'existe pas encore.
+  // "Précédent" reste une navigation simple dans la liste affichée — revenir
+  // en arrière ne doit pas consommer la file d'attente (qui n'avance que
+  // vers l'avant).
+  function playPrevious() {
     const downloaded = tracks.filter((t) => t.filePath)
     const pos = downloaded.findIndex((t) => t.id === currentTrackId)
-    if (pos === -1) return
-    const next = downloaded[pos + offset]
-    if (next) onSelectTrack(next.id)
+    if (pos <= 0) return
+    onSelectTrack(downloaded[pos - 1].id)
   }
 
   function handleSeek(value: number) {
@@ -98,7 +102,7 @@ export default function Player({ tracks, currentTrackId, onSelectTrack }: Player
         ref={audioRef}
         onTimeUpdate={(e) => setCurrentTime(e.currentTarget.currentTime)}
         onLoadedMetadata={(e) => setDuration(e.currentTarget.duration)}
-        onEnded={() => playAtOffset(1)}
+        onEnded={onNext}
         onPlay={() => setIsPlaying(true)}
         onPause={() => setIsPlaying(false)}
       />
@@ -115,11 +119,11 @@ export default function Player({ tracks, currentTrackId, onSelectTrack }: Player
               <strong>{currentTrack.title}</strong> — {currentTrack.artist}
             </p>
             <div>
-              <button onClick={() => playAtOffset(-1)}>⏮</button>{' '}
+              <button onClick={playPrevious}>⏮</button>{' '}
               <button onClick={togglePlay} disabled={!currentTrack.filePath}>
                 {isPlaying ? '⏸' : '▶'}
               </button>{' '}
-              <button onClick={() => playAtOffset(1)}>⏭</button>{' '}
+              <button onClick={onNext}>⏭</button>{' '}
               <span style={{ fontSize: '0.85em' }}>
                 {formatDuration(currentTime)} / {formatDuration(duration)}
               </span>

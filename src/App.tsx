@@ -2,6 +2,17 @@ import { useEffect, useState } from 'react'
 import Player from './Player'
 import { formatDuration } from './lib/format'
 
+interface LibraryTrack {
+  id: number
+  title: string
+  artist: string
+  album: string | null
+  duration: number | null
+  addedAt: string
+  downloaded: boolean
+  filePath: string | null
+}
+
 function ProgressBar({ percent }: { percent: number }) {
   const clamped = Math.min(100, Math.max(0, percent))
   return (
@@ -110,19 +121,9 @@ export default function App() {
       .then((tracks) => setPlaylistFailedTracks((prev) => ({ ...prev, [playlistId]: tracks })))
   }
 
-  const [libraryTracks, setLibraryTracks] = useState<
-    {
-      id: number
-      title: string
-      artist: string
-      album: string | null
-      duration: number | null
-      addedAt: string
-      downloaded: boolean
-      filePath: string | null
-    }[]
-  >([])
+  const [libraryTracks, setLibraryTracks] = useState<LibraryTrack[]>([])
   const [currentTrackId, setCurrentTrackId] = useState<number | null>(null)
+  const [queue, setQueue] = useState<LibraryTrack[]>([])
   const [librarySearch, setLibrarySearch] = useState('')
   const [librarySortBy, setLibrarySortBy] = useState<'added_at' | 'title' | 'artist' | 'album'>('added_at')
   const [librarySortDir, setLibrarySortDir] = useState<'asc' | 'desc'>('desc')
@@ -265,6 +266,44 @@ export default function App() {
 
   async function handlePausePlaylist(playlistId: number) {
     await window.despote.pausePlaylistDownload(playlistId)
+  }
+
+  function addToQueue(track: LibraryTrack) {
+    setQueue((q) => [...q, track])
+  }
+
+  function removeFromQueue(index: number) {
+    setQueue((q) => q.filter((_, i) => i !== index))
+  }
+
+  function moveInQueue(index: number, direction: -1 | 1) {
+    setQueue((q) => {
+      const target = index + direction
+      if (target < 0 || target >= q.length) return q
+      const copy = [...q]
+      ;[copy[index], copy[target]] = [copy[target], copy[index]]
+      return copy
+    })
+  }
+
+  function clearQueue() {
+    setQueue([])
+  }
+
+  // Bouton ⏭ et fin de lecture naturelle : la file d'attente est prioritaire
+  // sur la simple navigation dans la liste affichée (comportement attendu
+  // d'une vraie file, type lecteur Spotify/Navidrome).
+  function playNext() {
+    if (queue.length > 0) {
+      const [next, ...rest] = queue
+      setQueue(rest)
+      setCurrentTrackId(next.id)
+      return
+    }
+    const downloaded = libraryTracks.filter((t) => t.filePath)
+    const pos = downloaded.findIndex((t) => t.id === currentTrackId)
+    const next = downloaded[pos + 1]
+    if (next) setCurrentTrackId(next.id)
   }
 
   return (
@@ -468,7 +507,36 @@ export default function App() {
         })()}
 
       <h2>Lecteur — Étape 6</h2>
-      <Player tracks={libraryTracks} currentTrackId={currentTrackId} onSelectTrack={setCurrentTrackId} />
+      <Player
+        tracks={libraryTracks}
+        currentTrackId={currentTrackId}
+        onSelectTrack={setCurrentTrackId}
+        onNext={playNext}
+      />
+
+      <h2>File d'attente — Étape 7</h2>
+      {queue.length === 0 && <p style={{ opacity: 0.7, fontSize: '0.9em' }}>Vide — ajoute des titres depuis la bibliothèque.</p>}
+      {queue.length > 0 && (
+        <>
+          <button onClick={clearQueue}>Vider la file</button>
+          <ol style={{ fontSize: '0.85em', paddingLeft: '1.2em' }}>
+            {queue.map((t, i) => (
+              <li key={`${t.id}-${i}`} style={{ margin: '0.2em 0' }}>
+                {t.artist} — {t.title}{' '}
+                <button onClick={() => moveInQueue(i, -1)} disabled={i === 0} title="Monter">
+                  ↑
+                </button>{' '}
+                <button onClick={() => moveInQueue(i, 1)} disabled={i === queue.length - 1} title="Descendre">
+                  ↓
+                </button>{' '}
+                <button onClick={() => removeFromQueue(i)} title="Retirer">
+                  ✕
+                </button>
+              </li>
+            ))}
+          </ol>
+        </>
+      )}
 
       <h2>Bibliothèque — Tous les titres</h2>
       <input
@@ -516,9 +584,14 @@ export default function App() {
                 <td style={{ padding: '0.3em 0.5em', textAlign: 'center' }}>{t.downloaded ? '✓' : ''}</td>
                 <td style={{ padding: '0.3em 0.5em' }}>
                   {t.downloaded && (
-                    <button onClick={() => setCurrentTrackId(t.id)} title="Lire">
-                      ▶
-                    </button>
+                    <>
+                      <button onClick={() => setCurrentTrackId(t.id)} title="Lire">
+                        ▶
+                      </button>{' '}
+                      <button onClick={() => addToQueue(t)} title="Ajouter à la file">
+                        +
+                      </button>
+                    </>
                   )}
                 </td>
               </tr>
