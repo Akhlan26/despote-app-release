@@ -79,5 +79,11 @@ interface Window {
     >
     getLyrics: (trackId: number) => Promise<string | null>
     getTrackCover: (trackId: number) => Promise<string | null>
+
+    createPlaylist: (name: string) => Promise<{ id: number }>
+    renamePlaylist: (playlistId: number, name: string) => Promise<void>
+    deletePlaylist: (playlistId: number) => Promise<void>
+    addTrackToPlaylist: (playlistId: number, trackId: number) => Promise<void>
+    removeTrackFromPlaylist: (playlistId: number, trackId: number) => Promise<void>
   }
 }

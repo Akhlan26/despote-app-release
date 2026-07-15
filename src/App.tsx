@@ -102,6 +102,9 @@ export default function App() {
   const [playlistFailedTracks, setPlaylistFailedTracks] = useState<
     Record<number, { title: string; artist: string; error: string }[]>
   >({})
+  const [newPlaylistName, setNewPlaylistName] = useState('')
+  const [renamingPlaylistId, setRenamingPlaylistId] = useState<number | null>(null)
+  const [renameValue, setRenameValue] = useState('')
 
   function refreshDownloadStatus() {
     window.despote.downloadStatus().then(setDownloadStatus)
@@ -266,6 +269,31 @@ export default function App() {
 
   async function handlePausePlaylist(playlistId: number) {
     await window.despote.pausePlaylistDownload(playlistId)
+  }
+
+  async function handleCreatePlaylist() {
+    if (!newPlaylistName.trim()) return
+    await window.despote.createPlaylist(newPlaylistName)
+    setNewPlaylistName('')
+    refreshPlaylists()
+  }
+
+  async function handleConfirmRename(playlistId: number) {
+    if (!renameValue.trim()) return
+    await window.despote.renamePlaylist(playlistId, renameValue)
+    setRenamingPlaylistId(null)
+    refreshPlaylists()
+  }
+
+  async function handleDeletePlaylist(playlistId: number) {
+    await window.despote.deletePlaylist(playlistId)
+    if (selectedPlaylistId === playlistId) setSelectedPlaylistId(null)
+    refreshPlaylists()
+  }
+
+  async function handleAddTrackToPlaylist(playlistId: number, trackId: number) {
+    await window.despote.addTrackToPlaylist(playlistId, trackId)
+    refreshPlaylists()
   }
 
   function addToQueue(track: LibraryTrack) {
@@ -506,6 +534,52 @@ export default function App() {
           )
         })()}
 
+      <h2>Playlists locales — Étape 8</h2>
+      <input
+        type="text"
+        placeholder="Nom de la nouvelle playlist"
+        value={newPlaylistName}
+        onChange={(e) => setNewPlaylistName(e.target.value)}
+        onKeyDown={(e) => e.key === 'Enter' && handleCreatePlaylist()}
+      />{' '}
+      <button onClick={handleCreatePlaylist} disabled={!newPlaylistName.trim()}>
+        Créer
+      </button>
+      <ul style={{ fontSize: '0.85em' }}>
+        {playlists
+          .filter((p) => p.id !== 0)
+          .map((p) => (
+            <li key={p.id} style={{ margin: '0.2em 0' }}>
+              {renamingPlaylistId === p.id ? (
+                <>
+                  <input
+                    type="text"
+                    value={renameValue}
+                    onChange={(e) => setRenameValue(e.target.value)}
+                    onKeyDown={(e) => e.key === 'Enter' && handleConfirmRename(p.id)}
+                    autoFocus
+                  />{' '}
+                  <button onClick={() => handleConfirmRename(p.id)}>OK</button>{' '}
+                  <button onClick={() => setRenamingPlaylistId(null)}>Annuler</button>
+                </>
+              ) : (
+                <>
+                  {p.name} ({p.trackCount} titres){' '}
+                  <button
+                    onClick={() => {
+                      setRenamingPlaylistId(p.id)
+                      setRenameValue(p.name)
+                    }}
+                  >
+                    Renommer
+                  </button>{' '}
+                  <button onClick={() => handleDeletePlaylist(p.id)}>Supprimer</button>
+                </>
+              )}
+            </li>
+          ))}
+      </ul>
+
       <h2>Lecteur — Étape 6</h2>
       <Player
         tracks={libraryTracks}
@@ -590,8 +664,26 @@ export default function App() {
                       </button>{' '}
                       <button onClick={() => addToQueue(t)} title="Ajouter à la file">
                         +
-                      </button>
+                      </button>{' '}
                     </>
+                  )}
+                  {playlists.filter((p) => p.id !== 0).length > 0 && (
+                    <select
+                      value=""
+                      onChange={(e) => {
+                        if (e.target.value) handleAddTrackToPlaylist(Number(e.target.value), t.id)
+                      }}
+                      title="Ajouter à une playlist"
+                    >
+                      <option value="">+ Playlist...</option>
+                      {playlists
+                        .filter((p) => p.id !== 0)
+                        .map((p) => (
+                          <option key={p.id} value={p.id}>
+                            {p.name}
+                          </option>
+                        ))}
+                    </select>
                   )}
                 </td>
               </tr>

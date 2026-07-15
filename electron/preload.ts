@@ -109,4 +109,13 @@ contextBridge.exposeInMainWorld('despote', {
   getLyrics: (trackId: number): Promise<string | null> => ipcRenderer.invoke('library:getLyrics', trackId),
   getTrackCover: (trackId: number): Promise<string | null> =>
     ipcRenderer.invoke('library:getTrackCover', trackId),
+
+  createPlaylist: (name: string): Promise<{ id: number }> => ipcRenderer.invoke('library:createPlaylist', name),
+  renamePlaylist: (playlistId: number, name: string): Promise<void> =>
+    ipcRenderer.invoke('library:renamePlaylist', playlistId, name),
+  deletePlaylist: (playlistId: number): Promise<void> => ipcRenderer.invoke('library:deletePlaylist', playlistId),
+  addTrackToPlaylist: (playlistId: number, trackId: number): Promise<void> =>
+    ipcRenderer.invoke('library:addTrackToPlaylist', playlistId, trackId),
+  removeTrackFromPlaylist: (playlistId: number, trackId: number): Promise<void> =>
+    ipcRenderer.invoke('library:removeTrackFromPlaylist', playlistId, trackId),
 })

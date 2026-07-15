@@ -23,6 +23,13 @@ import {
   getPlaylistFailures,
 } from './download/playlistDownload'
 import { getTracks, getLyrics, getTrackCover, type TrackSortBy, type SortDir } from './library/tracks'
+import {
+  createPlaylist,
+  renamePlaylist,
+  deletePlaylist,
+  addTrackToPlaylist,
+  removeTrackFromPlaylist,
+} from './library/playlists'
 
 try {
   // Charge SPOTIFY_CLIENT_ID depuis .env (non versionné, cf. .env.example).
@@ -135,6 +142,21 @@ ipcMain.handle(
 // brut / une data URL, jamais un chemin de fichier arbitraire à ouvrir.
 ipcMain.handle('library:getLyrics', (_event, trackId: number) => getLyrics(trackId))
 ipcMain.handle('library:getTrackCover', (_event, trackId: number) => getTrackCover(trackId))
+
+// Étape 8 : playlists créées localement (mêmes tables que l'import Spotify,
+// cf. playlists.ts). Chaque appel renvoie/lève une erreur explicite plutôt
+// que d'échouer silencieusement (nom vide, etc.).
+ipcMain.handle('library:createPlaylist', (_event, name: string) => ({ id: createPlaylist(name) }))
+ipcMain.handle('library:renamePlaylist', (_event, playlistId: number, name: string) =>
+  renamePlaylist(playlistId, name),
+)
+ipcMain.handle('library:deletePlaylist', (_event, playlistId: number) => deletePlaylist(playlistId))
+ipcMain.handle('library:addTrackToPlaylist', (_event, playlistId: number, trackId: number) =>
+  addTrackToPlaylist(playlistId, trackId),
+)
+ipcMain.handle('library:removeTrackFromPlaylist', (_event, playlistId: number, trackId: number) =>
+  removeTrackFromPlaylist(playlistId, trackId),
+)
 
 // Canaux IPC de l'étape 4 : téléchargement audio (wrapper spotDL) + tags +
 // paroles. Le téléchargement d'une bibliothèque complète peut prendre des
