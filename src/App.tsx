@@ -1,5 +1,12 @@
 import { useEffect, useState } from 'react'
 
+function formatDuration(seconds: number | null): string {
+  if (seconds === null) return '--:--'
+  const m = Math.floor(seconds / 60)
+  const s = seconds % 60
+  return `${m}:${String(s).padStart(2, '0')}`
+}
+
 function ProgressBar({ percent }: { percent: number }) {
   const clamped = Math.min(100, Math.max(0, percent))
   return (
@@ -108,6 +115,17 @@ export default function App() {
       .then((tracks) => setPlaylistFailedTracks((prev) => ({ ...prev, [playlistId]: tracks })))
   }
 
+  const [libraryTracks, setLibraryTracks] = useState<
+    { id: number; title: string; artist: string; album: string | null; duration: number | null; addedAt: string; downloaded: boolean }[]
+  >([])
+  const [librarySearch, setLibrarySearch] = useState('')
+  const [librarySortBy, setLibrarySortBy] = useState<'added_at' | 'title' | 'artist' | 'album'>('added_at')
+  const [librarySortDir, setLibrarySortDir] = useState<'asc' | 'desc'>('desc')
+
+  function refreshLibraryTracks(search: string, sortBy: typeof librarySortBy, sortDir: typeof librarySortDir) {
+    window.despote.getTracks({ search, sortBy, sortDir }).then(setLibraryTracks)
+  }
+
   useEffect(() => {
     window.despote.getVersion().then(setElectronVersion)
     window.despote.dbHealth().then(setDbHealth).catch(() => setDbHealth('error'))
@@ -115,6 +133,7 @@ export default function App() {
     refreshDownloadStatus()
     refreshFailedTracks()
     refreshPlaylists()
+    refreshLibraryTracks('', 'added_at', 'desc')
 
     const unsubProgress = window.despote.onDownloadProgress((progress) => {
       setDownloadingNow((prev) => {
@@ -167,6 +186,16 @@ export default function App() {
       unsubPlaylistFinished()
     }
   }, [])
+
+  // Léger debounce : évite un appel IPC par frappe pendant la saisie de la
+  // recherche (le tri seul déclenche un refresh immédiat, sans intérêt à
+  // attendre puisqu'il ne change pas à chaque frappe).
+  useEffect(() => {
+    const timeout = setTimeout(() => {
+      refreshLibraryTracks(librarySearch, librarySortBy, librarySortDir)
+    }, 200)
+    return () => clearTimeout(timeout)
+  }, [librarySearch, librarySortBy, librarySortDir])
 
   async function handleLogin() {
     setAuthError(null)
@@ -432,6 +461,52 @@ export default function App() {
             </>
           )
         })()}
+
+      <h2>Bibliothèque — Tous les titres</h2>
+      <input
+        type="text"
+        placeholder="Rechercher un titre, artiste ou album..."
+        value={librarySearch}
+        onChange={(e) => setLibrarySearch(e.target.value)}
+        style={{ width: '20em' }}
+      />{' '}
+      <select value={librarySortBy} onChange={(e) => setLibrarySortBy(e.target.value as typeof librarySortBy)}>
+        <option value="added_at">Date d'ajout</option>
+        <option value="title">Titre</option>
+        <option value="artist">Artiste</option>
+        <option value="album">Album</option>
+      </select>{' '}
+      <button onClick={() => setLibrarySortDir((d) => (d === 'asc' ? 'desc' : 'asc'))}>
+        {librarySortDir === 'asc' ? '↑ Croissant' : '↓ Décroissant'}
+      </button>
+      <p style={{ fontSize: '0.85em', opacity: 0.8 }}>
+        {libraryTracks.length} résultat{libraryTracks.length > 1 ? 's' : ''}
+        {libraryTracks.length > 200 && ' (affichage limité aux 200 premiers — affine ta recherche pour le reste)'}
+      </p>
+      <div style={{ maxHeight: '24em', overflowY: 'auto', border: '1px solid #444', borderRadius: 4 }}>
+        <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.85em' }}>
+          <thead>
+            <tr style={{ position: 'sticky', top: 0, background: '#1a1a1a' }}>
+              <th style={{ textAlign: 'left', padding: '0.3em 0.5em' }}>Titre</th>
+              <th style={{ textAlign: 'left', padding: '0.3em 0.5em' }}>Artiste</th>
+              <th style={{ textAlign: 'left', padding: '0.3em 0.5em' }}>Album</th>
+              <th style={{ textAlign: 'right', padding: '0.3em 0.5em' }}>Durée</th>
+              <th style={{ textAlign: 'center', padding: '0.3em 0.5em' }}>Téléchargé</th>
+            </tr>
+          </thead>
+          <tbody>
+            {libraryTracks.slice(0, 200).map((t) => (
+              <tr key={t.id} style={{ borderTop: '1px solid #333' }}>
+                <td style={{ padding: '0.3em 0.5em' }}>{t.title}</td>
+                <td style={{ padding: '0.3em 0.5em' }}>{t.artist}</td>
+                <td style={{ padding: '0.3em 0.5em' }}>{t.album ?? '—'}</td>
+                <td style={{ padding: '0.3em 0.5em', textAlign: 'right' }}>{formatDuration(t.duration)}</td>
+                <td style={{ padding: '0.3em 0.5em', textAlign: 'center' }}>{t.downloaded ? '✓' : ''}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
     </div>
   )
 }

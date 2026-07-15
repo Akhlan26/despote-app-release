@@ -60,5 +60,21 @@ interface Window {
     ) => () => void
     pausePlaylistDownload: (playlistId: number) => Promise<void>
     listPlaylistFailed: (playlistId: number) => Promise<{ title: string; artist: string; error: string }[]>
+
+    getTracks: (options: {
+      search?: string
+      sortBy?: 'added_at' | 'title' | 'artist' | 'album'
+      sortDir?: 'asc' | 'desc'
+    }) => Promise<
+      {
+        id: number
+        title: string
+        artist: string
+        album: string | null
+        duration: number | null
+        addedAt: string
+        downloaded: boolean
+      }[]
+    >
   }
 }

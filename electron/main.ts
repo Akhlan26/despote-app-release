@@ -22,6 +22,7 @@ import {
   requestPlaylistStop,
   getPlaylistFailures,
 } from './download/playlistDownload'
+import { getTracks, type TrackSortBy, type SortDir } from './library/tracks'
 
 try {
   // Charge SPOTIFY_CLIENT_ID depuis .env (non versionné, cf. .env.example).
@@ -121,6 +122,14 @@ ipcMain.handle('auth:logout', () => {
 // main process.
 ipcMain.handle('library:importFromSpotify', () => importFromSpotify())
 
+// Canal IPC de l'étape 5 : bibliothèque "Tous les titres" avec tri et
+// recherche appliqués côté SQL (pas de filtrage/tri côté renderer sur
+// potentiellement des milliers de titres).
+ipcMain.handle(
+  'library:getTracks',
+  (_event, options: { search?: string; sortBy?: TrackSortBy; sortDir?: SortDir }) => getTracks(options),
+)
+
 // Canaux IPC de l'étape 4 : téléchargement audio (wrapper spotDL) + tags +
 // paroles. Le téléchargement d'une bibliothèque complète peut prendre des
 // heures — 'download:start' ne bloque donc pas en attendant la fin, il lance
@@ -187,7 +196,6 @@ ipcMain.handle('download:openMusicFolder', async () => {
 })
 
 app.whenReady().then(async () => {
-
   // Toute ligne encore "downloading" vient d'un crash/coupure survenu pendant
   // un téléchargement précédent — on la remet en pending avant que l'UI ne
   // permette de relancer la queue (test CLAUDE.md #7).

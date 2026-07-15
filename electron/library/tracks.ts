@@ -1,0 +1,62 @@
+import { getDb } from '../db/connection'
+
+export interface LibraryTrack {
+  id: number
+  title: string
+  artist: string
+  album: string | null
+  duration: number | null
+  addedAt: string
+  downloaded: boolean
+}
+
+export type TrackSortBy = 'added_at' | 'title' | 'artist' | 'album'
+export type SortDir = 'asc' | 'desc'
+
+// Whitelist plutôt qu'interpolation directe du tri demandé par le renderer :
+// SQLite n'accepte pas de paramètre lié pour un nom de colonne, donc on valide
+// contre des valeurs connues avant de construire la requête.
+const SORT_COLUMNS: Record<TrackSortBy, string> = {
+  added_at: 't.added_at',
+  title: 't.title',
+  artist: 'a.name',
+  album: 'al.title',
+}
+
+export interface GetTracksOptions {
+  search?: string
+  sortBy?: TrackSortBy
+  sortDir?: SortDir
+}
+
+// Défaut = date d'ajout (la plus récente en premier), comme spécifié pour la
+// bibliothèque "Tous les titres".
+export function getTracks(options: GetTracksOptions = {}): LibraryTrack[] {
+  const db = getDb()
+  const column = SORT_COLUMNS[options.sortBy ?? 'added_at']
+  const direction = options.sortDir === 'asc' ? 'ASC' : 'DESC'
+  const search = (options.search ?? '').trim()
+
+  const rows = db
+    .prepare(
+      `SELECT
+         t.id AS id, t.title AS title, a.name AS artist, al.title AS album,
+         t.duration_seconds AS duration, t.added_at AS addedAt, t.file_path AS filePath
+       FROM tracks t
+       JOIN artists a ON a.id = t.artist_id
+       LEFT JOIN albums al ON al.id = t.album_id
+       WHERE (@search = '' OR t.title LIKE @pattern OR a.name LIKE @pattern OR al.title LIKE @pattern)
+       ORDER BY ${column} ${direction}, t.id ASC`,
+    )
+    .all({ search, pattern: `%${search}%` }) as {
+    id: number
+    title: string
+    artist: string
+    album: string | null
+    duration: number | null
+    addedAt: string
+    filePath: string | null
+  }[]
+
+  return rows.map(({ filePath, ...rest }) => ({ ...rest, downloaded: filePath !== null }))
+}
