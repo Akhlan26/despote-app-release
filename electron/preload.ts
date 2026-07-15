@@ -106,6 +106,21 @@ contextBridge.exposeInMainWorld('despote', {
     }[]
   > => ipcRenderer.invoke('library:getTracks', options),
 
+  getPlaylistTrackList: (
+    playlistId: number,
+  ): Promise<
+    {
+      id: number
+      title: string
+      artist: string
+      album: string | null
+      duration: number | null
+      addedAt: string
+      downloaded: boolean
+      filePath: string | null
+    }[]
+  > => ipcRenderer.invoke('library:getPlaylistTrackList', playlistId),
+
   getLyrics: (trackId: number): Promise<string | null> => ipcRenderer.invoke('library:getLyrics', trackId),
   getTrackCover: (trackId: number): Promise<string | null> =>
     ipcRenderer.invoke('library:getTrackCover', trackId),

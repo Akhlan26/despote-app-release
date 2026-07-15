@@ -1,5 +1,16 @@
 /// <reference types="vite/client" />
 
+interface DespoteLibraryTrack {
+  id: number
+  title: string
+  artist: string
+  album: string | null
+  duration: number | null
+  addedAt: string
+  downloaded: boolean
+  filePath: string | null
+}
+
 interface Window {
   despote: {
     getVersion: () => Promise<string>
@@ -65,18 +76,8 @@ interface Window {
       search?: string
       sortBy?: 'added_at' | 'title' | 'artist' | 'album'
       sortDir?: 'asc' | 'desc'
-    }) => Promise<
-      {
-        id: number
-        title: string
-        artist: string
-        album: string | null
-        duration: number | null
-        addedAt: string
-        downloaded: boolean
-        filePath: string | null
-      }[]
-    >
+    }) => Promise<DespoteLibraryTrack[]>
+    getPlaylistTrackList: (playlistId: number) => Promise<DespoteLibraryTrack[]>
     getLyrics: (trackId: number) => Promise<string | null>
     getTrackCover: (trackId: number) => Promise<string | null>
 

@@ -1,6 +1,7 @@
 import fs from 'node:fs/promises'
 import { parseFile } from 'music-metadata'
 import { getDb } from '../db/connection'
+import { LIKED_SONGS_ID } from '../download/playlistDownload'
 
 export interface LibraryTrack {
   id: number
@@ -60,6 +61,60 @@ export function getTracks(options: GetTracksOptions = {}): LibraryTrack[] {
     addedAt: string
     filePath: string | null
   }[]
+
+  return rows.map((r) => ({ ...r, downloaded: r.filePath !== null }))
+}
+
+// Pour l'affichage (navigation sidebar → contenu d'une playlist), distinct de
+// playlistDownload.ts qui ne s'occupe que du téléchargement vers un dossier.
+// LIKED_SONGS_ID (0) est géré à part car les titres likés n'ont pas de ligne
+// dans `playlists` (cf. étape 8, liked_tracks).
+export function getPlaylistTrackList(playlistId: number): LibraryTrack[] {
+  const db = getDb()
+
+  const rows =
+    playlistId === LIKED_SONGS_ID
+      ? (db
+          .prepare(
+            `SELECT
+               t.id AS id, t.title AS title, a.name AS artist, al.title AS album,
+               t.duration_seconds AS duration, lt.added_at AS addedAt, t.file_path AS filePath
+             FROM liked_tracks lt
+             JOIN tracks t ON t.id = lt.track_id
+             JOIN artists a ON a.id = t.artist_id
+             LEFT JOIN albums al ON al.id = t.album_id
+             ORDER BY lt.added_at DESC`,
+          )
+          .all() as {
+          id: number
+          title: string
+          artist: string
+          album: string | null
+          duration: number | null
+          addedAt: string
+          filePath: string | null
+        }[])
+      : (db
+          .prepare(
+            `SELECT
+               t.id AS id, t.title AS title, a.name AS artist, al.title AS album,
+               t.duration_seconds AS duration, t.added_at AS addedAt, t.file_path AS filePath
+             FROM playlist_tracks pt
+             JOIN tracks t ON t.id = pt.track_id
+             JOIN artists a ON a.id = t.artist_id
+             LEFT JOIN albums al ON al.id = t.album_id
+             WHERE pt.playlist_id = ?
+             ORDER BY pt.position`,
+          )
+          .all(playlistId) as {
+          id: number
+          title: string
+          artist: string
+          album: string | null
+          duration: number | null
+          addedAt: string
+          filePath: string | null
+        }[])
 
   return rows.map((r) => ({ ...r, downloaded: r.filePath !== null }))
 }

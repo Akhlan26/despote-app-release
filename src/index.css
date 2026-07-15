@@ -1,16 +1,212 @@
 :root {
   color-scheme: dark;
+  --bg: #0e0e0e;
+  --bg-elevated: #161616;
+  --bg-hover: #232323;
+  --border: #2a2a2a;
+  --text: #f2f2f2;
+  --text-secondary: #9a9a9a;
+  --accent: #4ade80;
+  --danger: #f87171;
+}
+
+* {
+  box-sizing: border-box;
 }
 
 body {
   margin: 0;
   font-family: -apple-system, 'Segoe UI', system-ui, sans-serif;
-  background: #121212;
-  color: #eee;
+  background: var(--bg);
+  color: var(--text);
 }
 
+button,
+select,
+input {
+  font-family: inherit;
+  font-size: 0.85rem;
+  color: var(--text);
+  background: var(--bg-hover);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 0.35em 0.7em;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+
+button:hover:not(:disabled) {
+  background: #2d2d2d;
+  border-color: #3a3a3a;
+  cursor: pointer;
+}
+
+button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+button:focus-visible,
+select:focus-visible,
+input:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+input[type='range'] {
+  accent-color: var(--accent);
+  padding: 0;
+  border: none;
+  background: none;
+}
+
+a {
+  color: var(--accent);
+}
+
+/* Layout général : sidebar fixe à gauche, contenu scrollable au centre,
+   lecteur ancré en bas sur toute la largeur — cf. CLAUDE.md ("sidebar +
+   liste + lecteur en bas, type Spotify/Navidrome"). */
 .app-shell {
-  padding: 2rem;
+  display: grid;
+  grid-template-columns: 220px 1fr;
+  grid-template-rows: 1fr auto;
+  grid-template-areas:
+    'sidebar main'
+    'player  player';
+  height: 100vh;
+  overflow: hidden;
+}
+
+.sidebar {
+  grid-area: sidebar;
+  background: var(--bg-elevated);
+  border-right: 1px solid var(--border);
+  overflow-y: auto;
+  padding: 1rem 0.6rem;
+  display: flex;
+  flex-direction: column;
+  gap: 1.25rem;
+}
+
+.sidebar h1 {
+  font-size: 1rem;
+  margin: 0 0.4rem;
+  font-weight: 600;
+}
+
+.sidebar-section {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+}
+
+.sidebar-section-title {
+  font-size: 0.7rem;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--text-secondary);
+  margin: 0 0.6rem 0.3rem;
+}
+
+.sidebar-item {
+  display: block;
+  width: 100%;
+  text-align: left;
+  background: none;
+  border: none;
+  border-radius: 6px;
+  padding: 0.45em 0.6em;
+  color: var(--text-secondary);
+  font-size: 0.85rem;
+}
+
+.sidebar-item:hover:not(:disabled) {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+
+.sidebar-item.active {
+  background: var(--bg-hover);
+  color: var(--text);
+  font-weight: 600;
+}
+
+.main-content {
+  grid-area: main;
+  overflow-y: auto;
+  padding: 1.5rem 2rem 2rem;
+}
+
+.main-content h2 {
+  font-size: 1.1rem;
+  margin: 0 0 0.75rem;
+}
+
+.player-bar {
+  grid-area: player;
+  background: var(--bg-elevated);
+  border-top: 1px solid var(--border);
+  padding: 0.6rem 1rem;
+}
+
+.track-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.85rem;
+}
+
+.track-table thead th {
+  position: sticky;
+  top: 0;
+  background: var(--bg-elevated);
+  text-align: left;
+  padding: 0.4em 0.6em;
+  color: var(--text-secondary);
+  font-weight: 500;
+  border-bottom: 1px solid var(--border);
+}
+
+.track-table tbody tr {
+  transition: background-color 0.1s ease;
+}
+
+.track-table tbody tr:hover {
+  background: var(--bg-hover);
+}
+
+.track-table tbody tr.active {
+  background: rgba(74, 222, 128, 0.12);
+}
+
+.track-table td {
+  padding: 0.4em 0.6em;
+  border-bottom: 1px solid var(--border);
+}
+
+.card {
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 1rem;
+  margin-bottom: 1rem;
+}
+
+.error-text {
+  color: var(--danger);
+}
+
+.small-text {
+  font-size: 0.8rem;
+  color: var(--text-secondary);
+}
+
+.scroll-box {
+  max-height: 8em;
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 0.4em 0.6em;
+  font-size: 0.8rem;
 }
 
 @keyframes despote-spin {

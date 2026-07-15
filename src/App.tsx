@@ -1,55 +1,10 @@
 import { useEffect, useState } from 'react'
-import Player from './Player'
-import { formatDuration } from './lib/format'
-
-interface LibraryTrack {
-  id: number
-  title: string
-  artist: string
-  album: string | null
-  duration: number | null
-  addedAt: string
-  downloaded: boolean
-  filePath: string | null
-}
-
-function ProgressBar({ percent }: { percent: number }) {
-  const clamped = Math.min(100, Math.max(0, percent))
-  return (
-    <div style={{ background: '#333', borderRadius: 4, height: 8, width: '100%', margin: '0.3em 0' }}>
-      <div
-        style={{
-          background: '#4ade80',
-          borderRadius: 4,
-          height: '100%',
-          width: `${clamped}%`,
-          transition: 'width 0.3s',
-        }}
-      />
-    </div>
-  )
-}
-
-// Roue de progression indéterminée : spotDL ne donne pas de pourcentage par
-// titre, seulement "en cours" / "terminé" — un spinner honnête plutôt qu'une
-// fausse barre de progression par titre qu'on ne sait pas calculer.
-function Spinner() {
-  return (
-    <span
-      style={{
-        display: 'inline-block',
-        width: '0.9em',
-        height: '0.9em',
-        border: '2px solid #555',
-        borderTopColor: '#4ade80',
-        borderRadius: '50%',
-        animation: 'despote-spin 0.8s linear infinite',
-        marginRight: '0.4em',
-        verticalAlign: 'middle',
-      }}
-    />
-  )
-}
+import Sidebar, { type ViewMode } from './components/Sidebar'
+import TrackTable from './components/TrackTable'
+import PlayerBar from './components/PlayerBar'
+import QueuePanel from './components/QueuePanel'
+import SettingsView from './views/SettingsView'
+import type { LibraryTrack, PlaylistInfo } from './lib/types'
 
 export default function App() {
   const [electronVersion, setElectronVersion] = useState<string | null>(null)
@@ -86,9 +41,7 @@ export default function App() {
   // une roue par titre réellement en cours, pas un seul indicateur global.
   const [downloadingNow, setDownloadingNow] = useState<Record<number, { title: string; artist: string }>>({})
 
-  const [playlists, setPlaylists] = useState<
-    { id: number; name: string; trackCount: number; downloadedCount: number }[]
-  >([])
+  const [playlists, setPlaylists] = useState<PlaylistInfo[]>([])
   const [selectedPlaylistId, setSelectedPlaylistId] = useState<number | null>(null)
   const [playlistProgress, setPlaylistProgress] = useState<
     Record<
@@ -127,9 +80,14 @@ export default function App() {
   const [libraryTracks, setLibraryTracks] = useState<LibraryTrack[]>([])
   const [currentTrackId, setCurrentTrackId] = useState<number | null>(null)
   const [queue, setQueue] = useState<LibraryTrack[]>([])
+  const [queueOpen, setQueueOpen] = useState(false)
   const [librarySearch, setLibrarySearch] = useState('')
   const [librarySortBy, setLibrarySortBy] = useState<'added_at' | 'title' | 'artist' | 'album'>('added_at')
   const [librarySortDir, setLibrarySortDir] = useState<'asc' | 'desc'>('desc')
+
+  const [viewMode, setViewMode] = useState<ViewMode>('library')
+  const [viewPlaylistId, setViewPlaylistId] = useState<number | null>(null)
+  const [playlistViewTracks, setPlaylistViewTracks] = useState<LibraryTrack[]>([])
 
   function refreshLibraryTracks(search: string, sortBy: typeof librarySortBy, sortDir: typeof librarySortDir) {
     window.despote.getTracks({ search, sortBy, sortDir }).then(setLibraryTracks)
@@ -206,6 +164,15 @@ export default function App() {
     return () => clearTimeout(timeout)
   }, [librarySearch, librarySortBy, librarySortDir])
 
+  // Contenu d'une playlist (ou des titres likés) affiché dans la vue
+  // principale quand on clique dessus dans la sidebar — distinct de la
+  // sélection utilisée pour le téléchargement vers un dossier (Réglages).
+  useEffect(() => {
+    if (viewMode === 'playlist' && viewPlaylistId !== null) {
+      window.despote.getPlaylistTrackList(viewPlaylistId).then(setPlaylistViewTracks)
+    }
+  }, [viewMode, viewPlaylistId])
+
   async function handleLogin() {
     setAuthError(null)
     setLoggingIn(true)
@@ -230,6 +197,8 @@ export default function App() {
     try {
       const result = await window.despote.importFromSpotify()
       setImportResult(result)
+      refreshPlaylists()
+      refreshLibraryTracks(librarySearch, librarySortBy, librarySortDir)
     } catch (err) {
       setImportError(err instanceof Error ? err.message : String(err))
     } finally {
@@ -288,12 +257,16 @@ export default function App() {
   async function handleDeletePlaylist(playlistId: number) {
     await window.despote.deletePlaylist(playlistId)
     if (selectedPlaylistId === playlistId) setSelectedPlaylistId(null)
+    if (viewMode === 'playlist' && viewPlaylistId === playlistId) setViewMode('library')
     refreshPlaylists()
   }
 
   async function handleAddTrackToPlaylist(playlistId: number, trackId: number) {
     await window.despote.addTrackToPlaylist(playlistId, trackId)
     refreshPlaylists()
+    if (viewMode === 'playlist' && viewPlaylistId === playlistId) {
+      window.despote.getPlaylistTrackList(playlistId).then(setPlaylistViewTracks)
+    }
   }
 
   function addToQueue(track: LibraryTrack) {
@@ -334,362 +307,137 @@ export default function App() {
     if (next) setCurrentTrackId(next.id)
   }
 
+  const activePlaylistName = playlists.find((p) => p.id === viewPlaylistId)?.name ?? ''
+
   return (
     <div className="app-shell">
-      <h1>Déspote Hi-Fi</h1>
-      <p>Socle Electron sécurisé — Étape 0</p>
-      <p>
-        Version app (obtenue via IPC contextBridge) :{' '}
-        {electronVersion ?? '...'}
-      </p>
-      <h2>Base de données — Étape 1</h2>
-      {dbHealth === null && <p>Chargement...</p>}
-      {dbHealth === 'error' && <p>Erreur : la base n'a pas pu s'ouvrir.</p>}
-      {dbHealth && dbHealth !== 'error' && (
-        <ul>
-          <li>Chiffrée (SQLCipher) : {dbHealth.encrypted ? 'oui' : 'non'}</li>
-          <li>Tables : {dbHealth.tables.join(', ')}</li>
-          <li>Titres en base : {dbHealth.trackCount}</li>
-        </ul>
-      )}
-
-      <h2>Connexion Spotify — Étape 2</h2>
-      <p>Statut : {connected ? 'connecté' : 'non connecté'}</p>
-      {connected ? (
-        <button onClick={handleLogout}>Se déconnecter</button>
-      ) : (
-        <button onClick={handleLogin} disabled={loggingIn}>
-          {loggingIn ? 'Connexion en cours (voir le navigateur)...' : 'Se connecter à Spotify'}
-        </button>
-      )}
-      {authError && <p style={{ color: '#f87171' }}>Erreur : {authError}</p>}
-
-      {connected && (
-        <>
-          <h2>Import Spotify — Étape 3</h2>
-          <button onClick={handleImport} disabled={importing}>
-            {importing ? 'Import en cours (peut prendre plusieurs minutes)...' : 'Importer playlists + titres likés'}
-          </button>
-          {importResult && (
-            <ul>
-              <li>Playlists importées : {importResult.playlistsImported}</li>
-              {importResult.playlistsSkipped.length > 0 && (
-                <li>
-                  Playlists ignorées (inaccessibles via l'API, ex. playlists de marque) :{' '}
-                  {importResult.playlistsSkipped.map((p) => p.name).join(', ')}
-                </li>
-              )}
-              <li>Titres dans la bibliothèque : {importResult.totalTracksInLibrary}</li>
-            </ul>
-          )}
-          {importError && <p style={{ color: '#f87171' }}>Erreur : {importError}</p>}
-        </>
-      )}
-
-      <h2>Téléchargement — Étape 4</h2>
-      {downloadStatus && (
-        <>
-          <ul>
-            <li>
-              Téléchargés : {downloadStatus.downloadedTracks} / {downloadStatus.totalTracks}
-            </li>
-            <li>En attente : {downloadStatus.pending}</li>
-            <li>Échecs définitifs : {downloadStatus.failed}</li>
-          </ul>
-          <ProgressBar
-            percent={
-              downloadStatus.totalTracks > 0
-                ? (100 * downloadStatus.downloadedTracks) / downloadStatus.totalTracks
-                : 0
-            }
-          />
-        </>
-      )}
-      <button onClick={handleEnqueue}>Mettre en file les titres non téléchargés</button>{' '}
-      {downloadStatus?.isDownloading ? (
-        <button onClick={handleStopDownloads}>Mettre en pause (après le titre en cours)</button>
-      ) : (
-        <button onClick={handleStartDownloads}>Démarrer le téléchargement</button>
-      )}{' '}
-      <button onClick={handleOpenMusicFolder}>Ouvrir le dossier des musiques</button>{' '}
-      {failedTracks.length > 0 && <button onClick={handleRetryFailed}>Réessayer les échecs ({failedTracks.length})</button>}
-      {Object.values(downloadingNow).map((t, i) => (
-        <p key={i} style={{ fontSize: '0.85em', margin: '0.2em 0' }}>
-          <Spinner />
-          {t.artist} — {t.title}
-        </p>
-      ))}
-      {failedTracks.length > 0 && (
-        <div
-          style={{
-            maxHeight: '6em',
-            overflowY: 'auto',
-            fontSize: '0.8em',
-            border: '1px solid #444',
-            borderRadius: 4,
-            padding: '0.4em 0.6em',
-            marginTop: '0.4em',
-          }}
-        >
-          {failedTracks.map((f, i) => (
-            <div key={i}>
-              {f.artist} — {f.title} : {f.error}
-            </div>
-          ))}
-        </div>
-      )}
-      {lastProgress && (
-        <p>
-          {lastProgress.status === 'completed' && `✓ ${lastProgress.artist} — ${lastProgress.title}`}
-          {lastProgress.status === 'failed' &&
-            `✗ ${lastProgress.artist} — ${lastProgress.title} (${lastProgress.error})`}
-        </p>
-      )}
-      {finishedReason === 'circuit-breaker' && (
-        <p style={{ color: '#f87171' }}>
-          Arrêté après plusieurs échecs consécutifs — vérifie ta connexion réseau puis relance.
-        </p>
-      )}
-      {finishedReason === 'empty' && <p>File d'attente terminée.</p>}
-
-      <h2>Playlists — dossiers dédiés</h2>
-      <p>
-        Télécharge une playlist (ou les titres likés) indépendamment du reste : les titres déjà en
-        bibliothèque sont simplement copiés (pas retéléchargés) dans un dossier dédié.
-      </p>
-      <select
-        value={selectedPlaylistId ?? ''}
-        onChange={(e) => setSelectedPlaylistId(e.target.value ? Number(e.target.value) : null)}
-      >
-        <option value="">Choisir une playlist...</option>
-        {playlists.map((p) => (
-          <option key={p.id} value={p.id}>
-            {p.name} ({p.downloadedCount}/{p.trackCount})
-          </option>
-        ))}
-      </select>{' '}
-      <button
-        onClick={() => selectedPlaylistId !== null && handleDownloadPlaylist(selectedPlaylistId)}
-        disabled={selectedPlaylistId === null}
-      >
-        Télécharger
-      </button>{' '}
-      {selectedPlaylistId !== null && (
-        <button onClick={() => handlePausePlaylist(selectedPlaylistId)}>Mettre en pause</button>
-      )}
-      {selectedPlaylistId !== null &&
-        (() => {
-          const playlist = playlists.find((p) => p.id === selectedPlaylistId)
-          const progress = playlistProgress[selectedPlaylistId]
-          const active = playlistDownloadingNow[selectedPlaylistId] ?? []
-          const failures = playlistFailedTracks[selectedPlaylistId] ?? []
-          if (!playlist) return null
-          return (
-            <>
-              {active.map((t, i) => (
-                <p key={i} style={{ fontSize: '0.85em', margin: '0.2em 0' }}>
-                  <Spinner />
-                  {t.artist} — {t.title}
-                </p>
-              ))}
-              {progress && (
-                <p style={{ fontSize: '0.85em' }}>
-                  {progress.status === 'copied'
-                    ? `✓ ${progress.artist} — ${progress.title}`
-                    : `✗ ${progress.artist} — ${progress.title} (${progress.error})`}
-                </p>
-              )}
-              <ProgressBar
-                percent={
-                  progress && playlist.trackCount > 0
-                    ? (100 * (playlist.trackCount - progress.remaining)) / playlist.trackCount
-                    : 0
-                }
-              />
-              {failures.length > 0 && (
-                <>
-                  <button onClick={() => handleDownloadPlaylist(selectedPlaylistId)}>
-                    Réessayer les échecs ({failures.length})
-                  </button>
-                  <div
-                    style={{
-                      maxHeight: '6em',
-                      overflowY: 'auto',
-                      fontSize: '0.8em',
-                      border: '1px solid #444',
-                      borderRadius: 4,
-                      padding: '0.4em 0.6em',
-                      marginTop: '0.4em',
-                    }}
-                  >
-                    {failures.map((f, i) => (
-                      <div key={i}>
-                        {f.artist} — {f.title} : {f.error}
-                      </div>
-                    ))}
-                  </div>
-                </>
-              )}
-            </>
-          )
-        })()}
-
-      <h2>Playlists locales — Étape 8</h2>
-      <input
-        type="text"
-        placeholder="Nom de la nouvelle playlist"
-        value={newPlaylistName}
-        onChange={(e) => setNewPlaylistName(e.target.value)}
-        onKeyDown={(e) => e.key === 'Enter' && handleCreatePlaylist()}
-      />{' '}
-      <button onClick={handleCreatePlaylist} disabled={!newPlaylistName.trim()}>
-        Créer
-      </button>
-      <ul style={{ fontSize: '0.85em' }}>
-        {playlists
-          .filter((p) => p.id !== 0)
-          .map((p) => (
-            <li key={p.id} style={{ margin: '0.2em 0' }}>
-              {renamingPlaylistId === p.id ? (
-                <>
-                  <input
-                    type="text"
-                    value={renameValue}
-                    onChange={(e) => setRenameValue(e.target.value)}
-                    onKeyDown={(e) => e.key === 'Enter' && handleConfirmRename(p.id)}
-                    autoFocus
-                  />{' '}
-                  <button onClick={() => handleConfirmRename(p.id)}>OK</button>{' '}
-                  <button onClick={() => setRenamingPlaylistId(null)}>Annuler</button>
-                </>
-              ) : (
-                <>
-                  {p.name} ({p.trackCount} titres){' '}
-                  <button
-                    onClick={() => {
-                      setRenamingPlaylistId(p.id)
-                      setRenameValue(p.name)
-                    }}
-                  >
-                    Renommer
-                  </button>{' '}
-                  <button onClick={() => handleDeletePlaylist(p.id)}>Supprimer</button>
-                </>
-              )}
-            </li>
-          ))}
-      </ul>
-
-      <h2>Lecteur — Étape 6</h2>
-      <Player
-        tracks={libraryTracks}
-        currentTrackId={currentTrackId}
-        onSelectTrack={setCurrentTrackId}
-        onNext={playNext}
+      <Sidebar
+        playlists={playlists}
+        viewMode={viewMode}
+        viewPlaylistId={viewPlaylistId}
+        onSelectLibrary={() => setViewMode('library')}
+        onSelectPlaylist={(id) => {
+          setViewMode('playlist')
+          setViewPlaylistId(id)
+        }}
+        onSelectSettings={() => setViewMode('settings')}
       />
 
-      <h2>File d'attente — Étape 7</h2>
-      {queue.length === 0 && <p style={{ opacity: 0.7, fontSize: '0.9em' }}>Vide — ajoute des titres depuis la bibliothèque.</p>}
-      {queue.length > 0 && (
-        <>
-          <button onClick={clearQueue}>Vider la file</button>
-          <ol style={{ fontSize: '0.85em', paddingLeft: '1.2em' }}>
-            {queue.map((t, i) => (
-              <li key={`${t.id}-${i}`} style={{ margin: '0.2em 0' }}>
-                {t.artist} — {t.title}{' '}
-                <button onClick={() => moveInQueue(i, -1)} disabled={i === 0} title="Monter">
-                  ↑
-                </button>{' '}
-                <button onClick={() => moveInQueue(i, 1)} disabled={i === queue.length - 1} title="Descendre">
-                  ↓
-                </button>{' '}
-                <button onClick={() => removeFromQueue(i)} title="Retirer">
-                  ✕
-                </button>
-              </li>
-            ))}
-          </ol>
-        </>
-      )}
+      <main className="main-content">
+        {viewMode === 'library' && (
+          <>
+            <h2>Tous les titres</h2>
+            <input
+              type="text"
+              placeholder="Rechercher un titre, artiste ou album..."
+              value={librarySearch}
+              onChange={(e) => setLibrarySearch(e.target.value)}
+              style={{ width: '20em' }}
+            />{' '}
+            <select value={librarySortBy} onChange={(e) => setLibrarySortBy(e.target.value as typeof librarySortBy)}>
+              <option value="added_at">Date d'ajout</option>
+              <option value="title">Titre</option>
+              <option value="artist">Artiste</option>
+              <option value="album">Album</option>
+            </select>{' '}
+            <button onClick={() => setLibrarySortDir((d) => (d === 'asc' ? 'desc' : 'asc'))}>
+              {librarySortDir === 'asc' ? '↑ Croissant' : '↓ Décroissant'}
+            </button>
+            <p className="small-text">
+              {libraryTracks.length} résultat{libraryTracks.length > 1 ? 's' : ''}
+              {libraryTracks.length > 200 && ' (affichage limité aux 200 premiers — affine ta recherche pour le reste)'}
+            </p>
+            <TrackTable
+              tracks={libraryTracks.slice(0, 200)}
+              currentTrackId={currentTrackId}
+              playlists={playlists}
+              onPlay={setCurrentTrackId}
+              onAddToQueue={addToQueue}
+              onAddToPlaylist={handleAddTrackToPlaylist}
+            />
+          </>
+        )}
 
-      <h2>Bibliothèque — Tous les titres</h2>
-      <input
-        type="text"
-        placeholder="Rechercher un titre, artiste ou album..."
-        value={librarySearch}
-        onChange={(e) => setLibrarySearch(e.target.value)}
-        style={{ width: '20em' }}
-      />{' '}
-      <select value={librarySortBy} onChange={(e) => setLibrarySortBy(e.target.value as typeof librarySortBy)}>
-        <option value="added_at">Date d'ajout</option>
-        <option value="title">Titre</option>
-        <option value="artist">Artiste</option>
-        <option value="album">Album</option>
-      </select>{' '}
-      <button onClick={() => setLibrarySortDir((d) => (d === 'asc' ? 'desc' : 'asc'))}>
-        {librarySortDir === 'asc' ? '↑ Croissant' : '↓ Décroissant'}
-      </button>
-      <p style={{ fontSize: '0.85em', opacity: 0.8 }}>
-        {libraryTracks.length} résultat{libraryTracks.length > 1 ? 's' : ''}
-        {libraryTracks.length > 200 && ' (affichage limité aux 200 premiers — affine ta recherche pour le reste)'}
-      </p>
-      <div style={{ maxHeight: '24em', overflowY: 'auto', border: '1px solid #444', borderRadius: 4 }}>
-        <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.85em' }}>
-          <thead>
-            <tr style={{ position: 'sticky', top: 0, background: '#1a1a1a' }}>
-              <th style={{ textAlign: 'left', padding: '0.3em 0.5em' }}>Titre</th>
-              <th style={{ textAlign: 'left', padding: '0.3em 0.5em' }}>Artiste</th>
-              <th style={{ textAlign: 'left', padding: '0.3em 0.5em' }}>Album</th>
-              <th style={{ textAlign: 'right', padding: '0.3em 0.5em' }}>Durée</th>
-              <th style={{ textAlign: 'center', padding: '0.3em 0.5em' }}>Téléchargé</th>
-              <th style={{ padding: '0.3em 0.5em' }}></th>
-            </tr>
-          </thead>
-          <tbody>
-            {libraryTracks.slice(0, 200).map((t) => (
-              <tr
-                key={t.id}
-                style={{ borderTop: '1px solid #333', background: t.id === currentTrackId ? '#1f2d24' : undefined }}
-              >
-                <td style={{ padding: '0.3em 0.5em' }}>{t.title}</td>
-                <td style={{ padding: '0.3em 0.5em' }}>{t.artist}</td>
-                <td style={{ padding: '0.3em 0.5em' }}>{t.album ?? '—'}</td>
-                <td style={{ padding: '0.3em 0.5em', textAlign: 'right' }}>{formatDuration(t.duration)}</td>
-                <td style={{ padding: '0.3em 0.5em', textAlign: 'center' }}>{t.downloaded ? '✓' : ''}</td>
-                <td style={{ padding: '0.3em 0.5em' }}>
-                  {t.downloaded && (
-                    <>
-                      <button onClick={() => setCurrentTrackId(t.id)} title="Lire">
-                        ▶
-                      </button>{' '}
-                      <button onClick={() => addToQueue(t)} title="Ajouter à la file">
-                        +
-                      </button>{' '}
-                    </>
-                  )}
-                  {playlists.filter((p) => p.id !== 0).length > 0 && (
-                    <select
-                      value=""
-                      onChange={(e) => {
-                        if (e.target.value) handleAddTrackToPlaylist(Number(e.target.value), t.id)
-                      }}
-                      title="Ajouter à une playlist"
-                    >
-                      <option value="">+ Playlist...</option>
-                      {playlists
-                        .filter((p) => p.id !== 0)
-                        .map((p) => (
-                          <option key={p.id} value={p.id}>
-                            {p.name}
-                          </option>
-                        ))}
-                    </select>
-                  )}
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+        {viewMode === 'playlist' && viewPlaylistId !== null && (
+          <>
+            <h2>{activePlaylistName}</h2>
+            <p className="small-text">
+              {playlistViewTracks.length} titre{playlistViewTracks.length > 1 ? 's' : ''}
+            </p>
+            <TrackTable
+              tracks={playlistViewTracks}
+              currentTrackId={currentTrackId}
+              playlists={playlists}
+              onPlay={setCurrentTrackId}
+              onAddToQueue={addToQueue}
+              onAddToPlaylist={handleAddTrackToPlaylist}
+            />
+          </>
+        )}
+
+        {viewMode === 'settings' && (
+          <SettingsView
+            electronVersion={electronVersion}
+            dbHealth={dbHealth}
+            connected={connected}
+            authError={authError}
+            loggingIn={loggingIn}
+            onLogin={handleLogin}
+            onLogout={handleLogout}
+            importing={importing}
+            importResult={importResult}
+            importError={importError}
+            onImport={handleImport}
+            downloadStatus={downloadStatus}
+            lastProgress={lastProgress}
+            finishedReason={finishedReason}
+            failedTracks={failedTracks}
+            downloadingNow={downloadingNow}
+            onEnqueue={handleEnqueue}
+            onStartDownloads={handleStartDownloads}
+            onStopDownloads={handleStopDownloads}
+            onOpenMusicFolder={handleOpenMusicFolder}
+            onRetryFailed={handleRetryFailed}
+            playlists={playlists}
+            selectedPlaylistId={selectedPlaylistId}
+            onSelectPlaylistForDownload={setSelectedPlaylistId}
+            onDownloadPlaylist={handleDownloadPlaylist}
+            onPausePlaylist={handlePausePlaylist}
+            playlistProgress={playlistProgress}
+            playlistDownloadingNow={playlistDownloadingNow}
+            playlistFailedTracks={playlistFailedTracks}
+            newPlaylistName={newPlaylistName}
+            onNewPlaylistNameChange={setNewPlaylistName}
+            onCreatePlaylist={handleCreatePlaylist}
+            renamingPlaylistId={renamingPlaylistId}
+            renameValue={renameValue}
+            onRenameValueChange={setRenameValue}
+            onStartRename={(id, name) => {
+              setRenamingPlaylistId(id)
+              setRenameValue(name)
+            }}
+            onConfirmRename={handleConfirmRename}
+            onCancelRename={() => setRenamingPlaylistId(null)}
+            onDeletePlaylist={handleDeletePlaylist}
+          />
+        )}
+      </main>
+
+      <div className="player-bar" style={{ position: 'relative', display: 'flex', alignItems: 'center', gap: '1rem' }}>
+        <div style={{ flex: 1, minWidth: 0 }}>
+          <PlayerBar
+            tracks={libraryTracks}
+            currentTrackId={currentTrackId}
+            onSelectTrack={setCurrentTrackId}
+            onNext={playNext}
+          />
+        </div>
+        <button onClick={() => setQueueOpen((v) => !v)}>File{queue.length > 0 ? ` (${queue.length})` : ''}</button>
+        {queueOpen && (
+          <div style={{ position: 'absolute', bottom: '100%', right: '1rem', marginBottom: '0.5em' }}>
+            <QueuePanel queue={queue} onClear={clearQueue} onMove={moveInQueue} onRemove={removeFromQueue} />
+          </div>
+        )}
       </div>
     </div>
   )

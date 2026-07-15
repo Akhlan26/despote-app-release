@@ -22,7 +22,14 @@ import {
   requestPlaylistStop,
   getPlaylistFailures,
 } from './download/playlistDownload'
-import { getTracks, getLyrics, getTrackCover, type TrackSortBy, type SortDir } from './library/tracks'
+import {
+  getTracks,
+  getLyrics,
+  getTrackCover,
+  getPlaylistTrackList,
+  type TrackSortBy,
+  type SortDir,
+} from './library/tracks'
 import {
   createPlaylist,
   renamePlaylist,
@@ -136,6 +143,11 @@ ipcMain.handle(
   'library:getTracks',
   (_event, options: { search?: string; sortBy?: TrackSortBy; sortDir?: SortDir }) => getTracks(options),
 )
+
+// Étape 9 : navigation sidebar → contenu d'une playlist (ou titres likés,
+// LIKED_SONGS_ID=0), distinct du téléchargement (playlistDownload.ts) qui ne
+// s'occupe que de copier des fichiers vers un dossier.
+ipcMain.handle('library:getPlaylistTrackList', (_event, playlistId: number) => getPlaylistTrackList(playlistId))
 
 // Étape 6 : le lecteur ne lit ni le fichier .lrc ni les tags audio lui-même
 // (pas d'accès fs côté renderer) — le main process lit et renvoie le texte
