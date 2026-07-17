@@ -3,6 +3,7 @@ import { getSpotifyClientId, REDIRECT_URI, SPOTIFY_SCOPES } from './config'
 import { generateCodeVerifier, generateCodeChallenge, generateState } from './pkce'
 import { waitForOAuthCallback } from './callbackServer'
 import { saveRefreshToken, getRefreshToken, clearRefreshToken } from './tokenStore'
+import { SpotifyRateLimitedError, RATE_LIMIT_AUTO_RETRY_CEILING_SECONDS } from '../spotify/rateLimitError'
 
 const TOKEN_ENDPOINT = 'https://accounts.spotify.com/api/token'
 const AUTHORIZE_ENDPOINT = 'https://accounts.spotify.com/authorize'
@@ -32,7 +33,7 @@ export function isConnected(): boolean {
 export async function login(): Promise<void> {
   if (!isConfigured()) {
     throw new Error(
-      'SPOTIFY_CLIENT_ID manquant dans .env — voir .env.example pour configurer une app Spotify Developer.',
+      "Aucun Client ID Spotify configuré — passez par l'assistant de connexion (Réglages → Modifier ma clé Spotify).",
     )
   }
 
@@ -49,7 +50,7 @@ export async function login(): Promise<void> {
   authUrl.searchParams.set('state', state)
   authUrl.searchParams.set('scope', SPOTIFY_SCOPES)
 
-  const callbackPromise = waitForOAuthCallback()
+  const callbackPromise = waitForOAuthCallback(state)
 
   // Navigateur système, pas une BrowserWindow embarquée : l'utilisateur saisit
   // ses identifiants Spotify sur la vraie page Spotify, jamais dans une
@@ -72,6 +73,27 @@ export function logout(): void {
   clearRefreshToken()
 }
 
+// Distincte de logout() : lors d'un changement de profil (cf.
+// profiles:switchProfile dans main.ts), on veut vider le cache d'access
+// token EN MÉMOIRE (il appartient à l'ancien profil, jamais valable pour le
+// suivant) SANS toucher au refresh token stocké en base — clearRefreshToken()
+// le supprimerait purement et simplement, forçant l'ancien profil à se
+// reconnecter à Spotify au prochain lancement, ce que logout() fait
+// volontairement mais qu'un simple changement de profil ne doit jamais faire.
+export function resetAuthCache(): void {
+  accessToken = null
+  accessTokenExpiresAt = 0
+  refreshInFlight = null
+}
+
+// Partagée entre tous les appelants concurrents (3 workers de téléchargement
+// en parallèle) : sans ça, si le token expire pendant que plusieurs
+// téléchargements sont en cours, chacun détecte l'expiration au même instant
+// et déclenche son propre refresh — 3 appels réseau redondants vers
+// l'endpoint token au lieu d'un seul. Le premier appelant lance le refresh,
+// les suivants attendent la même promesse au lieu d'en démarrer une autre.
+let refreshInFlight: Promise<string> | null = null
+
 // À utiliser par les futurs appels à l'API Spotify (étape 3+) : renvoie un
 // access token valide, en le rafraîchissant si besoin via le refresh token
 // stocké en base.
@@ -80,14 +102,26 @@ export async function getValidAccessToken(): Promise<string> {
     return accessToken
   }
 
+  if (refreshInFlight) {
+    return refreshInFlight
+  }
+
   const refreshToken = getRefreshToken()
   if (!refreshToken) {
     throw new Error('Non connecté à Spotify.')
   }
 
-  const tokens = await refreshAccessToken(refreshToken)
-  applyTokenResponse(tokens)
-  return accessToken as string
+  refreshInFlight = (async () => {
+    try {
+      const tokens = await refreshAccessToken(refreshToken)
+      applyTokenResponse(tokens)
+      return accessToken as string
+    } finally {
+      refreshInFlight = null
+    }
+  })()
+
+  return refreshInFlight
 }
 
 async function exchangeCodeForTokens(code: string, codeVerifier: string): Promise<TokenResponse> {
@@ -112,18 +146,34 @@ async function refreshAccessToken(refreshToken: string): Promise<TokenResponse> 
   return postToken(body)
 }
 
+// Même traitement que spotify/api.ts pour l'API Web : un 429 court est un
+// throttling normal (on patiente et on retente), un 429 avec un Retry-After
+// long est un blocage systémique — sans cette distinction, un refresh
+// rate-limité consommait une tentative de téléchargement normale au lieu de
+// déclencher la pause propre déjà câblée pour le reste de l'API Spotify.
 async function postToken(body: URLSearchParams): Promise<TokenResponse> {
-  const response = await fetch(TOKEN_ENDPOINT, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-    body,
-  })
+  for (;;) {
+    const response = await fetch(TOKEN_ENDPOINT, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body,
+    })
 
-  if (!response.ok) {
-    throw new Error(`Échec de l'échange de token Spotify (HTTP ${response.status}).`)
+    if (response.status === 429) {
+      const retryAfterSeconds = Number(response.headers.get('Retry-After') ?? '1')
+      if (retryAfterSeconds > RATE_LIMIT_AUTO_RETRY_CEILING_SECONDS) {
+        throw new SpotifyRateLimitedError(retryAfterSeconds)
+      }
+      await new Promise((resolve) => setTimeout(resolve, (retryAfterSeconds + 1) * 1000))
+      continue
+    }
+
+    if (!response.ok) {
+      throw new Error(`Échec de l'échange de token Spotify (HTTP ${response.status}).`)
+    }
+
+    return (await response.json()) as TokenResponse
   }
-
-  return (await response.json()) as TokenResponse
 }
 
 function applyTokenResponse(tokens: TokenResponse): void {

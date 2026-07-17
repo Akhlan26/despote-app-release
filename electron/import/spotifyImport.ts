@@ -35,17 +35,33 @@ function upsertAlbum(db: Database.Database, artistId: number, title: string): nu
   ).id
 }
 
-// Titre importé (métadonnées Spotify uniquement) : file_path reste NULL
-// jusqu'au téléchargement effectif par spotDL (étape 4).
+// Titre importé : file_path reste NULL jusqu'au téléchargement effectif par
+// spotDL (étape 4). L'objet track renvoyé par les endpoints d'import est déjà
+// complet (ISRC, jaquette, numéros de piste/disque...) — on le stocke tel
+// quel dans spotify_metadata_json pour que le téléchargement n'ait plus
+// jamais besoin de retaper l'API Spotify pour ce titre (cf. le commentaire de
+// SpotifyTrack dans spotify/api.ts et fetchFullTrackCached dans
+// spotdlRunner.ts, qui lit cette colonne en priorité).
+//
+// ON CONFLICT met à jour spotify_metadata_json UNIQUEMENT s'il était NULL
+// (COALESCE côté existant) : pour un titre déjà importé avant l'ajout de ce
+// stockage, relancer "Importer playlists + titres likés" depuis Réglages le
+// rattrape gratuitement, avec les MÊMES appels réseau que l'import fait déjà
+// (aucune requête supplémentaire). C'est le remplacement du rattrapage en
+// masse par lots (`/v1/tracks?ids=...`) retiré après coup : cet endpoint
+// batch est marqué déprécié par Spotify et renvoie 403 en pratique — voir
+// CLAUDE.md ("Points bloquants connus"). Les autres colonnes restent
+// premier-écrit-gagne (jamais écrasées par un réimport).
 function upsertTrack(db: Database.Database, track: SpotifyTrack, addedAt: string): number {
   const artistName = track.artists[0]?.name ?? 'Artiste inconnu'
   const artistId = upsertArtist(db, artistName)
   const albumId = upsertAlbum(db, artistId, track.album.name)
 
   db.prepare(
-    `INSERT INTO tracks (album_id, artist_id, title, duration_seconds, spotify_id, added_at)
-     VALUES (@albumId, @artistId, @title, @duration, @spotifyId, @addedAt)
-     ON CONFLICT(spotify_id) DO NOTHING`,
+    `INSERT INTO tracks (album_id, artist_id, title, duration_seconds, spotify_id, added_at, spotify_metadata_json)
+     VALUES (@albumId, @artistId, @title, @duration, @spotifyId, @addedAt, @metadataJson)
+     ON CONFLICT(spotify_id) DO UPDATE
+       SET spotify_metadata_json = COALESCE(tracks.spotify_metadata_json, excluded.spotify_metadata_json)`,
   ).run({
     albumId,
     artistId,
@@ -53,6 +69,7 @@ function upsertTrack(db: Database.Database, track: SpotifyTrack, addedAt: string
     duration: msToSeconds(track.duration_ms),
     spotifyId: track.id,
     addedAt,
+    metadataJson: JSON.stringify(track),
   })
 
   return (db.prepare('SELECT id FROM tracks WHERE spotify_id = ?').get(track.id) as { id: number })

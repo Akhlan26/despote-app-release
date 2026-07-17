@@ -1,13 +1,68 @@
 :root {
   color-scheme: dark;
-  --bg: #0e0e0e;
-  --bg-elevated: #161616;
-  --bg-hover: #232323;
-  --border: #2a2a2a;
-  --text: #f2f2f2;
-  --text-secondary: #9a9a9a;
-  --accent: #4ade80;
-  --danger: #f87171;
+  --bg: #0a0a0a;
+  --bg-elevated: #141414;
+  --bg-hover: #1e1e1e;
+  --border: #f5f0e8;
+  --border-dim: #454545;
+  --text: #f5f0e8;
+  --text-secondary: #9c9690;
+  /* Canal RGB (pas rgba direct) pour pouvoir composer l'opacité dans --shadow
+     tout en le faisant basculer entre clair/sombre via un seul override. */
+  --shadow-rgb: 245, 240, 232;
+
+  /* Couleur d'accent (boutons/états actifs) réglable dans Réglages →
+     Apparence, cf. useTheme.ts — le défaut "rose" ci-dessous est repris par
+     [data-accent="pink"], les autres teintes sont définies plus bas. */
+  --accent: #ff3e9e;
+  /* Jaune/bleu restent fixes quel que soit l'accent choisi : ce sont des
+     couleurs sémantiques (jaune = terminé/téléchargé, bleu = état
+     secondaire/toggle), pas des couleurs de marque — les garder distinctes
+     de --accent évite toute collision visuelle avec l'accent choisi. */
+  --accent-yellow: #ffe347;
+  --accent-blue: #29abe2;
+  --danger: #ff5a36;
+  --ink: #0a0a0a;
+
+  --border-width: 2px;
+  --radius: 0px;
+  --shadow-offset: 4px;
+  --shadow-offset-hover: 6px;
+  --shadow: var(--shadow-offset) var(--shadow-offset) 0 0 rgba(var(--shadow-rgb), 0.85);
+  --shadow-hover: var(--shadow-offset-hover) var(--shadow-offset-hover) 0 0 rgba(var(--shadow-rgb), 0.85);
+  --shadow-accent: var(--shadow-offset) var(--shadow-offset) 0 0 var(--accent);
+  --shadow-accent-hover: var(--shadow-offset-hover) var(--shadow-offset-hover) 0 0 var(--accent);
+
+  --font-display: -apple-system, 'Segoe UI', system-ui, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, 'Cascadia Code', Consolas, 'SFMono-Regular', monospace;
+}
+
+/* Mode clair : mêmes primitives brutalistes (bordures nettes, ombres dures,
+   radius 0), neutres inversés. Le sombre reste le défaut de l'app (cf.
+   CLAUDE.md) — ce bloc n'agit que si l'utilisateur choisit "Clair" dans
+   Réglages → Apparence. */
+:root[data-mode='light'] {
+  color-scheme: light;
+  --bg: #f5f0e8;
+  --bg-elevated: #ffffff;
+  --bg-hover: #ece5d8;
+  --border: #0a0a0a;
+  --border-dim: #b8b0a2;
+  --text: #0a0a0a;
+  --text-secondary: #6b6459;
+  --shadow-rgb: 10, 10, 10;
+}
+
+:root[data-accent='green'] {
+  --accent: #00c46a;
+}
+
+:root[data-accent='orange'] {
+  --accent: #ff7a1a;
+}
+
+:root[data-accent='violet'] {
+  --accent: #9b5de5;
 }
 
 * {
@@ -16,51 +71,128 @@
 
 body {
   margin: 0;
-  font-family: -apple-system, 'Segoe UI', system-ui, sans-serif;
+  font-family: var(--font-display);
   background: var(--bg);
   color: var(--text);
+}
+
+h1, h2, h3 {
+  font-family: var(--font-display);
+  text-transform: uppercase;
+  font-weight: 800;
+  letter-spacing: 0.02em;
 }
 
 button,
 select,
 input {
-  font-family: inherit;
+  font-family: var(--font-mono);
   font-size: 0.85rem;
   color: var(--text);
-  background: var(--bg-hover);
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  padding: 0.35em 0.7em;
-  transition: background-color 0.15s ease, border-color 0.15s ease;
+  background: var(--bg-elevated);
+  border: var(--border-width) solid var(--border);
+  border-radius: var(--radius);
+  padding: 0.4em 0.75em;
+  box-shadow: var(--shadow);
+  transition: transform 0.16s cubic-bezier(0.2, 0, 0, 1), box-shadow 0.16s cubic-bezier(0.2, 0, 0, 1),
+    background-color 0.16s ease;
 }
 
 button:hover:not(:disabled) {
-  background: #2d2d2d;
-  border-color: #3a3a3a;
+  background: var(--bg-hover);
   cursor: pointer;
+  transform: translate(-2px, -2px);
+  box-shadow: var(--shadow-hover);
+}
+
+button:active:not(:disabled) {
+  transform: translate(0, 0);
+  box-shadow: 1px 1px 0 0 rgba(var(--shadow-rgb), 0.85);
 }
 
 button:disabled {
-  opacity: 0.45;
+  opacity: 0.4;
   cursor: default;
+  box-shadow: none;
 }
 
 button:focus-visible,
 select:focus-visible,
 input:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 1px;
+  outline: var(--border-width) solid var(--accent-yellow);
+  outline-offset: 2px;
 }
 
+/* Curseurs (seek + volume) : le rendu natif du navigateur détonnait au
+   milieu d'une UI par ailleurs entièrement custom (bordures nettes, ombres
+   dures). Piste + curseur redessinés à la main, remplissage accent jusqu'à
+   la position actuelle via --range-progress (posée en style inline par
+   PlayerBar.tsx/NowPlayingView.tsx). */
 input[type='range'] {
-  accent-color: var(--accent);
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  height: 16px;
   padding: 0;
+  margin: 0;
   border: none;
   background: none;
+  box-shadow: none;
+  cursor: pointer;
+}
+
+input[type='range']::-webkit-slider-runnable-track {
+  height: 6px;
+  border: 1px solid var(--border-dim);
+  background: linear-gradient(
+    to right,
+    var(--accent) 0%,
+    var(--accent) var(--range-progress, 0%),
+    var(--bg-hover) var(--range-progress, 0%),
+    var(--bg-hover) 100%
+  );
+}
+
+input[type='range']::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 10px;
+  height: 16px;
+  margin-top: -5px;
+  background: var(--text);
+  border: var(--border-width) solid var(--border);
+  box-shadow: 2px 2px 0 0 rgba(var(--shadow-rgb), 0.85);
+  cursor: pointer;
+  transition: transform 0.12s cubic-bezier(0.2, 0, 0, 1);
+}
+
+input[type='range']:hover:not(:disabled)::-webkit-slider-thumb {
+  transform: scaleY(1.15);
+}
+
+input[type='range']:disabled {
+  opacity: 0.4;
+  cursor: default;
 }
 
 a {
-  color: var(--accent);
+  color: var(--accent-blue);
+}
+
+/* Action primaire : fond couleur pleine + texte encre — réservé aux verbes
+   principaux de chaque écran (se connecter, importer, lancer un
+   téléchargement...) pour garder une hiérarchie claire au milieu d'une UI
+   par ailleurs très "tout est accentué". */
+.btn-primary {
+  background: var(--accent);
+  color: var(--ink);
+  border-color: var(--border);
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+
+.btn-primary:hover:not(:disabled) {
+  background: var(--accent);
 }
 
 /* Layout général : sidebar fixe à gauche, contenu scrollable au centre,
@@ -68,67 +200,117 @@ a {
    liste + lecteur en bas, type Spotify/Navidrome"). */
 .app-shell {
   display: grid;
-  grid-template-columns: 220px 1fr;
+  grid-template-columns: 240px 1fr;
   grid-template-rows: 1fr auto;
   grid-template-areas:
     'sidebar main'
     'player  player';
   height: 100vh;
   overflow: hidden;
+  transition: grid-template-columns 0.22s cubic-bezier(0.2, 0, 0, 1);
+}
+
+.app-shell.sidebar-collapsed {
+  grid-template-columns: 64px 1fr;
 }
 
 .sidebar {
   grid-area: sidebar;
   background: var(--bg-elevated);
-  border-right: 1px solid var(--border);
+  border-right: var(--border-width) solid var(--border);
   overflow-y: auto;
+  overflow-x: hidden;
   padding: 1rem 0.6rem;
   display: flex;
   flex-direction: column;
   gap: 1.25rem;
 }
 
+.sidebar-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.4rem;
+}
+
+.sidebar.collapsed .sidebar-header {
+  justify-content: center;
+}
+
+.sidebar-collapse-btn {
+  border: none;
+  background: none;
+  box-shadow: none;
+  color: var(--text-secondary);
+  padding: 0.3em;
+  flex-shrink: 0;
+}
+
+.sidebar-collapse-btn:hover:not(:disabled) {
+  box-shadow: none;
+  transform: none;
+  color: var(--text);
+}
+
 .sidebar h1 {
-  font-size: 1rem;
+  font-size: 1.05rem;
   margin: 0 0.4rem;
-  font-weight: 600;
+  font-weight: 900;
+  white-space: nowrap;
+  letter-spacing: 0.04em;
 }
 
 .sidebar-section {
   display: flex;
   flex-direction: column;
-  gap: 0.15rem;
+  gap: 0.3rem;
 }
 
 .sidebar-section-title {
-  font-size: 0.7rem;
+  font-family: var(--font-mono);
+  font-size: 0.68rem;
   text-transform: uppercase;
-  letter-spacing: 0.05em;
+  letter-spacing: 0.08em;
   color: var(--text-secondary);
   margin: 0 0.6rem 0.3rem;
 }
 
 .sidebar-item {
-  display: block;
+  display: flex;
+  align-items: center;
+  gap: 0.6em;
   width: 100%;
   text-align: left;
   background: none;
-  border: none;
-  border-radius: 6px;
+  border: var(--border-width) solid transparent;
+  border-radius: var(--radius);
+  box-shadow: none;
   padding: 0.45em 0.6em;
   color: var(--text-secondary);
+  font-family: var(--font-display);
   font-size: 0.85rem;
+  white-space: nowrap;
+}
+
+.sidebar.collapsed .sidebar-item {
+  justify-content: center;
 }
 
 .sidebar-item:hover:not(:disabled) {
   background: var(--bg-hover);
+  border-color: var(--border-dim);
   color: var(--text);
+  transform: none;
+  box-shadow: none;
+  cursor: pointer;
 }
 
 .sidebar-item.active {
-  background: var(--bg-hover);
-  color: var(--text);
-  font-weight: 600;
+  background: var(--accent);
+  border-color: var(--border);
+  color: var(--ink);
+  font-weight: 800;
+  box-shadow: 3px 3px 0 0 rgba(var(--shadow-rgb), 0.85);
 }
 
 .main-content {
@@ -138,15 +320,197 @@ a {
 }
 
 .main-content h2 {
-  font-size: 1.1rem;
-  margin: 0 0 0.75rem;
+  font-size: 1.3rem;
+  margin: 0 0 0.9rem;
+}
+
+/* Header de PlaylistView : nom/renommer à gauche, actions de téléchargement
+   à droite — passe en colonne sur une fenêtre étroite plutôt que de
+   compresser les boutons. */
+.playlist-view-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 1rem;
+  flex-wrap: wrap;
+  margin-bottom: 0.9rem;
+}
+
+.playlist-view-header h2 {
+  margin: 0 0 0.2rem;
+}
+
+/* Largeur fixe : PlaylistCover se dimensionne en 100%/aspect-ratio:1 (cf.
+   son commentaire) pour s'adapter à n'importe quel conteneur — ici un header
+   de taille fixe, pas une grille flexible comme PlaylistsGrid. */
+.playlist-view-cover {
+  width: 96px;
+  flex-shrink: 0;
+}
+
+.playlist-view-cover-actions {
+  display: flex;
+  gap: 0.4em;
+  margin-top: 0.4em;
+}
+
+.playlist-view-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.5em;
+  flex-shrink: 0;
+}
+
+/* Zone "En cours de lecture" du PlayerBar : pochette + titre/artiste
+   ensemble ouvrent la vue agrandie — la pochette elle-même reprend son effet
+   de "soulèvement" (ombre accent) au survol, plus marqué que le simple
+   changement de fond du reste du bouton, pour bien signaler QUEL élément
+   déclenche l'agrandissement. Négatif de marge compensant le padding ajouté :
+   agrandit la zone cliquable/le halo au survol sans décaler les éléments
+   voisins de la barre. */
+.player-bar-now-playing {
+  display: flex;
+  align-items: center;
+  gap: 0.6em;
+  width: 220px;
+  flex-shrink: 0;
+  padding: 0.3em;
+  margin: -0.3em;
+  border: none;
+  background: none;
+  box-shadow: none;
+  text-align: left;
+  border-radius: var(--radius);
+}
+
+.player-bar-now-playing:hover:not(:disabled) {
+  background: var(--bg-hover);
+  transform: none;
+  box-shadow: none;
+}
+
+.player-bar-now-playing:disabled {
+  cursor: default;
+}
+
+.player-bar-now-playing:hover:not(:disabled) .cover-art {
+  transform: translate(-2px, -2px);
+  box-shadow: var(--shadow-accent-hover);
+}
+
+.player-bar-cover-wrap {
+  position: relative;
+  flex-shrink: 0;
+}
+
+/* Petit égaliseur animé : indique "ça joue en ce moment" même sans survoler
+   — visible tant que la souris n'est pas sur la pochette, où il cède la
+   place à l'icône d'agrandissement (cf. règle suivante) pour ne jamais
+   superposer deux signaux à la fois. */
+.player-bar-eq {
+  position: absolute;
+  bottom: 2px;
+  left: 2px;
+  display: flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 11px;
+  padding: 2px 3px;
+  background: rgba(0, 0, 0, 0.6);
+  transition: opacity 0.12s ease;
+}
+
+.player-bar-eq i {
+  display: block;
+  width: 2px;
+  background: var(--accent);
+  animation: player-bar-eq-bounce 0.9s ease-in-out infinite;
+}
+
+.player-bar-eq i:nth-child(1) {
+  animation-delay: -0.7s;
+}
+
+.player-bar-eq i:nth-child(2) {
+  animation-delay: -0.35s;
+}
+
+@keyframes player-bar-eq-bounce {
+  0%, 100% {
+    height: 3px;
+  }
+  50% {
+    height: 9px;
+  }
+}
+
+.player-bar-cover-overlay {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text);
+  opacity: 0;
+  background: rgba(0, 0, 0, 0);
+  transition: opacity 0.15s ease, background-color 0.15s ease;
+}
+
+.player-bar-now-playing:hover:not(:disabled) .player-bar-cover-overlay {
+  opacity: 1;
+  background: rgba(0, 0, 0, 0.55);
+}
+
+.player-bar-now-playing:hover:not(:disabled) .player-bar-eq {
+  opacity: 0;
+}
+
+/* Hiérarchie des commandes de transport : lecture/pause reste le seul bouton
+   "lourd" (accent + bordure + ombre, via .btn-primary), aléatoire/précédent/
+   suivant passent en icônes discrètes — evite que 4 boutons identiques se
+   disputent l'attention alors qu'un seul est vraiment l'action principale. */
+.player-bar-transport {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.3em;
+  margin-bottom: 0.35em;
+}
+
+.player-bar-icon-btn {
+  border: none;
+  background: none;
+  box-shadow: none;
+  padding: 0.35em;
+  color: var(--text-secondary);
+}
+
+.player-bar-icon-btn:hover:not(:disabled) {
+  background: var(--bg-hover);
+  color: var(--text);
+  transform: none;
+  box-shadow: none;
+}
+
+.player-bar-icon-btn:disabled {
+  opacity: 0.35;
+}
+
+.player-bar-play-btn {
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
 }
 
 .player-bar {
   grid-area: player;
   background: var(--bg-elevated);
-  border-top: 1px solid var(--border);
-  padding: 0.6rem 1rem;
+  border-top: var(--border-width) solid var(--accent);
+  padding: 0.7rem 1.25rem;
 }
 
 .track-table {
@@ -160,14 +524,19 @@ a {
   top: 0;
   background: var(--bg-elevated);
   text-align: left;
-  padding: 0.4em 0.6em;
+  padding: 0.5em 0.6em;
   color: var(--text-secondary);
-  font-weight: 500;
-  border-bottom: 1px solid var(--border);
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  font-weight: 600;
+  border-bottom: var(--border-width) solid var(--border);
 }
 
 .track-table tbody tr {
   transition: background-color 0.1s ease;
+  border-bottom: 1px solid var(--border-dim);
 }
 
 .track-table tbody tr:hover {
@@ -175,18 +544,25 @@ a {
 }
 
 .track-table tbody tr.active {
-  background: rgba(74, 222, 128, 0.12);
+  background: var(--accent-yellow);
+  color: var(--ink);
+}
+
+.track-table tbody tr.active td {
+  color: var(--ink);
+  border-bottom-color: var(--accent-yellow);
 }
 
 .track-table td {
-  padding: 0.4em 0.6em;
-  border-bottom: 1px solid var(--border);
+  padding: 0.5em 0.6em;
+  border-bottom: 1px solid var(--border-dim);
 }
 
 .card {
   background: var(--bg-elevated);
-  border: 1px solid var(--border);
-  border-radius: 8px;
+  border: var(--border-width) solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
   padding: 1rem;
   margin-bottom: 1rem;
 }
@@ -196,17 +572,567 @@ a {
 }
 
 .small-text {
-  font-size: 0.8rem;
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
   color: var(--text-secondary);
 }
 
 .scroll-box {
   max-height: 8em;
   overflow-y: auto;
-  border: 1px solid var(--border);
-  border-radius: 6px;
+  border: var(--border-width) solid var(--border-dim);
+  border-radius: var(--radius);
   padding: 0.4em 0.6em;
-  font-size: 0.8rem;
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+}
+
+/* Assistant "Bring Your Own Client ID" (OnboardingWizard.tsx) et sélecteur de
+   profil (ProfilePicker.tsx) : tous deux plein écran, par-dessus tout le
+   reste (app-shell pas encore montée à ce stade). */
+.onboarding-overlay,
+.profile-picker-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--bg);
+  padding: 2rem;
+}
+
+.onboarding-card {
+  position: relative;
+  max-width: 32rem;
+  width: 100%;
+}
+
+.onboarding-cancel {
+  position: absolute;
+  top: 1rem;
+  right: 1rem;
+}
+
+.onboarding-steps {
+  padding-left: 1.2em;
+  line-height: 1.6;
+}
+
+.onboarding-back,
+.profile-picker-back {
+  background: none;
+  border: none;
+  box-shadow: none;
+  padding: 0;
+  text-decoration: underline;
+  font-size: inherit;
+  color: var(--text-secondary);
+  margin-bottom: 1em;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3em;
+}
+
+.onboarding-back:hover:not(:disabled),
+.profile-picker-back:hover:not(:disabled) {
+  background: none;
+  transform: none;
+  box-shadow: none;
+  color: var(--text);
+}
+
+/* Sélecteur de profil (ProfilePicker.tsx), affiché avant tout le reste de
+   l'app — même plein écran que le wizard Spotify (onboarding-overlay), mais
+   une carte plus large pour accueillir la grille de profils. */
+.profile-picker-card {
+  position: relative;
+  max-width: 40rem;
+  width: 100%;
+}
+
+.profile-picker-centered {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.6em;
+  text-align: center;
+  padding: 1rem 0 0.5rem;
+}
+
+.profile-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
+  gap: 1.25rem;
+  margin-top: 1rem;
+}
+
+.profile-tile-wrap {
+  position: relative;
+}
+
+.profile-tile {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.5em;
+  width: 100%;
+  padding: 1rem 0.6rem;
+  text-align: center;
+}
+
+.profile-tile-create {
+  border-style: dashed;
+  box-shadow: none;
+  color: var(--text-secondary);
+}
+
+.profile-tile-create:hover:not(:disabled) {
+  color: var(--text);
+}
+
+.profile-tile-menu-btn {
+  position: absolute;
+  top: 0.3rem;
+  right: 0.3rem;
+  padding: 0.25em;
+  box-shadow: none;
+  background: rgba(0, 0, 0, 0.45);
+  border-color: transparent;
+}
+
+.profile-avatar {
+  width: 56px;
+  height: 56px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-family: var(--font-display);
+  font-weight: 800;
+  font-size: 1.4rem;
+  color: var(--ink);
+  background: var(--accent);
+  border: var(--border-width) solid var(--border);
+  box-shadow: var(--shadow);
+}
+
+.profile-avatar-add {
+  background: var(--bg-hover);
+  color: var(--text-secondary);
+}
+
+.profile-avatar-picture {
+  object-fit: cover;
+  padding: 0;
+}
+
+.profile-manage-avatar-row {
+  display: flex;
+  align-items: center;
+  gap: 1em;
+  margin: 0.75em 0 1em;
+}
+
+.profile-manage-avatar-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4em;
+}
+
+.profile-tile-name {
+  margin: 0;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 100%;
+}
+
+.profile-tile-pin,
+.profile-tile-last {
+  display: flex;
+  align-items: center;
+  gap: 0.3em;
+}
+
+.profile-manage-danger {
+  margin-top: 1.5em;
+  padding-top: 1em;
+  border-top: var(--border-width) solid var(--border-dim);
+}
+
+/* Jaquettes : bordure nette + ombre dure au lieu du radius/blur d'origine —
+   un seul endroit à ajuster pour PlayerBar, NowPlayingView et les
+   placeholders de PlaylistsGrid. */
+.cover-art {
+  border: var(--border-width) solid var(--border);
+  box-shadow: var(--shadow);
+  object-fit: cover;
+  background: var(--bg-hover);
+  flex-shrink: 0;
+  transition: transform 0.16s cubic-bezier(0.2, 0, 0, 1), box-shadow 0.16s cubic-bezier(0.2, 0, 0, 1);
+}
+
+.cover-art-lg {
+  box-shadow: var(--shadow-offset-hover) var(--shadow-offset-hover) 0 0 rgba(var(--shadow-rgb), 0.85);
+}
+
+/* Vignette en liste (TrackCover) : bordure plus fine et sans ombre dure — une
+   ombre portée par ligne surchargerait visuellement une longue liste. */
+.track-cover-placeholder {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-secondary);
+}
+
+.track-table td .cover-art,
+.queue-item .cover-art,
+.queue-now-playing .cover-art {
+  box-shadow: none;
+  border-width: 1px;
+}
+
+/* Pochette de playlist (PlaylistCover), carré responsive : remplit toute la
+   largeur de la carte parente (grille flexible, cf. PlaylistsGrid) plutôt
+   qu'une taille fixe en pixels qui laisserait du vide sur les grands écrans. */
+.playlist-cover-mosaic,
+.playlist-cover-placeholder,
+.playlist-cover-custom {
+  width: 100%;
+  aspect-ratio: 1;
+}
+
+.playlist-cover-custom {
+  object-fit: cover;
+  display: block;
+}
+
+/* Mosaïque de pochettes : 4 quadrants façon Spotify. overflow hidden
+   nécessaire car .cover-art impose déjà une bordure/ombre sur le conteneur —
+   sans ça les coins des <img> déborderaient au-delà. */
+.playlist-cover-mosaic {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  grid-template-rows: 1fr 1fr;
+  overflow: hidden;
+}
+
+.playlist-cover-mosaic img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.playlist-cover-placeholder {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-secondary);
+}
+
+/* Barre de création de playlist (PlaylistsGrid), au-dessus de la grille —
+   même geste que l'ancien formulaire de Réglages, juste déplacé au bon
+   endroit. */
+.playlist-create-bar {
+  display: flex;
+  gap: 0.6em;
+  align-items: center;
+}
+
+.playlist-create-bar input {
+  flex: 1;
+  max-width: 22em;
+}
+
+.playlist-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5em;
+  padding: 1rem;
+}
+
+/* Zone cliquable (pochette + nom + statut) : un <button> "réinitialisé" à
+   l'intérieur de .card plutôt que la carte entière — libère la rangée
+   d'actions (téléchargement, menu ...) en siblings valides, pas de boutons
+   imbriqués. */
+.playlist-card-main {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.5em;
+  width: 100%;
+  padding: 0;
+  border: none;
+  background: none;
+  box-shadow: none;
+  text-align: left;
+}
+
+.playlist-card-main:hover:not(:disabled) {
+  background: none;
+  transform: none;
+  box-shadow: none;
+}
+
+.playlist-card-name {
+  margin: 0;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  width: 100%;
+}
+
+.playlist-card-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.4em;
+}
+
+.playlist-card-menu-popover {
+  position: absolute;
+  top: 100%;
+  right: 0;
+  z-index: 10;
+  min-width: 180px;
+  padding: 0.4em;
+  margin-top: 0.2em;
+}
+
+.playlist-card-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 0.5em;
+  width: 100%;
+  text-align: left;
+  border: none;
+  background: none;
+}
+
+/* Bouton lecture/pause central (NowPlayingView) : plein-carré coloré plutôt
+   que le rond doux d'origine, cohérent avec le reste des primitives. */
+.play-button-lg {
+  width: 52px;
+  height: 52px;
+  padding: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.progress-track {
+  background: var(--bg-hover);
+  border: 1px solid var(--border-dim);
+  height: 8px;
+  width: 100%;
+  margin: 0.3em 0;
+}
+
+.progress-fill {
+  background: var(--accent);
+  height: 100%;
+  transition: width 0.3s;
+}
+
+/* File d'attente façon Spotify (cf. QueuePanel.tsx) : "En cours de lecture"
+   (piste actuelle) → "Prochain titre" (file manuelle, glissable) → "Suivant
+   depuis : <contexte>" (continuation automatique bibliothèque/playlist). */
+.queue-popover {
+  position: absolute;
+  bottom: 100%;
+  right: 1rem;
+  margin-bottom: 0.5em;
+  max-width: min(360px, calc(100vw - 2rem));
+  max-height: min(70vh, 36rem);
+  overflow: auto;
+  z-index: 20;
+}
+
+.queue-panel {
+  max-width: 360px;
+  min-width: min(320px, calc(100vw - 2rem));
+}
+
+.queue-panel-title {
+  margin: 0 0 0.85em;
+  font-weight: 700;
+  text-transform: uppercase;
+  font-size: 0.85rem;
+  letter-spacing: 0.03em;
+}
+
+.queue-section {
+  margin-bottom: 1.1em;
+}
+
+.queue-section:last-child {
+  margin-bottom: 0;
+}
+
+.queue-section-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5em;
+}
+
+.queue-section-title {
+  font-family: var(--font-mono);
+  font-size: 0.66rem;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--text-secondary);
+  margin: 0 0 0.5em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.queue-clear-btn {
+  border: none;
+  background: none;
+  box-shadow: none;
+  color: var(--text-secondary);
+  padding: 0.2em 0.3em;
+  font-size: 0.72rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  flex-shrink: 0;
+}
+
+.queue-clear-btn:hover:not(:disabled) {
+  box-shadow: none;
+  transform: none;
+  color: var(--danger);
+}
+
+.queue-now-playing {
+  display: flex;
+  align-items: center;
+  gap: 0.6em;
+}
+
+.queue-track-title {
+  margin: 0;
+  font-size: 0.85rem;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.queue-track-artist {
+  margin: 0.15em 0 0;
+}
+
+.queue-list {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+
+.queue-item {
+  display: flex;
+  align-items: center;
+  gap: 0.4em;
+  padding: 0.3em 0.1em;
+  border-top: 2px solid transparent;
+}
+
+.queue-item.dragging {
+  opacity: 0.35;
+}
+
+.queue-item.drag-over {
+  border-top-color: var(--accent);
+}
+
+.queue-grip {
+  color: var(--text-secondary);
+  flex-shrink: 0;
+  cursor: grab;
+}
+
+.queue-grip:active {
+  cursor: grabbing;
+}
+
+.queue-track-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.85rem;
+}
+
+.queue-item-readonly .queue-track-label {
+  color: var(--text-secondary);
+}
+
+.queue-item-action {
+  border: none;
+  background: none;
+  box-shadow: none;
+  padding: 0.2em;
+  flex-shrink: 0;
+  color: var(--text-secondary);
+}
+
+.queue-item-action:hover:not(:disabled) {
+  box-shadow: none;
+  transform: none;
+  color: var(--accent);
+}
+
+.queue-item-action:disabled {
+  box-shadow: none;
+}
+
+/* Paroles synchronisées en grand (vue "En cours de lecture") — cf.
+   LyricsPanel.tsx. */
+.lyrics-panel {
+  height: 100%;
+  overflow-y: auto;
+  padding: 0.5em 0.25em;
+}
+
+.lyrics-line {
+  margin: 0.7em 0;
+  font-size: 1.1rem;
+  font-weight: 700;
+  line-height: 1.4;
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition: color 0.15s ease;
+}
+
+.lyrics-line:hover {
+  color: var(--text);
+}
+
+.lyrics-line.active {
+  color: var(--accent-blue);
+  font-size: 1.3rem;
+}
+
+/* Transitions de vue (API View Transitions native, sans dépendance) : fondu
+   par défaut entre menus, et morph dédié pour la jaquette (view-transition-
+   name partagé "now-playing-cover" posé côté PlayerBar/NowPlayingView) — cf.
+   src/lib/viewTransition.ts pour le déclenchement. Pas d'effet si le
+   navigateur ne supporte pas l'API (juste un changement instantané). */
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation-duration: 0.22s;
+}
+
+::view-transition-old(now-playing-cover),
+::view-transition-new(now-playing-cover) {
+  animation-duration: 0.32s;
+  animation-timing-function: cubic-bezier(0.2, 0, 0, 1);
 }
 
 @keyframes despote-spin {

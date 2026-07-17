@@ -10,11 +10,14 @@
     "build": "tsc -b && vite build",
     "typecheck": "tsc -b --noEmit",
     "preview": "vite preview",
-    "security-check": "node scripts/security-check.mjs"
+    "security-check": "node scripts/security-check.mjs",
+    "dist": "node scripts/fetch-spotdl.mjs && npm run build && electron-builder --win"
   },
   "dependencies": {
     "@napi-rs/keyring": "^1.3.0",
+    "@tanstack/react-virtual": "^3.14.6",
     "better-sqlite3-multiple-ciphers": "^12.11.1",
+    "lucide-react": "^1.24.0",
     "music-metadata": "^11.14.0",
     "react": "^18.3.1",
     "react-dom": "^18.3.1"
@@ -37,5 +40,34 @@
     "electron-winstaller@5.4.0": true,
     "esbuild@0.25.12": true,
     "better-sqlite3-multiple-ciphers@12.11.1": true
+  },
+  "build": {
+    "appId": "com.despotehifi.app",
+    "productName": "Déspote Hi-Fi",
+    "asar": true,
+    "asarUnpack": [
+      "**/*.node"
+    ],
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "dist/**/*",
+      "dist-electron/**/*"
+    ],
+    "extraResources": [
+      {
+        "from": "vendor/spotdl/spotdl.exe",
+        "to": "spotdl/spotdl.exe"
+      }
+    ],
+    "win": {
+      "target": "nsis"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true
+    }
   }
 }

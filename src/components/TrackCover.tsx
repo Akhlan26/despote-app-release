@@ -1,0 +1,46 @@
+import { useState } from 'react'
+import { Music } from 'lucide-react'
+
+interface TrackCoverProps {
+  trackId: number
+  downloaded: boolean
+  size?: number
+}
+
+// Vignette de pochette pour l'affichage en liste. Charge l'image via le
+// protocole despote-media (cache disque côté main, cf. getTrackCoverFile) avec
+// loading="lazy" : le navigateur ne réclame QUE les vignettes réellement
+// visibles à l'écran et gère leur mémoire — indispensable pour une playlist de
+// plusieurs milliers de titres. Repli sur un placeholder si le titre n'a pas
+// de pochette embarquée (l'image renvoie alors 404, cas rare — géré via
+// onError). `downloaded` évite même de tenter la requête pour un titre pas
+// encore téléchargé : cas le plus fréquent tant que la bibliothèque n'est
+// pas intégralement téléchargée, ça évitait un aller-retour IPC + un 404
+// systématique pour rien (visible en masse dans la console DevTools).
+export default function TrackCover({ trackId, downloaded, size = 36 }: TrackCoverProps) {
+  const [failed, setFailed] = useState(false)
+
+  if (!downloaded || failed) {
+    return (
+      <div
+        className="cover-art track-cover-placeholder"
+        style={{ width: size, height: size }}
+        aria-hidden
+      >
+        <Music size={Math.round(size * 0.45)} />
+      </div>
+    )
+  }
+
+  return (
+    <img
+      className="cover-art"
+      loading="lazy"
+      width={size}
+      height={size}
+      src={`despote-media://cover/${trackId}`}
+      onError={() => setFailed(true)}
+      alt=""
+    />
+  )
+}

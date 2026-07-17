@@ -1,0 +1,174 @@
+import { useState, type CSSProperties } from 'react'
+import { ListMusic, Mic2, Pause, Play, SkipBack, SkipForward, Shuffle } from 'lucide-react'
+import { formatDuration } from '../lib/format'
+import type { usePlayback } from '../hooks/usePlayback'
+import type { LibraryTrack } from '../lib/types'
+import QueuePanel from './QueuePanel'
+import LyricsPanel from './LyricsPanel'
+
+interface PlayableTrack {
+  id: number
+  title: string
+  artist: string
+  album: string | null
+  filePath: string | null
+}
+
+interface NowPlayingViewProps {
+  currentTrack: PlayableTrack | null
+  playback: ReturnType<typeof usePlayback>
+  hasNext: boolean
+  hasPrevious: boolean
+  onNext: () => void
+  onPrevious: () => void
+  shuffle: boolean
+  onToggleShuffle: () => void
+  queue: LibraryTrack[]
+  upNext: LibraryTrack[]
+  upNextContextLabel: string | null
+  onClearQueue: () => void
+  onMoveInQueue: (index: number, direction: -1 | 1) => void
+  onReorderQueue: (fromIndex: number, toIndex: number) => void
+  onRemoveFromQueue: (index: number) => void
+  onReorderUpcoming: (fromId: number, toId: number) => void
+  onRemoveUpcoming: (trackId: number) => void
+}
+
+// Vue centrale déclenchée en cliquant sur la jaquette dans la barre
+// compacte : grande jaquette + panneau latéral façon "En cours de lecture"
+// Spotify. Le panneau latéral privilégie les paroles (onglet par défaut) —
+// la file d'attente reste accessible via l'onglet "File", à un clic.
+export default function NowPlayingView({
+  currentTrack,
+  playback,
+  hasNext,
+  hasPrevious,
+  onNext,
+  onPrevious,
+  shuffle,
+  onToggleShuffle,
+  queue,
+  upNext,
+  upNextContextLabel,
+  onClearQueue,
+  onMoveInQueue,
+  onReorderQueue,
+  onRemoveFromQueue,
+  onReorderUpcoming,
+  onRemoveUpcoming,
+}: NowPlayingViewProps) {
+  const { isPlaying, currentTime, duration, cover, lyrics, activeLyric, togglePlay, seek } = playback
+  const [rightTab, setRightTab] = useState<'lyrics' | 'queue'>('lyrics')
+
+  return (
+    <div style={{ display: 'flex', gap: '2rem', height: '100%', alignItems: 'flex-start' }}>
+      <div style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', paddingTop: '2rem' }}>
+        {cover ? (
+          <img
+            src={cover}
+            alt=""
+            className="cover-art cover-art-lg"
+            style={{ width: 320, height: 320, viewTransitionName: 'now-playing-cover' }}
+          />
+        ) : (
+          <div
+            className="cover-art cover-art-lg"
+            style={{ width: 320, height: 320, viewTransitionName: 'now-playing-cover' }}
+          />
+        )}
+
+        <div style={{ marginTop: '1.5rem', textAlign: 'center', maxWidth: 420 }}>
+          <p style={{ margin: 0, fontSize: '1.3rem', fontWeight: 600 }}>
+            {currentTrack?.title ?? 'Aucun titre'}
+          </p>
+          <p className="small-text" style={{ margin: '0.2em 0 0', fontSize: '1rem' }}>
+            {currentTrack?.artist ?? ''}
+          </p>
+        </div>
+
+        <div style={{ width: '100%', maxWidth: 420, marginTop: '1.5rem' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5em' }}>
+            <span className="small-text">{formatDuration(currentTime)}</span>
+            <input
+              type="range"
+              min={0}
+              max={duration || 0}
+              value={currentTime}
+              onChange={(e) => seek(Number(e.target.value))}
+              style={
+                {
+                  flex: 1,
+                  '--range-progress': `${duration > 0 ? (currentTime / duration) * 100 : 0}%`,
+                } as CSSProperties
+              }
+            />
+            <span className="small-text">{formatDuration(duration)}</span>
+          </div>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '0.6em', marginTop: '0.75rem' }}>
+            <button
+              onClick={onToggleShuffle}
+              title="Lecture aléatoire"
+              aria-pressed={shuffle}
+              style={{ color: shuffle ? 'var(--accent-blue)' : undefined }}
+            >
+              <Shuffle size={18} />
+            </button>
+            <button onClick={onPrevious} disabled={!hasPrevious} title="Précédent">
+              <SkipBack size={18} />
+            </button>
+            <button
+              onClick={togglePlay}
+              disabled={!currentTrack?.filePath}
+              title="Lecture/Pause"
+              className="btn-primary play-button-lg"
+            >
+              {isPlaying ? <Pause size={20} /> : <Play size={20} />}
+            </button>
+            <button onClick={onNext} disabled={!hasNext} title="Suivant">
+              <SkipForward size={18} />
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <div style={{ width: 360, flexShrink: 0, paddingTop: '2rem', height: '100%', display: 'flex', flexDirection: 'column' }}>
+        <div style={{ display: 'flex', gap: '0.5em', marginBottom: '0.75em' }}>
+          <button
+            className={rightTab === 'lyrics' ? 'btn-primary' : undefined}
+            onClick={() => setRightTab('lyrics')}
+            aria-pressed={rightTab === 'lyrics'}
+          >
+            <Mic2 size={14} /> Paroles
+          </button>
+          <button
+            className={rightTab === 'queue' ? 'btn-primary' : undefined}
+            onClick={() => setRightTab('queue')}
+            aria-pressed={rightTab === 'queue'}
+          >
+            <ListMusic size={14} /> File{queue.length > 0 ? ` (${queue.length})` : ''}
+          </button>
+        </div>
+
+        <div style={{ flex: 1, overflowY: 'auto' }}>
+          {rightTab === 'lyrics' ? (
+            <LyricsPanel lyrics={lyrics} activeLyric={activeLyric} onSeek={seek} />
+          ) : (
+            <QueuePanel
+              currentTrack={currentTrack}
+              cover={cover}
+              contextLabel={upNextContextLabel}
+              queue={queue}
+              upNext={upNext}
+              onClear={onClearQueue}
+              onMove={onMoveInQueue}
+              onReorder={onReorderQueue}
+              onRemove={onRemoveFromQueue}
+              onReorderUpcoming={onReorderUpcoming}
+              onRemoveUpcoming={onRemoveUpcoming}
+            />
+          )}
+        </div>
+      </div>
+    </div>
+  )
+}

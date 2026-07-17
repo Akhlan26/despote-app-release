@@ -1,12 +1,53 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { ListMusic } from 'lucide-react'
+import OnboardingWizard from './components/OnboardingWizard'
 import Sidebar, { type ViewMode } from './components/Sidebar'
 import TrackTable from './components/TrackTable'
 import PlayerBar from './components/PlayerBar'
+import NowPlayingView from './components/NowPlayingView'
 import QueuePanel from './components/QueuePanel'
+import PlaylistsGrid from './components/PlaylistsGrid'
 import SettingsView from './views/SettingsView'
+import PlaylistView from './views/PlaylistView'
+import { usePlayback, type ResumeState } from './hooks/usePlayback'
+import { useTheme } from './hooks/useTheme'
+import { useYoutubeCookiesBrowser } from './hooks/useYoutubeCookiesBrowser'
+import { shuffleArray } from './lib/shuffle'
+import { withViewTransition } from './lib/viewTransition'
 import type { LibraryTrack, PlaylistInfo } from './lib/types'
 
-export default function App() {
+interface PlaybackContext {
+  type: 'library' | 'playlist'
+  playlistId: number | null
+  originalIds: number[]
+  activeIds: number[]
+}
+
+interface PersistedPlaybackState {
+  currentTrackId: number | null
+  currentTimeSeconds: number
+  queueIds: number[]
+  shuffle: boolean
+  context: PlaybackContext | null
+}
+
+const LOOKAHEAD_DOWNLOAD_WINDOW = 8
+const APP_STATE_KEY = 'playback'
+
+interface AppProps {
+  activeProfile: { id: string; name: string }
+  onSwitchProfile: () => void
+}
+
+export default function App({ activeProfile, onSwitchProfile }: AppProps) {
+  // null tant qu'on n'a pas encore demandé au main process si un Client ID
+  // est déjà configuré : évite un flash de l'app normale avant de basculer
+  // sur le wizard au tout premier lancement.
+  const [wizardOpen, setWizardOpen] = useState<boolean | null>(null)
+  // Distingue le premier lancement (bloquant, pas de bouton Annuler) d'une
+  // réouverture volontaire depuis Réglages → "Modifier ma clé Spotify".
+  const [wizardCancelable, setWizardCancelable] = useState(false)
+
   const [electronVersion, setElectronVersion] = useState<string | null>(null)
   const [dbHealth, setDbHealth] = useState<
     { encrypted: boolean; tables: string[]; trackCount: number } | 'error' | null
@@ -36,13 +77,18 @@ export default function App() {
     error?: string
   } | null>(null)
   const [finishedReason, setFinishedReason] = useState<string | null>(null)
+  const [rateLimitedSeconds, setRateLimitedSeconds] = useState<number | null>(null)
+  // reason === 'error' : échec inattendu (ex. Python/spotDL introuvable,
+  // panne réseau lors du rattrapage de métadonnées) — cf. le commentaire de
+  // StopReason 'error' dans downloadManager.ts. Sans ce message, l'utilisateur
+  // ne voyait rien du tout quand ce cas se produisait.
+  const [finishedErrorMessage, setFinishedErrorMessage] = useState<string | null>(null)
   const [failedTracks, setFailedTracks] = useState<{ title: string; artist: string; error: string }[]>([])
   // Plusieurs titres à la fois (CONCURRENT_DOWNLOADS=3 côté main process) :
   // une roue par titre réellement en cours, pas un seul indicateur global.
   const [downloadingNow, setDownloadingNow] = useState<Record<number, { title: string; artist: string }>>({})
 
   const [playlists, setPlaylists] = useState<PlaylistInfo[]>([])
-  const [selectedPlaylistId, setSelectedPlaylistId] = useState<number | null>(null)
   const [playlistProgress, setPlaylistProgress] = useState<
     Record<
       number,
@@ -55,29 +101,57 @@ export default function App() {
   const [playlistFailedTracks, setPlaylistFailedTracks] = useState<
     Record<number, { title: string; artist: string; error: string }[]>
   >({})
+  // Même logique que finishedErrorMessage mais par playlist (cf. le
+  // commentaire de PlaylistStopReason 'error' dans playlistDownload.ts).
+  const [playlistErrorMessages, setPlaylistErrorMessages] = useState<Record<number, string>>({})
   const [newPlaylistName, setNewPlaylistName] = useState('')
   const [renamingPlaylistId, setRenamingPlaylistId] = useState<number | null>(null)
   const [renameValue, setRenameValue] = useState('')
 
-  function refreshDownloadStatus() {
+  // Ces refresh* et les helpers ci-dessous sont en useCallback (deps stables)
+  // pour garder une référence identique d'un rendu à l'autre : c'est ce qui
+  // permet aux enfants mémoïsés (TrackTable surtout) de NE PAS se re-rendre à
+  // chaque tick de lecture (~4×/s) ou à chaque événement de téléchargement.
+  const refreshDownloadStatus = useCallback(() => {
     window.despote.downloadStatus().then(setDownloadStatus)
-  }
+  }, [])
 
-  function refreshFailedTracks() {
+  // Throttle "trailing" du rafraîchissement des compteurs de téléchargement :
+  // avec 3 workers en parallèle qui émettent plusieurs événements par titre,
+  // appeler refreshDownloadStatus() (IPC + 4 COUNT(*) sur la table tracks) à
+  // chaque événement saturait le renderer — c'était le vrai coût "l'app est
+  // lente en téléchargeant". On coalesce les rafales en un seul rafraîchissement
+  // par fenêtre (~700 ms) : les chiffres restent quasi temps réel sans marteler
+  // la base ni re-rendre App en boucle.
+  const downloadRefreshTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const scheduleDownloadStatusRefresh = useCallback(() => {
+    if (downloadRefreshTimer.current) return
+    downloadRefreshTimer.current = setTimeout(() => {
+      downloadRefreshTimer.current = null
+      refreshDownloadStatus()
+    }, 700)
+  }, [refreshDownloadStatus])
+
+  const refreshFailedTracks = useCallback(() => {
     window.despote.listFailedDownloads().then(setFailedTracks)
-  }
+  }, [])
 
-  function refreshPlaylists() {
+  const refreshPlaylists = useCallback(() => {
     window.despote.listPlaylists().then(setPlaylists)
-  }
+  }, [])
 
-  function refreshPlaylistFailedTracks(playlistId: number) {
+  const refreshPlaylistFailedTracks = useCallback((playlistId: number) => {
     window.despote
       .listPlaylistFailed(playlistId)
       .then((tracks) => setPlaylistFailedTracks((prev) => ({ ...prev, [playlistId]: tracks })))
-  }
+  }, [])
 
   const [libraryTracks, setLibraryTracks] = useState<LibraryTrack[]>([])
+  // Toutes les pistes jamais chargées (bibliothèque, playlists parcourues) :
+  // permet de résoudre le titre en cours / la file / le contexte de lecture
+  // sans dépendre de la liste actuellement affichée (qui peut être filtrée
+  // par une recherche ou être celle d'une autre playlist).
+  const [trackCache, setTrackCache] = useState<Map<number, LibraryTrack>>(new Map())
   const [currentTrackId, setCurrentTrackId] = useState<number | null>(null)
   const [queue, setQueue] = useState<LibraryTrack[]>([])
   const [queueOpen, setQueueOpen] = useState(false)
@@ -88,10 +162,254 @@ export default function App() {
   const [viewMode, setViewMode] = useState<ViewMode>('library')
   const [viewPlaylistId, setViewPlaylistId] = useState<number | null>(null)
   const [playlistViewTracks, setPlaylistViewTracks] = useState<LibraryTrack[]>([])
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
+  const [nowPlayingExpanded, setNowPlayingExpanded] = useState(false)
 
-  function refreshLibraryTracks(search: string, sortBy: typeof librarySortBy, sortDir: typeof librarySortDir) {
-    window.despote.getTracks({ search, sortBy, sortDir }).then(setLibraryTracks)
+  const [playbackContext, setPlaybackContext] = useState<PlaybackContext | null>(null)
+  // Dernier titre joué QUI APPARTIENT au contexte actif (bibliothèque/
+  // playlist en cours) — distinct de currentTrackId dès qu'un titre de la
+  // file manuelle est en train de jouer (lui n'appartient pas au contexte).
+  // Sans cette distinction, Suivant/Précédent/aléatoire cherchent la position
+  // d'un titre absent de activeIds (indexOf renvoie -1) et retombent sur le
+  // tout premier titre du contexte au lieu de reprendre où la lecture s'était
+  // arrêtée — bug confirmé : ajouter un titre à la file puis le laisser
+  // terminer ramenait la lecture au début de la playlist en cours.
+  const [contextTrackId, setContextTrackId] = useState<number | null>(null)
+  const [shuffle, setShuffle] = useState(false)
+  const [resumeState, setResumeState] = useState<ResumeState | null>(null)
+
+  const currentTrack = currentTrackId !== null ? trackCache.get(currentTrackId) ?? null : null
+  const playback = usePlayback(currentTrack, resumeState)
+  const theme = useTheme()
+  const youtubeCookies = useYoutubeCookiesBrowser()
+
+  const mergeTracksIntoCache = useCallback((tracks: LibraryTrack[]) => {
+    setTrackCache((prev) => {
+      const next = new Map(prev)
+      for (const t of tracks) next.set(t.id, t)
+      return next
+    })
+  }, [])
+
+  const refreshLibraryTracks = useCallback(
+    (search: string, sortBy: typeof librarySortBy, sortDir: typeof librarySortDir) => {
+      window.despote.getTracks({ search, sortBy, sortDir }).then((tracks) => {
+        setLibraryTracks(tracks)
+        mergeTracksIntoCache(tracks)
+      })
+    },
+    [mergeTracksIntoCache],
+  )
+
+  // Si le contexte de lecture contient des titres pas encore téléchargés
+  // dans les quelques suivants, on les télécharge en fond en priorité —
+  // sans jamais bloquer la lecture de ce qui est déjà disponible. Lit le cache
+  // via une ref pour rester une closure stable (le cache change souvent, mais
+  // jamais sur un tick de lecture — on ne veut pas re-créer cette fonction, ni
+  // les callbacks qui en dépendent, à chaque tick).
+  const trackCacheRef = useRef(trackCache)
+  trackCacheRef.current = trackCache
+  // Cache des listes de titres par playlist (id 0 = titres likés) — voir
+  // l'effet de navigation vers une playlist pour l'affichage instantané.
+  const playlistTrackCacheRef = useRef(new Map<number, LibraryTrack[]>())
+
+  // Reflète en permanence les valeurs nécessaires pour rafraîchir les listes
+  // de titres après un téléchargement (cf. performTrackListsRefresh
+  // ci-dessous) sans recréer les callbacks qui la lisent — donc sans
+  // invalider les effets à deps [] (onDownloadProgress/onPlaylistProgress)
+  // qui les capturent au montage — à chaque changement de recherche/tri/vue.
+  const trackListsRefreshStateRef = useRef({ librarySearch, librarySortBy, librarySortDir, viewMode, viewPlaylistId })
+  trackListsRefreshStateRef.current = { librarySearch, librarySortBy, librarySortDir, viewMode, viewPlaylistId }
+
+  // Un titre vient de finir de télécharger (ou d'échouer) : downloaded/
+  // filePath ont changé en base, mais libraryTracks/playlistViewTracks (état
+  // React, chargés une fois au montage ou à la navigation) ne le reflètent
+  // pas tant qu'on ne les recharge pas explicitement — sans ça, un titre tout
+  // juste téléchargé restait affiché comme non téléchargé (pas de bouton
+  // Lire, pas de coche "Téléchargé") jusqu'au prochain lancement de l'app,
+  // seul moment où le montage initial rappelait getTracks(). Même correctif
+  // que handleDownloadTrack (plus bas) applique déjà au téléchargement d'UN
+  // SEUL titre depuis le menu — étendu ici aux deux flux qui ne l'avaient pas
+  // (file d'attente principale et téléchargement d'une playlist entière).
+  const performTrackListsRefresh = useCallback(() => {
+    const { librarySearch, librarySortBy, librarySortDir, viewMode, viewPlaylistId } =
+      trackListsRefreshStateRef.current
+    refreshLibraryTracks(librarySearch, librarySortBy, librarySortDir)
+
+    // Playlists mises en cache (cf. playlistTrackCacheRef) : purgées plutôt
+    // que patchées titre par titre — la PROCHAINE ouverture de n'importe
+    // quelle playlist (pas seulement celle affichée maintenant, y compris
+    // "Titres likés" préchargé au démarrage) doit aussi refléter le nouvel
+    // état plutôt que de resservir une liste devenue obsolète.
+    playlistTrackCacheRef.current.clear()
+    if (viewMode === 'playlist' && viewPlaylistId !== null) {
+      window.despote.getPlaylistTrackList(viewPlaylistId).then((tracks) => {
+        playlistTrackCacheRef.current.set(viewPlaylistId, tracks)
+        setPlaylistViewTracks(tracks)
+        mergeTracksIntoCache(tracks)
+      })
+    }
+  }, [refreshLibraryTracks, mergeTracksIntoCache])
+
+  // Même throttle "trailing" que scheduleDownloadStatusRefresh ci-dessus, et
+  // pour la même raison (plusieurs téléchargements en parallèle) : un refetch
+  // complet de la liste affichée à chaque titre terminé saturerait le
+  // renderer, on regroupe donc les rafales en un seul rafraîchissement par
+  // fenêtre (~700 ms).
+  const trackListsRefreshTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const scheduleTrackListsRefresh = useCallback(() => {
+    if (trackListsRefreshTimer.current) return
+    trackListsRefreshTimer.current = setTimeout(() => {
+      trackListsRefreshTimer.current = null
+      performTrackListsRefresh()
+    }, 700)
+  }, [performTrackListsRefresh])
+
+  const queueUpcomingDownloads = useCallback(
+    (activeIds: number[], fromId: number) => {
+      const pos = activeIds.indexOf(fromId)
+      if (pos === -1) return
+      const upcoming = activeIds.slice(pos, pos + LOOKAHEAD_DOWNLOAD_WINDOW)
+      const idsToFetch = upcoming
+        .map((id) => trackCacheRef.current.get(id))
+        .filter((t): t is LibraryTrack => !!t && !t.downloaded)
+        .map((t) => t.id)
+      if (idsToFetch.length > 0) {
+        window.despote.enqueueAndPrioritize(idsToFetch).then(() => refreshDownloadStatus())
+      }
+    },
+    [refreshDownloadStatus],
+  )
+
+  // Établit le contexte de lecture (bibliothèque ou playlist précise) à
+  // partir duquel Suivant/Précédent/aléatoire naviguent — répond au fait que
+  // jouer un titre depuis une playlist doit faire défiler CETTE playlist,
+  // pas retomber sur "Tous les titres".
+  const playFromList = useCallback(
+    (
+      list: LibraryTrack[],
+      trackId: number,
+      contextMeta: { type: 'library' | 'playlist'; playlistId: number | null },
+    ) => {
+      mergeTracksIntoCache(list)
+      const originalIds = list.map((t) => t.id)
+      const activeIds = shuffle ? [trackId, ...shuffleArray(originalIds.filter((id) => id !== trackId))] : originalIds
+      setPlaybackContext({ type: contextMeta.type, playlistId: contextMeta.playlistId, originalIds, activeIds })
+      setCurrentTrackId(trackId)
+      setContextTrackId(trackId)
+      queueUpcomingDownloads(activeIds, trackId)
+    },
+    [shuffle, mergeTracksIntoCache, queueUpcomingDownloads],
+  )
+
+  function toggleShuffle() {
+    setShuffle((prev) => {
+      const next = !prev
+      setPlaybackContext((ctx) => {
+        if (!ctx || contextTrackId === null) return ctx
+        const activeIds = next
+          ? [contextTrackId, ...shuffleArray(ctx.originalIds.filter((id) => id !== contextTrackId))]
+          : ctx.originalIds
+        return { ...ctx, activeIds }
+      })
+      return next
+    })
   }
+
+  // Bouton ⏭ et fin de lecture naturelle : la file d'attente manuelle est
+  // prioritaire sur le contexte de lecture (comportement attendu d'une vraie
+  // file, type lecteur Spotify), qui ne prend le relais qu'une fois la file
+  // manuelle épuisée. contextTrackId (pas currentTrackId) sert de repère pour
+  // reprendre la bonne position : un titre joué depuis la file manuelle ne
+  // doit jamais faire bouger le curseur dans le contexte.
+  //
+  // Lecture en boucle : arrivé au bout du contexte (dernier titre de la
+  // playlist/bibliothèque), on repart au début (modulo) au lieu de s'arrêter —
+  // la lecture ne se termine donc jamais tant qu'un contexte existe.
+  function playNext() {
+    if (queue.length > 0) {
+      const [next, ...rest] = queue
+      setQueue(rest)
+      setCurrentTrackId(next.id)
+      return
+    }
+    if (!playbackContext || contextTrackId === null) return
+    const ids = playbackContext.activeIds
+    const pos = ids.indexOf(contextTrackId)
+    if (pos === -1 || ids.length === 0) return
+    const nextId = ids[(pos + 1) % ids.length]
+    setCurrentTrackId(nextId)
+    setContextTrackId(nextId)
+    queueUpcomingDownloads(ids, nextId)
+  }
+
+  function playPrevious() {
+    if (!playbackContext || contextTrackId === null) return
+    const ids = playbackContext.activeIds
+    const pos = ids.indexOf(contextTrackId)
+    if (pos === -1 || ids.length === 0) return
+    const prevId = ids[(pos - 1 + ids.length) % ids.length]
+    setCurrentTrackId(prevId)
+    setContextTrackId(prevId)
+  }
+
+  // Réordonne la continuation automatique ("Suivant depuis") par
+  // glisser-déposer : on déplace l'id dans activeIds. Opère par id (pas par
+  // index d'affichage) pour rester correct même quand la fenêtre affichée
+  // "boucle" au-delà de la fin du contexte.
+  function reorderUpcoming(fromId: number, toId: number) {
+    setPlaybackContext((ctx) => {
+      if (!ctx) return ctx
+      const arr = [...ctx.activeIds]
+      const from = arr.indexOf(fromId)
+      if (from === -1) return ctx
+      const [moved] = arr.splice(from, 1)
+      const to = arr.indexOf(toId)
+      if (to === -1) return ctx
+      arr.splice(to, 0, moved)
+      return { ...ctx, activeIds: arr }
+    })
+  }
+
+  const contextPos = playbackContext && contextTrackId !== null ? playbackContext.activeIds.indexOf(contextTrackId) : -1
+  // Boucle infinie : dès qu'un contexte de ≥2 titres existe, Suivant/Précédent
+  // sont toujours disponibles (ils bouclent). La file manuelle suffit aussi.
+  const contextLoops = !!playbackContext && playbackContext.activeIds.length > 1
+  const hasNext = queue.length > 0 || contextLoops
+  const hasPrevious = contextLoops
+  // Fenêtre "Suivant" qui enroule au-delà de la fin (modulo) : la liste ne se
+  // vide jamais en approchant du dernier titre — cohérent avec la lecture en
+  // boucle.
+  const UP_NEXT_WINDOW = 20
+  const upNext: LibraryTrack[] = []
+  if (playbackContext && contextPos !== -1) {
+    const ids = playbackContext.activeIds
+    const count = Math.min(UP_NEXT_WINDOW, ids.length - 1)
+    for (let k = 1; k <= count; k++) {
+      const t = trackCache.get(ids[(contextPos + k) % ids.length])
+      if (t) upNext.push(t)
+    }
+  }
+  // Étiquette "Suivant depuis : <contexte>" du panneau file d'attente (comme
+  // Spotify) — reflète la source de la continuation automatique, pas la file
+  // manuelle (qui n'a pas de contexte, l'utilisateur l'a construite lui-même).
+  const upNextContextLabel = !playbackContext
+    ? null
+    : playbackContext.type === 'library'
+      ? 'Tous les titres'
+      : playbackContext.playlistId === 0
+        ? 'Titres likés'
+        : playlists.find((p) => p.id === playbackContext.playlistId)?.name ?? null
+
+  // Vérifié séparément du reste du bootstrap (effet ci-dessous) : ce check
+  // doit décider AVANT que quoi que ce soit d'autre ne s'affiche si le
+  // wizard doit bloquer l'app (cf. CLAUDE.md, premier lancement).
+  useEffect(() => {
+    window.despote.getSpotifyClientId().then(({ clientId }) => {
+      setWizardOpen(!clientId)
+      setWizardCancelable(false)
+    })
+  }, [])
 
   useEffect(() => {
     window.despote.getVersion().then(setElectronVersion)
@@ -100,7 +418,48 @@ export default function App() {
     refreshDownloadStatus()
     refreshFailedTracks()
     refreshPlaylists()
-    refreshLibraryTracks('', 'added_at', 'desc')
+
+    // Préchargement des titres likés en arrière-plan : c'est la plus grosse
+    // liste et la plus consultée. La stocker dès le démarrage rend son
+    // ouverture instantanée (l'effet de navigation affiche direct le cache).
+    window.despote.getPlaylistTrackList(0).then((tracks) => {
+      playlistTrackCacheRef.current.set(0, tracks)
+      mergeTracksIntoCache(tracks)
+    })
+
+    // Bootstrap de la bibliothèque + reprise de la dernière lecture : la
+    // restauration a besoin de la bibliothèque complète chargée pour
+    // résoudre les ids persistés en vrais titres (titre/artiste/jaquette).
+    window.despote.getTracks({ search: '', sortBy: 'added_at', sortDir: 'desc' }).then((tracks) => {
+      setLibraryTracks(tracks)
+      mergeTracksIntoCache(tracks)
+
+      window.despote.getAppState(APP_STATE_KEY).then((raw) => {
+        if (!raw) return
+        try {
+          const persisted = JSON.parse(raw) as PersistedPlaybackState
+          setShuffle(persisted.shuffle)
+          if (persisted.context) setPlaybackContext(persisted.context)
+          setQueue(
+            persisted.queueIds
+              .map((id) => tracks.find((t) => t.id === id))
+              .filter((t): t is LibraryTrack => !!t),
+          )
+          if (persisted.currentTrackId !== null && tracks.some((t) => t.id === persisted.currentTrackId)) {
+            setResumeState({ trackId: persisted.currentTrackId, timeSeconds: persisted.currentTimeSeconds })
+            setCurrentTrackId(persisted.currentTrackId)
+            // Approximation raisonnable : on suppose le titre repris comme
+            // faisant partie du contexte (vrai sauf dans le cas limite d'une
+            // fermeture pendant la lecture d'un titre de la file manuelle —
+            // se resynchronise de toute façon dès le "Suivant" suivant).
+            setContextTrackId(persisted.currentTrackId)
+          }
+        } catch {
+          // État persisté corrompu ou d'un format antérieur : on l'ignore
+          // silencieusement plutôt que de bloquer le lancement de l'app.
+        }
+      })
+    })
 
     const unsubProgress = window.despote.onDownloadProgress((progress) => {
       setDownloadingNow((prev) => {
@@ -113,14 +472,30 @@ export default function App() {
         return next
       })
       if (progress.status !== 'downloading') setLastProgress(progress)
-      refreshDownloadStatus()
+      scheduleDownloadStatusRefresh()
+      // 'downloading' seul ne change rien à downloaded/filePath — inutile de
+      // programmer un rafraîchissement des listes pour ce statut.
+      if (progress.status === 'completed' || progress.status === 'failed') scheduleTrackListsRefresh()
       if (progress.status === 'failed') refreshFailedTracks()
     })
-    const unsubFinished = window.despote.onDownloadFinished(({ reason }) => {
+    const unsubFinished = window.despote.onDownloadFinished(({ reason, retryAfterSeconds, message }) => {
       setFinishedReason(reason)
+      setRateLimitedSeconds(retryAfterSeconds ?? null)
+      setFinishedErrorMessage(reason === 'error' ? message ?? 'Erreur inconnue.' : null)
       setDownloadingNow({})
+      // Rafraîchissement final autoritaire : on annule un throttle en attente
+      // pour ne pas déclencher un second refresh redondant juste après.
+      if (downloadRefreshTimer.current) {
+        clearTimeout(downloadRefreshTimer.current)
+        downloadRefreshTimer.current = null
+      }
       refreshDownloadStatus()
       refreshFailedTracks()
+      if (trackListsRefreshTimer.current) {
+        clearTimeout(trackListsRefreshTimer.current)
+        trackListsRefreshTimer.current = null
+      }
+      performTrackListsRefresh()
     })
     const unsubPlaylistProgress = window.despote.onPlaylistProgress((progress) => {
       const { playlistId, title, artist } = progress
@@ -138,12 +513,32 @@ export default function App() {
         const finished = { title, artist, status: progress.status, error: progress.error, remaining: progress.remaining }
         setPlaylistProgress((prev) => ({ ...prev, [playlistId]: finished }))
         if (progress.status === 'failed') refreshPlaylistFailedTracks(playlistId)
+        // Même besoin que la file d'attente principale ci-dessus : un titre
+        // "copié" dans une playlist est un titre de la bibliothèque qui vient
+        // de passer downloaded=true — la vue "Tous les titres" (si ouverte en
+        // parallèle) et le cache de cette playlist doivent le refléter sans
+        // attendre un redémarrage.
+        scheduleTrackListsRefresh()
       }
     })
-    const unsubPlaylistFinished = window.despote.onPlaylistFinished(({ playlistId }) => {
+    const unsubPlaylistFinished = window.despote.onPlaylistFinished(({ playlistId, stopReason, message }) => {
       setPlaylistDownloadingNow((prev) => ({ ...prev, [playlistId]: [] }))
+      setPlaylistErrorMessages((prev) => {
+        if (stopReason !== 'error') {
+          if (!(playlistId in prev)) return prev
+          const next = { ...prev }
+          delete next[playlistId]
+          return next
+        }
+        return { ...prev, [playlistId]: message ?? 'Erreur inconnue.' }
+      })
       refreshPlaylists()
       refreshPlaylistFailedTracks(playlistId)
+      if (trackListsRefreshTimer.current) {
+        clearTimeout(trackListsRefreshTimer.current)
+        trackListsRefreshTimer.current = null
+      }
+      performTrackListsRefresh()
     })
 
     return () => {
@@ -167,11 +562,82 @@ export default function App() {
   // Contenu d'une playlist (ou des titres likés) affiché dans la vue
   // principale quand on clique dessus dans la sidebar — distinct de la
   // sélection utilisée pour le téléchargement vers un dossier (Réglages).
+  // Cache par playlist (cf. playlistTrackCacheRef) : si on a déjà la liste
+  // (préchargée ou visitée), on l'affiche INSTANTANÉMENT, puis on rafraîchit
+  // en fond — la page ne "charge" plus visiblement. Les titres likés sont
+  // préchargés au démarrage (cf. effet de montage) car c'est la plus grosse
+  // liste et celle que l'utilisateur ouvre le plus souvent.
   useEffect(() => {
     if (viewMode === 'playlist' && viewPlaylistId !== null) {
-      window.despote.getPlaylistTrackList(viewPlaylistId).then(setPlaylistViewTracks)
+      const cached = playlistTrackCacheRef.current.get(viewPlaylistId)
+      if (cached) {
+        setPlaylistViewTracks(cached)
+        mergeTracksIntoCache(cached)
+        return
+      }
+
+      window.despote.getPlaylistTrackList(viewPlaylistId).then((tracks) => {
+        playlistTrackCacheRef.current.set(viewPlaylistId, tracks)
+        setPlaylistViewTracks(tracks)
+        mergeTracksIntoCache(tracks)
+      })
     }
-  }, [viewMode, viewPlaylistId])
+  }, [viewMode, viewPlaylistId, mergeTracksIntoCache])
+
+  // Persistance de l'état de lecture (reprise au prochain lancement) : via
+  // des refs plutôt que des dépendances d'effet directes, pour sauvegarder
+  // à intervalle régulier sans recréer le timer à chaque tick de lecture
+  // (currentTime change ~4x/seconde, ce qui annulerait un debounce classique).
+  const persistRef = useRef({ currentTrackId, queue, shuffle, playbackContext, currentTime: 0 })
+  useEffect(() => {
+    persistRef.current = { currentTrackId, queue, shuffle, playbackContext, currentTime: playback.currentTime }
+  })
+
+  function savePlaybackState(): Promise<void> {
+    const s = persistRef.current
+    const persisted: PersistedPlaybackState = {
+      currentTrackId: s.currentTrackId,
+      currentTimeSeconds: s.currentTime,
+      queueIds: s.queue.map((t) => t.id),
+      shuffle: s.shuffle,
+      context: s.playbackContext,
+    }
+    return window.despote.setAppState(APP_STATE_KEY, JSON.stringify(persisted))
+  }
+
+  useEffect(() => {
+    const interval = setInterval(savePlaybackState, 5000)
+    return () => clearInterval(interval)
+  }, [])
+
+  // 'beforeunload' seul ne suffit pas : ipcRenderer.invoke est asynchrone, et
+  // le renderer est détruit avant que l'appel n'aboutisse si on ne fait que
+  // l'appeler dans le handler (vérifié en pratique — rien n'était jamais
+  // écrit). Le main process (cf. readyToClose dans main.ts) intercepte donc
+  // la fermeture et attend cette confirmation explicite avant de fermer pour de vrai.
+  useEffect(() => {
+    return window.despote.onBeforeQuit(() => {
+      savePlaybackState().finally(() => window.despote.confirmQuit())
+    })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
+  function handleOpenOnboardingWizard() {
+    setWizardCancelable(true)
+    setWizardOpen(true)
+  }
+
+  // Changement de profil EN VIE (sans redémarrer le process, cf. le
+  // commentaire de profiles:switchProfile dans main.ts) : une fois le main
+  // process confirmé prêt (base fermée, caches réinitialisés), on prévient
+  // AppRoot via onSwitchProfile() pour qu'il démonte <App> et remonte
+  // <ProfilePicker> — tout l'état de ce composant (playback, file, cache de
+  // pistes...) disparaît avec le démontage, exactement comme un vrai
+  // redémarrage l'aurait fait, mais sans jamais fermer la fenêtre.
+  async function handleSwitchProfile() {
+    await window.despote.switchProfile()
+    onSwitchProfile()
+  }
 
   async function handleLogin() {
     setAuthError(null)
@@ -213,6 +679,7 @@ export default function App() {
 
   async function handleStartDownloads() {
     setFinishedReason(null)
+    setFinishedErrorMessage(null)
     await window.despote.startDownloads()
     refreshDownloadStatus()
   }
@@ -233,6 +700,12 @@ export default function App() {
 
   async function handleDownloadPlaylist(playlistId: number) {
     setPlaylistFailedTracks((prev) => ({ ...prev, [playlistId]: [] }))
+    setPlaylistErrorMessages((prev) => {
+      if (!(playlistId in prev)) return prev
+      const next = { ...prev }
+      delete next[playlistId]
+      return next
+    })
     await window.despote.downloadPlaylist(playlistId)
   }
 
@@ -256,22 +729,57 @@ export default function App() {
 
   async function handleDeletePlaylist(playlistId: number) {
     await window.despote.deletePlaylist(playlistId)
-    if (selectedPlaylistId === playlistId) setSelectedPlaylistId(null)
-    if (viewMode === 'playlist' && viewPlaylistId === playlistId) setViewMode('library')
+    // Retour à la grille (pas "Tous les titres") : si on supprime en
+    // regardant la playlist elle-même (PlaylistView), c'est l'endroit d'où
+    // on est vraisemblablement venu.
+    if (viewMode === 'playlist' && viewPlaylistId === playlistId) goToView('playlists-grid')
     refreshPlaylists()
   }
 
-  async function handleAddTrackToPlaylist(playlistId: number, trackId: number) {
-    await window.despote.addTrackToPlaylist(playlistId, trackId)
-    refreshPlaylists()
-    if (viewMode === 'playlist' && viewPlaylistId === playlistId) {
-      window.despote.getPlaylistTrackList(playlistId).then(setPlaylistViewTracks)
-    }
+  // setPlaylistCover ouvre un sélecteur de fichier natif côté main process
+  // (dialog.showOpenDialog) — { updated: false } signifie juste que
+  // l'utilisateur a annulé, pas une erreur : rien à afficher dans ce cas.
+  async function handleChangePlaylistCover(playlistId: number) {
+    const result = await window.despote.setPlaylistCover(playlistId)
+    if (result.updated) refreshPlaylists()
   }
 
-  function addToQueue(track: LibraryTrack) {
+  async function handleRemovePlaylistCover(playlistId: number) {
+    await window.despote.removePlaylistCover(playlistId)
+    refreshPlaylists()
+  }
+
+  const handleAddTrackToPlaylist = useCallback(
+    async (playlistId: number, trackId: number) => {
+      await window.despote.addTrackToPlaylist(playlistId, trackId)
+      refreshPlaylists()
+      if (viewMode === 'playlist' && viewPlaylistId === playlistId) {
+        window.despote.getPlaylistTrackList(playlistId).then((tracks) => {
+          setPlaylistViewTracks(tracks)
+          mergeTracksIntoCache(tracks)
+        })
+      }
+    },
+    [viewMode, viewPlaylistId, refreshPlaylists, mergeTracksIntoCache],
+  )
+
+  const handleRemoveTrackFromPlaylist = useCallback(
+    async (playlistId: number, trackId: number) => {
+      await window.despote.removeTrackFromPlaylist(playlistId, trackId)
+      refreshPlaylists()
+      if (viewMode === 'playlist' && viewPlaylistId === playlistId) {
+        window.despote.getPlaylistTrackList(playlistId).then((tracks) => {
+          setPlaylistViewTracks(tracks)
+          mergeTracksIntoCache(tracks)
+        })
+      }
+    },
+    [viewMode, viewPlaylistId, refreshPlaylists, mergeTracksIntoCache],
+  )
+
+  const addToQueue = useCallback((track: LibraryTrack) => {
     setQueue((q) => [...q, track])
-  }
+  }, [])
 
   function removeFromQueue(index: number) {
     setQueue((q) => q.filter((_, i) => i !== index))
@@ -287,158 +795,367 @@ export default function App() {
     })
   }
 
+  // Glisser-déposer dans QueuePanel : déplace l'élément à sa nouvelle
+  // position plutôt que de l'échanger avec un seul voisin (cf. moveInQueue).
+  function reorderQueue(fromIndex: number, toIndex: number) {
+    setQueue((q) => {
+      const copy = [...q]
+      const [moved] = copy.splice(fromIndex, 1)
+      copy.splice(toIndex, 0, moved)
+      return copy
+    })
+  }
+
   function clearQueue() {
     setQueue([])
   }
 
-  // Bouton ⏭ et fin de lecture naturelle : la file d'attente est prioritaire
-  // sur la simple navigation dans la liste affichée (comportement attendu
-  // d'une vraie file, type lecteur Spotify/Navidrome).
-  function playNext() {
-    if (queue.length > 0) {
-      const [next, ...rest] = queue
-      setQueue(rest)
-      setCurrentTrackId(next.id)
-      return
-    }
-    const downloaded = libraryTracks.filter((t) => t.filePath)
-    const pos = downloaded.findIndex((t) => t.id === currentTrackId)
-    const next = downloaded[pos + 1]
-    if (next) setCurrentTrackId(next.id)
+  // Retire un titre de la continuation automatique ("Suivant depuis :
+  // <contexte>") sans toucher à la playlist elle-même — comme "Retirer de la
+  // file" sur un titre à venir dans Spotify, ça ne modifie que cette lecture.
+  function removeFromContext(trackId: number) {
+    setPlaybackContext((ctx) => {
+      if (!ctx) return ctx
+      return {
+        ...ctx,
+        activeIds: ctx.activeIds.filter((id) => id !== trackId),
+        originalIds: ctx.originalIds.filter((id) => id !== trackId),
+      }
+    })
   }
 
-  const activePlaylistName = playlists.find((p) => p.id === viewPlaylistId)?.name ?? ''
+  // Enveloppé dans withViewTransition : fondu entre menus + morph de la
+  // jaquette en sens inverse quand on quitte "En cours de lecture" (le nom
+  // partagé now-playing-cover n'est porté par PlayerBar que si expanded
+  // redevient false ici, cf. PlayerBar.tsx).
+  function goToView(mode: ViewMode, playlistId: number | null = null) {
+    withViewTransition(() => {
+      setViewMode(mode)
+      setViewPlaylistId(playlistId)
+      setNowPlayingExpanded(false)
+    })
+  }
+
+  const activePlaylistInfo = playlists.find((p) => p.id === viewPlaylistId) ?? null
+
+  const handlePlayFromLibrary = useCallback(
+    (trackId: number) => playFromList(libraryTracks, trackId, { type: 'library', playlistId: null }),
+    [libraryTracks, playFromList],
+  )
+
+  const handlePlayFromPlaylist = useCallback(
+    (trackId: number) => playFromList(playlistViewTracks, trackId, { type: 'playlist', playlistId: viewPlaylistId }),
+    [playlistViewTracks, playFromList, viewPlaylistId],
+  )
+
+  const handleRemoveFromCurrentPlaylist = useCallback(
+    (trackId: number) => {
+      if (viewPlaylistId !== null) handleRemoveTrackFromPlaylist(viewPlaylistId, trackId)
+    },
+    [viewPlaylistId, handleRemoveTrackFromPlaylist],
+  )
+
+  // Télécharge UN SEUL titre depuis le menu déroulant (TrackMenu) : passe par
+  // downloadTrack (download:track), PAS par enqueueAndPrioritize — cette
+  // dernière relance toute la queue partagée (download_queue), ce qui
+  // retéléchargeait tout un backlog en attente (ex. "Titres likés" mis en
+  // pause) au lieu du seul titre cliqué. Rafraîchit la liste affichée pour
+  // que la coche "téléchargé" apparaisse sans attendre un changement de
+  // tri/recherche.
+  const handleDownloadTrack = useCallback(
+    (trackId: number) => {
+      window.despote.downloadTrack(trackId).then(() => {
+        refreshDownloadStatus()
+        refreshLibraryTracks(librarySearch, librarySortBy, librarySortDir)
+        if (viewMode === 'playlist' && viewPlaylistId !== null) {
+          window.despote.getPlaylistTrackList(viewPlaylistId).then((tracks) => {
+            setPlaylistViewTracks(tracks)
+            mergeTracksIntoCache(tracks)
+          })
+        }
+      })
+    },
+    [
+      refreshDownloadStatus,
+      refreshLibraryTracks,
+      librarySearch,
+      librarySortBy,
+      librarySortDir,
+      viewMode,
+      viewPlaylistId,
+      mergeTracksIntoCache,
+    ],
+  )
+
+  // Suppression définitive d'un titre (fichier + ligne SQL, cf.
+  // electron/library/tracks.ts::deleteTrack) — rafraîchit toutes les listes
+  // qui peuvent contenir ce titre plutôt que de deviner laquelle est affichée
+  // (playlist_tracks/liked_tracks suivent en cascade côté base, mais les
+  // compteurs de playlists et les listes déjà chargées côté renderer ne se
+  // mettent pas à jour tout seuls).
+  const handleDeleteTrack = useCallback(
+    (trackId: number) => {
+      window.despote.deleteTrack(trackId).then(() => {
+        refreshLibraryTracks(librarySearch, librarySortBy, librarySortDir)
+        refreshPlaylists()
+        if (viewMode === 'playlist' && viewPlaylistId !== null) {
+          window.despote.getPlaylistTrackList(viewPlaylistId).then((tracks) => {
+            setPlaylistViewTracks(tracks)
+            mergeTracksIntoCache(tracks)
+          })
+        }
+        setQueue((q) => q.filter((t) => t.id !== trackId))
+      })
+    },
+    [
+      librarySearch,
+      librarySortBy,
+      librarySortDir,
+      refreshLibraryTracks,
+      refreshPlaylists,
+      viewMode,
+      viewPlaylistId,
+      mergeTracksIntoCache,
+    ],
+  )
+
+  if (wizardOpen === null) {
+    // Bref instant entre le montage et la réponse IPC settings:getSpotifyClientId
+    // — rien à afficher plutôt qu'un flash de l'app normale ou du wizard.
+    return null
+  }
+
+  if (wizardOpen) {
+    return (
+      <OnboardingWizard
+        onComplete={() => {
+          setWizardOpen(false)
+          setConnected(true)
+        }}
+        onCancel={wizardCancelable ? () => setWizardOpen(false) : undefined}
+      />
+    )
+  }
 
   return (
-    <div className="app-shell">
+    <div className={`app-shell${sidebarCollapsed ? ' sidebar-collapsed' : ''}`}>
       <Sidebar
-        playlists={playlists}
         viewMode={viewMode}
         viewPlaylistId={viewPlaylistId}
-        onSelectLibrary={() => setViewMode('library')}
-        onSelectPlaylist={(id) => {
-          setViewMode('playlist')
-          setViewPlaylistId(id)
-        }}
-        onSelectSettings={() => setViewMode('settings')}
+        collapsed={sidebarCollapsed}
+        onToggleCollapse={() => setSidebarCollapsed((v) => !v)}
+        onSelectLibrary={() => goToView('library')}
+        onSelectLiked={() => goToView('playlist', 0)}
+        onSelectPlaylistsGrid={() => goToView('playlists-grid')}
+        onSelectSettings={() => goToView('settings')}
       />
 
       <main className="main-content">
-        {viewMode === 'library' && (
-          <>
-            <h2>Tous les titres</h2>
-            <input
-              type="text"
-              placeholder="Rechercher un titre, artiste ou album..."
-              value={librarySearch}
-              onChange={(e) => setLibrarySearch(e.target.value)}
-              style={{ width: '20em' }}
-            />{' '}
-            <select value={librarySortBy} onChange={(e) => setLibrarySortBy(e.target.value as typeof librarySortBy)}>
-              <option value="added_at">Date d'ajout</option>
-              <option value="title">Titre</option>
-              <option value="artist">Artiste</option>
-              <option value="album">Album</option>
-            </select>{' '}
-            <button onClick={() => setLibrarySortDir((d) => (d === 'asc' ? 'desc' : 'asc'))}>
-              {librarySortDir === 'asc' ? '↑ Croissant' : '↓ Décroissant'}
-            </button>
-            <p className="small-text">
-              {libraryTracks.length} résultat{libraryTracks.length > 1 ? 's' : ''}
-              {libraryTracks.length > 200 && ' (affichage limité aux 200 premiers — affine ta recherche pour le reste)'}
-            </p>
-            <TrackTable
-              tracks={libraryTracks.slice(0, 200)}
-              currentTrackId={currentTrackId}
-              playlists={playlists}
-              onPlay={setCurrentTrackId}
-              onAddToQueue={addToQueue}
-              onAddToPlaylist={handleAddTrackToPlaylist}
-            />
-          </>
-        )}
-
-        {viewMode === 'playlist' && viewPlaylistId !== null && (
-          <>
-            <h2>{activePlaylistName}</h2>
-            <p className="small-text">
-              {playlistViewTracks.length} titre{playlistViewTracks.length > 1 ? 's' : ''}
-            </p>
-            <TrackTable
-              tracks={playlistViewTracks}
-              currentTrackId={currentTrackId}
-              playlists={playlists}
-              onPlay={setCurrentTrackId}
-              onAddToQueue={addToQueue}
-              onAddToPlaylist={handleAddTrackToPlaylist}
-            />
-          </>
-        )}
-
-        {viewMode === 'settings' && (
-          <SettingsView
-            electronVersion={electronVersion}
-            dbHealth={dbHealth}
-            connected={connected}
-            authError={authError}
-            loggingIn={loggingIn}
-            onLogin={handleLogin}
-            onLogout={handleLogout}
-            importing={importing}
-            importResult={importResult}
-            importError={importError}
-            onImport={handleImport}
-            downloadStatus={downloadStatus}
-            lastProgress={lastProgress}
-            finishedReason={finishedReason}
-            failedTracks={failedTracks}
-            downloadingNow={downloadingNow}
-            onEnqueue={handleEnqueue}
-            onStartDownloads={handleStartDownloads}
-            onStopDownloads={handleStopDownloads}
-            onOpenMusicFolder={handleOpenMusicFolder}
-            onRetryFailed={handleRetryFailed}
-            playlists={playlists}
-            selectedPlaylistId={selectedPlaylistId}
-            onSelectPlaylistForDownload={setSelectedPlaylistId}
-            onDownloadPlaylist={handleDownloadPlaylist}
-            onPausePlaylist={handlePausePlaylist}
-            playlistProgress={playlistProgress}
-            playlistDownloadingNow={playlistDownloadingNow}
-            playlistFailedTracks={playlistFailedTracks}
-            newPlaylistName={newPlaylistName}
-            onNewPlaylistNameChange={setNewPlaylistName}
-            onCreatePlaylist={handleCreatePlaylist}
-            renamingPlaylistId={renamingPlaylistId}
-            renameValue={renameValue}
-            onRenameValueChange={setRenameValue}
-            onStartRename={(id, name) => {
-              setRenamingPlaylistId(id)
-              setRenameValue(name)
-            }}
-            onConfirmRename={handleConfirmRename}
-            onCancelRename={() => setRenamingPlaylistId(null)}
-            onDeletePlaylist={handleDeletePlaylist}
+        {nowPlayingExpanded ? (
+          <NowPlayingView
+            currentTrack={currentTrack}
+            playback={playback}
+            hasNext={hasNext}
+            hasPrevious={hasPrevious}
+            onNext={playNext}
+            onPrevious={playPrevious}
+            shuffle={shuffle}
+            onToggleShuffle={toggleShuffle}
+            queue={queue}
+            upNext={upNext}
+            upNextContextLabel={upNextContextLabel}
+            onClearQueue={clearQueue}
+            onMoveInQueue={moveInQueue}
+            onReorderQueue={reorderQueue}
+            onRemoveFromQueue={removeFromQueue}
+            onReorderUpcoming={reorderUpcoming}
+            onRemoveUpcoming={removeFromContext}
           />
+        ) : (
+          <>
+            {viewMode === 'library' && (
+              <>
+                <h2>Tous les titres</h2>
+                <input
+                  type="text"
+                  placeholder="Rechercher un titre, artiste ou album..."
+                  value={librarySearch}
+                  onChange={(e) => setLibrarySearch(e.target.value)}
+                  style={{ width: '20em' }}
+                />{' '}
+                <select value={librarySortBy} onChange={(e) => setLibrarySortBy(e.target.value as typeof librarySortBy)}>
+                  <option value="added_at">Date d'ajout</option>
+                  <option value="title">Titre</option>
+                  <option value="artist">Artiste</option>
+                  <option value="album">Album</option>
+                </select>{' '}
+                <button onClick={() => setLibrarySortDir((d) => (d === 'asc' ? 'desc' : 'asc'))}>
+                  {librarySortDir === 'asc' ? '↑ Croissant' : '↓ Décroissant'}
+                </button>
+                <p className="small-text">
+                  {libraryTracks.length} résultat{libraryTracks.length > 1 ? 's' : ''}
+                </p>
+                <TrackTable
+                  tracks={libraryTracks}
+                  currentTrackId={currentTrackId}
+                  playlists={playlists}
+                  onPlay={handlePlayFromLibrary}
+                  onAddToQueue={addToQueue}
+                  onAddToPlaylist={handleAddTrackToPlaylist}
+                  onDownloadTrack={handleDownloadTrack}
+                  onDeleteTrack={handleDeleteTrack}
+                />
+              </>
+            )}
+
+            {viewMode === 'playlist' && viewPlaylistId !== null && activePlaylistInfo && (
+              <PlaylistView
+                playlistInfo={activePlaylistInfo}
+                canManage={viewPlaylistId !== 0}
+                tracks={playlistViewTracks}
+                currentTrackId={currentTrackId}
+                playlists={playlists}
+                onPlay={handlePlayFromPlaylist}
+                onAddToQueue={addToQueue}
+                onAddToPlaylist={handleAddTrackToPlaylist}
+                onRemoveFromPlaylist={viewPlaylistId !== 0 ? handleRemoveFromCurrentPlaylist : undefined}
+                onDownloadTrack={handleDownloadTrack}
+                onDeleteTrack={handleDeleteTrack}
+                isDownloading={(playlistDownloadingNow[viewPlaylistId]?.length ?? 0) > 0}
+                downloadingNow={playlistDownloadingNow[viewPlaylistId] ?? []}
+                progress={playlistProgress[viewPlaylistId]}
+                errorMessage={playlistErrorMessages[viewPlaylistId]}
+                failures={playlistFailedTracks[viewPlaylistId] ?? []}
+                onDownload={() => handleDownloadPlaylist(viewPlaylistId)}
+                onPause={() => handlePausePlaylist(viewPlaylistId)}
+                isRenaming={renamingPlaylistId === viewPlaylistId}
+                renameValue={renameValue}
+                onRenameValueChange={setRenameValue}
+                onStartRename={() => {
+                  setRenamingPlaylistId(viewPlaylistId)
+                  setRenameValue(activePlaylistInfo.name)
+                }}
+                onConfirmRename={() => handleConfirmRename(viewPlaylistId)}
+                onCancelRename={() => setRenamingPlaylistId(null)}
+                onDelete={() => handleDeletePlaylist(viewPlaylistId)}
+                onChangeCover={() => handleChangePlaylistCover(viewPlaylistId)}
+                onRemoveCover={() => handleRemovePlaylistCover(viewPlaylistId)}
+              />
+            )}
+
+            {viewMode === 'playlists-grid' && (
+              <>
+                <h2>Playlists</h2>
+                <PlaylistsGrid
+                  playlists={playlists}
+                  onSelectPlaylist={(id) => goToView('playlist', id)}
+                  newPlaylistName={newPlaylistName}
+                  onNewPlaylistNameChange={setNewPlaylistName}
+                  onCreatePlaylist={handleCreatePlaylist}
+                  playlistDownloadingNow={playlistDownloadingNow}
+                  onDownloadPlaylist={handleDownloadPlaylist}
+                  onPausePlaylist={handlePausePlaylist}
+                  renamingPlaylistId={renamingPlaylistId}
+                  renameValue={renameValue}
+                  onRenameValueChange={setRenameValue}
+                  onStartRename={(id, name) => {
+                    setRenamingPlaylistId(id)
+                    setRenameValue(name)
+                  }}
+                  onConfirmRename={handleConfirmRename}
+                  onCancelRename={() => setRenamingPlaylistId(null)}
+                  onDeletePlaylist={handleDeletePlaylist}
+                  onChangeCover={handleChangePlaylistCover}
+                  onRemoveCover={handleRemovePlaylistCover}
+                />
+              </>
+            )}
+
+            {viewMode === 'settings' && (
+              <SettingsView
+                electronVersion={electronVersion}
+                dbHealth={dbHealth}
+                activeProfileName={activeProfile.name}
+                onSwitchProfile={handleSwitchProfile}
+                themeMode={theme.mode}
+                themeAccent={theme.accent}
+                onThemeModeChange={theme.setMode}
+                onThemeAccentChange={theme.setAccent}
+                youtubeCookiesBrowser={youtubeCookies.browser}
+                onYoutubeCookiesBrowserChange={youtubeCookies.setBrowser}
+                connected={connected}
+                authError={authError}
+                loggingIn={loggingIn}
+                onLogin={handleLogin}
+                onLogout={handleLogout}
+                onOpenOnboardingWizard={handleOpenOnboardingWizard}
+                importing={importing}
+                importResult={importResult}
+                importError={importError}
+                onImport={handleImport}
+                downloadStatus={downloadStatus}
+                lastProgress={lastProgress}
+                finishedReason={finishedReason}
+                rateLimitedSeconds={rateLimitedSeconds}
+                finishedErrorMessage={finishedErrorMessage}
+                failedTracks={failedTracks}
+                downloadingNow={downloadingNow}
+                onEnqueue={handleEnqueue}
+                onStartDownloads={handleStartDownloads}
+                onStopDownloads={handleStopDownloads}
+                onOpenMusicFolder={handleOpenMusicFolder}
+                onRetryFailed={handleRetryFailed}
+              />
+            )}
+          </>
         )}
       </main>
 
       <div className="player-bar" style={{ position: 'relative', display: 'flex', alignItems: 'center', gap: '1rem' }}>
         <div style={{ flex: 1, minWidth: 0 }}>
           <PlayerBar
-            tracks={libraryTracks}
-            currentTrackId={currentTrackId}
-            onSelectTrack={setCurrentTrackId}
+            currentTrack={currentTrack}
+            playback={playback}
+            hasNext={hasNext}
+            hasPrevious={hasPrevious}
             onNext={playNext}
+            onPrevious={playPrevious}
+            shuffle={shuffle}
+            onToggleShuffle={toggleShuffle}
+            expanded={nowPlayingExpanded}
+            onExpand={() => withViewTransition(() => setNowPlayingExpanded((v) => !v))}
           />
         </div>
-        <button onClick={() => setQueueOpen((v) => !v)}>File{queue.length > 0 ? ` (${queue.length})` : ''}</button>
+        <button onClick={() => setQueueOpen((v) => !v)} title="File d'attente">
+          <ListMusic size={16} /> {queue.length > 0 ? queue.length : ''}
+        </button>
         {queueOpen && (
-          <div style={{ position: 'absolute', bottom: '100%', right: '1rem', marginBottom: '0.5em' }}>
-            <QueuePanel queue={queue} onClear={clearQueue} onMove={moveInQueue} onRemove={removeFromQueue} />
+          <div className="queue-popover">
+            <QueuePanel
+              currentTrack={currentTrack}
+              cover={playback.cover}
+              contextLabel={upNextContextLabel}
+              queue={queue}
+              upNext={upNext}
+              onClear={clearQueue}
+              onMove={moveInQueue}
+              onReorder={reorderQueue}
+              onRemove={removeFromQueue}
+              onReorderUpcoming={reorderUpcoming}
+              onRemoveUpcoming={removeFromContext}
+            />
           </div>
         )}
       </div>
+
+      <audio
+        ref={playback.audioRef}
+        onTimeUpdate={playback.handleTimeUpdate}
+        onLoadedMetadata={playback.handleLoadedMetadata}
+        onEnded={playNext}
+        onPlay={playback.handlePlay}
+        onPause={playback.handlePause}
+      />
     </div>
   )
 }

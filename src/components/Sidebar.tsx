@@ -1,70 +1,77 @@
-import type { PlaylistInfo } from '../lib/types'
+import { Heart, LayoutGrid, Music, PanelLeftClose, PanelLeftOpen, Settings } from 'lucide-react'
 
-export type ViewMode = 'library' | 'playlist' | 'settings'
+export type ViewMode = 'library' | 'playlist' | 'playlists-grid' | 'settings'
 
 interface SidebarProps {
-  playlists: PlaylistInfo[]
   viewMode: ViewMode
   viewPlaylistId: number | null
+  collapsed: boolean
+  onToggleCollapse: () => void
   onSelectLibrary: () => void
-  onSelectPlaylist: (id: number) => void
+  onSelectLiked: () => void
+  onSelectPlaylistsGrid: () => void
   onSelectSettings: () => void
 }
 
+// Sidebar présentationnelle pilotée par le state `viewMode` d'App.tsx — pas de
+// routeur (l'app est mono-fenêtre, la navigation est un simple changement
+// d'état). Un seul bouton "Playlists" mène à la grille dédiée (PlaylistsGrid)
+// au lieu de lister chaque playlist ici, ce qui grossissait sans limite avec
+// la bibliothèque de l'utilisateur.
 export default function Sidebar({
-  playlists,
   viewMode,
   viewPlaylistId,
+  collapsed,
+  onToggleCollapse,
   onSelectLibrary,
-  onSelectPlaylist,
+  onSelectLiked,
+  onSelectPlaylistsGrid,
   onSelectSettings,
 }: SidebarProps) {
-  const liked = playlists.find((p) => p.id === 0)
-  const realPlaylists = playlists.filter((p) => p.id !== 0)
-
   return (
-    <nav className="sidebar">
-      <h1>Déspote Hi-Fi</h1>
+    <nav className={`sidebar${collapsed ? ' collapsed' : ''}`}>
+      <div className="sidebar-header">
+        {!collapsed && <h1>Déspote Hi-Fi</h1>}
+        <button
+          onClick={onToggleCollapse}
+          title={collapsed ? 'Déplier le menu' : 'Replier le menu'}
+          className="sidebar-collapse-btn"
+        >
+          {collapsed ? <PanelLeftOpen size={18} /> : <PanelLeftClose size={18} />}
+        </button>
+      </div>
 
       <div className="sidebar-section">
         <button
           className={`sidebar-item${viewMode === 'library' ? ' active' : ''}`}
           onClick={onSelectLibrary}
+          title="Tous les titres"
         >
-          Tous les titres
+          <Music size={18} /> {!collapsed && 'Tous les titres'}
         </button>
-        {liked && (
-          <button
-            className={`sidebar-item${viewMode === 'playlist' && viewPlaylistId === 0 ? ' active' : ''}`}
-            onClick={() => onSelectPlaylist(0)}
-          >
-            Titres likés
-          </button>
-        )}
+        <button
+          className={`sidebar-item${viewMode === 'playlist' && viewPlaylistId === 0 ? ' active' : ''}`}
+          onClick={onSelectLiked}
+          title="Titres likés"
+        >
+          <Heart size={18} /> {!collapsed && 'Titres likés'}
+        </button>
+        <button
+          className={`sidebar-item${viewMode === 'playlists-grid' || (viewMode === 'playlist' && viewPlaylistId !== 0) ? ' active' : ''}`}
+          onClick={onSelectPlaylistsGrid}
+          title="Playlists"
+        >
+          <LayoutGrid size={18} /> {!collapsed && 'Playlists'}
+        </button>
       </div>
-
-      {realPlaylists.length > 0 && (
-        <div className="sidebar-section">
-          <p className="sidebar-section-title">Playlists</p>
-          {realPlaylists.map((p) => (
-            <button
-              key={p.id}
-              className={`sidebar-item${viewMode === 'playlist' && viewPlaylistId === p.id ? ' active' : ''}`}
-              onClick={() => onSelectPlaylist(p.id)}
-              title={p.name}
-            >
-              {p.name}
-            </button>
-          ))}
-        </div>
-      )}
 
       <div className="sidebar-section" style={{ marginTop: 'auto' }}>
         <button
           className={`sidebar-item${viewMode === 'settings' ? ' active' : ''}`}
           onClick={onSelectSettings}
+          title="Réglages"
         >
-          Réglages
+          <Settings size={18} /> {!collapsed && 'Réglages'}
         </button>
       </div>
     </nav>

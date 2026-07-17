@@ -1,8 +1,16 @@
-import { app, BrowserWindow, session, ipcMain, shell } from 'electron'
+import { app, BrowserWindow, session, ipcMain, shell, protocol, dialog } from 'electron'
 import path from 'node:path'
+import fsSync from 'node:fs'
+import { Readable } from 'node:stream'
 import fs from 'node:fs/promises'
-import { getDb } from './db/connection'
-import { login, logout, isConnected } from './auth/spotifyAuth'
+import { getDb, closeDb } from './db/connection'
+import { login, logout, isConnected, resetAuthCache } from './auth/spotifyAuth'
+import {
+  REDIRECT_URI,
+  getStoredSpotifyClientId,
+  setStoredSpotifyClientId,
+  validateClientIdFormat,
+} from './auth/config'
 import { importFromSpotify } from './import/spotifyImport'
 import {
   enqueuePendingTracks,
@@ -14,19 +22,29 @@ import {
   getMusicRoot,
   retryFailedTracks,
   getFailedTracks,
+  getSpotifyIdsForTracks,
+  enqueueAndPrioritize,
+  resetQueueState,
+  downloadSingleTrack,
 } from './download/downloadManager'
+import { killActiveSpotdlProcesses } from './download/spotdlRunner'
 import {
   listPlaylists,
   downloadPlaylist,
   isPlaylistDownloading,
   requestPlaylistStop,
   getPlaylistFailures,
+  isAnyPlaylistDownloading,
+  requestAllPlaylistStops,
+  resetPlaylistDownloadState,
 } from './download/playlistDownload'
 import {
   getTracks,
   getLyrics,
   getTrackCover,
+  getTrackCoverFile,
   getPlaylistTrackList,
+  deleteTrack,
   type TrackSortBy,
   type SortDir,
 } from './library/tracks'
@@ -36,7 +54,70 @@ import {
   deletePlaylist,
   addTrackToPlaylist,
   removeTrackFromPlaylist,
+  getPlaylistCoverTrackIds,
+  setPlaylistCoverFromFile,
+  removePlaylistCover,
+  getPlaylistCoverFile,
 } from './library/playlists'
+import { getAppState, setAppState, type AppStateKey } from './library/appState'
+import {
+  ensureLegacyProfileMigrated,
+  listProfiles,
+  createProfile,
+  renameProfile,
+  setProfilePin,
+  verifyProfilePin,
+  profileHasPin,
+  setLastActiveProfile,
+  getLastActiveProfileId,
+  deleteProfile,
+  getProfile,
+  setProfilePictureFromFile,
+  removeProfilePicture,
+  getProfilePictureFile,
+} from './profiles/profileStore'
+import { setActiveProfile, setSwitchingProfile } from './profiles/activeProfile'
+
+// webSecurity reste activé (cf. createWindow) : Chromium bloque donc le
+// chargement de file:// depuis une page dont l'origine n'est pas file:// —
+// c'est le cas en dev (renderer servi par Vite sur http://localhost) et ça
+// cassait silencieusement la lecture audio (chargement refusé sans erreur
+// visible côté UI). Plutôt que de désactiver webSecurity (ce qui ouvrirait
+// bien plus que la lecture de musique), on enregistre un protocole dédié,
+// restreint au dossier de la bibliothèque : même en cas de faille XSS côté
+// renderer, seul ce dossier est atteignable, jamais le reste du disque
+// (contrairement à file:// qui autoriserait n'importe quel chemin absolu).
+// Doit être appelé avant l'événement 'ready' de l'app.
+protocol.registerSchemesAsPrivileged([
+  {
+    scheme: 'despote-media',
+    privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true, corsEnabled: false },
+  },
+])
+
+// Filet minimal, pas un système de logs : sans ce handler, une exception non
+// rattrapée dans le main process (ex. hors d'un ipcMain.handle) crashe tout
+// le process Electron en silence, sans aucune trace exploitable. console.error
+// seul (jamais écrit sur disque) — pas de risque de fuite de secret puisqu'il
+// n'y a par ailleurs aucun logger persistant dans l'app (voir CLAUDE.md).
+process.on('uncaughtException', (err) => {
+  console.error('Exception non capturée dans le main process :', err)
+})
+process.on('unhandledRejection', (reason) => {
+  console.error('Rejet de promesse non géré dans le main process :', reason)
+})
+
+const AUDIO_MIME_TYPES: Record<string, string> = {
+  '.mp3': 'audio/mpeg',
+  '.flac': 'audio/flac',
+  '.m4a': 'audio/mp4',
+  '.ogg': 'audio/ogg',
+  '.wav': 'audio/wav',
+}
+
+function mimeTypeFor(filePath: string): string {
+  return AUDIO_MIME_TYPES[path.extname(filePath).toLowerCase()] ?? 'application/octet-stream'
+}
 
 try {
   // Charge SPOTIFY_CLIENT_ID depuis .env (non versionné, cf. .env.example).
@@ -52,6 +133,14 @@ try {
 const VITE_DEV_SERVER_URL = process.env.VITE_DEV_SERVER_URL
 
 let mainWindow: BrowserWindow | null = null
+// 'close' est intercepté une fois pour laisser le renderer persister l'état
+// de lecture (reprise au prochain lancement) avant la vraie fermeture — sans
+// ça, ipcRenderer.invoke('app:setState', ...) déclenché depuis un handler
+// 'beforeunload' n'a pas le temps d'aboutir : le renderer est détruit avant
+// que l'appel IPC asynchrone ne revienne, et rien n'est jamais écrit en base
+// (vérifié en pratique : la sauvegarde périodique suffisait rarement à
+// capturer l'état juste avant une fermeture).
+let readyToClose = false
 
 function createWindow(): void {
   mainWindow = new BrowserWindow({
@@ -83,12 +172,18 @@ function createWindow(): void {
   mainWindow.once('ready-to-show', () => mainWindow?.show())
 
   if (VITE_DEV_SERVER_URL) { mainWindow.webContents.openDevTools() }
-  
+
   if (VITE_DEV_SERVER_URL) {
     mainWindow.loadURL(VITE_DEV_SERVER_URL)
   } else {
     mainWindow.loadFile(path.join(__dirname, '../dist/index.html'))
   }
+
+  mainWindow.on('close', (event) => {
+    if (readyToClose) return
+    event.preventDefault()
+    mainWindow?.webContents.send('app:beforeQuit')
+  })
 
   mainWindow.on('closed', () => {
     mainWindow = null
@@ -100,6 +195,180 @@ function createWindow(): void {
 // jamais par accès direct. Sera remplacé par les vrais canaux (auth, library,
 // download) dans les étapes suivantes.
 ipcMain.handle('app:getVersion', () => app.getVersion())
+
+// Canaux "profils" (usage partagé sur une même session Windows, plusieurs
+// personnes) : tous utilisables AVANT qu'un profil ne soit actif — ils ne
+// touchent que le manifeste profiles.json (profileStore.ts), jamais
+// getDb()/getMusicRoot() qui exigent un profil actif. C'est justement ce qui
+// permet d'afficher le sélecteur de profil avant d'ouvrir la moindre base.
+ipcMain.handle('profiles:list', () => listProfiles())
+
+ipcMain.handle('profiles:getLastActive', () => getLastActiveProfileId())
+
+ipcMain.handle('profiles:hasPin', (_event, profileId: string) => profileHasPin(profileId))
+
+ipcMain.handle('profiles:create', (_event, name: string, pin: string | null) => createProfile(name, pin))
+
+ipcMain.handle('profiles:rename', (_event, profileId: string, currentPin: string | null, name: string) =>
+  renameProfile(profileId, currentPin, name),
+)
+
+ipcMain.handle(
+  'profiles:setPin',
+  (_event, profileId: string, currentPin: string | null, newPin: string | null) =>
+    setProfilePin(profileId, currentPin, newPin),
+)
+
+ipcMain.handle('profiles:delete', (_event, profileId: string, currentPin: string | null) =>
+  deleteProfile(profileId, currentPin),
+)
+
+// Photo de profil : même principe que 'library:setPlaylistCover' plus bas —
+// le sélecteur de fichier tourne dans le main process (dialog.showOpenDialog),
+// le renderer ne fournit jamais de chemin lui-même, seulement l'id du profil
+// + le code déjà tapé côté picker (revérifié dans setProfilePictureFromFile,
+// cf. son commentaire dans profileStore.ts). Utilisable AVANT qu'un profil ne
+// soit actif : le picker permet de changer la photo depuis son écran de
+// gestion, qui précède l'activation.
+ipcMain.handle('profiles:setPicture', async (_event, profileId: string, currentPin: string | null) => {
+  if (!mainWindow) return { updated: false }
+  const result = await dialog.showOpenDialog(mainWindow, {
+    title: 'Choisir une photo de profil',
+    properties: ['openFile'],
+    filters: [{ name: 'Images', extensions: ['jpg', 'jpeg', 'png', 'webp', 'gif'] }],
+  })
+  if (result.canceled || result.filePaths.length === 0) return { updated: false }
+  await setProfilePictureFromFile(profileId, currentPin, result.filePaths[0])
+  return { updated: true }
+})
+
+ipcMain.handle('profiles:removePicture', (_event, profileId: string, currentPin: string | null) =>
+  removeProfilePicture(profileId, currentPin),
+)
+
+// Anti brute-force léger sur le PIN : au bout de 5 échecs consécutifs pour un
+// même profil, impose une pause de 30s avant de réessayer. Dissuasif contre
+// un essai systématique des ~10 000 combinaisons à 4 chiffres, sans
+// verrouillage définitif ni compte de récupération à gérer — proportionné à
+// la menace réelle (accès physique par une personne de confiance relative
+// partageant la même session Windows, pas un attaquant déterminé, cf.
+// CLAUDE.md). Suivi en mémoire (pas persisté) : redémarrer l'app réinitialise
+// le compteur, ce qui est un choix assumé pour rester simple plutôt qu'une
+// vraie protection contre un attaquant qui contrôlerait déjà le process.
+//
+// Partagée entre 'profiles:unlock' (vérification à l'écran de code, avant de
+// gérer un profil) ET 'profiles:activate' (le VRAI verrou) : au départ seul
+// 'unlock' vérifiait quoi que ce soit, et 'activate' faisait confiance à
+// l'UI pour ne l'appeler qu'après un déverrouillage réussi. Comme
+// window.despote.activateProfile est appelable directement (cf. preload.ts),
+// ça revenait à n'avoir AUCUNE protection réelle sur l'action la plus
+// sensible — ouvrir la bibliothèque et la session Spotify de quelqu'un
+// d'autre. Corrigé : 'activate' revérifie lui-même, avec le même
+// anti-brute-force.
+const pinAttempts = new Map<string, { failCount: number; lockedUntil: number }>()
+const PIN_MAX_ATTEMPTS = 5
+const PIN_LOCKOUT_MS = 30_000
+
+async function verifyPinWithThrottle(
+  profileId: string,
+  pin: string,
+): Promise<{ ok: boolean; lockedForSeconds?: number }> {
+  const state = pinAttempts.get(profileId)
+  if (state && state.lockedUntil > Date.now()) {
+    return { ok: false, lockedForSeconds: Math.ceil((state.lockedUntil - Date.now()) / 1000) }
+  }
+
+  const valid = await verifyProfilePin(profileId, pin)
+  if (valid) {
+    pinAttempts.delete(profileId)
+    return { ok: true }
+  }
+
+  const failCount = (state?.failCount ?? 0) + 1
+  if (failCount >= PIN_MAX_ATTEMPTS) {
+    pinAttempts.set(profileId, { failCount: 0, lockedUntil: Date.now() + PIN_LOCKOUT_MS })
+    return { ok: false, lockedForSeconds: PIN_LOCKOUT_MS / 1000 }
+  }
+  pinAttempts.set(profileId, { failCount, lockedUntil: 0 })
+  return { ok: false }
+}
+
+ipcMain.handle('profiles:unlock', (_event, profileId: string, pin: string) => verifyPinWithThrottle(profileId, pin))
+
+// Étape finale du picker : bascule le profil actif pour tout le reste du
+// process (cf. profiles/activeProfile.ts) puis rattrape ce que
+// app.whenReady() faisait auparavant sans condition (resetStaleDownloads),
+// impossible avant qu'un profil — donc une base — ne soit choisi.
+//
+// Renvoie un résultat discriminé plutôt que de lever une exception pour un
+// mauvais code : un throw traversant l'IPC ne conserve fiablement que le
+// message côté renderer (Electron ne sérialise pas les propriétés
+// personnalisées d'une Error), ce qui aurait perdu lockedForSeconds — lever
+// une exception reste réservé aux vraies erreurs (profil introuvable).
+ipcMain.handle('profiles:activate', async (_event, profileId: string, pin: string | null) => {
+  const profile = await getProfile(profileId)
+  if (!profile) throw new Error('Profil introuvable.')
+
+  if (profile.hasPin) {
+    if (pin === null) return { ok: false as const }
+    const result = await verifyPinWithThrottle(profileId, pin)
+    if (!result.ok) return { ok: false as const, lockedForSeconds: result.lockedForSeconds }
+  }
+
+  setActiveProfile({ id: profile.id, name: profile.name })
+  await setLastActiveProfile(profile.id)
+  await resetStaleDownloads()
+  return { ok: true as const, id: profile.id, name: profile.name }
+})
+
+// Changer de profil SANS jamais redémarrer le process (contrairement à la
+// première version de cette fonction, qui appelait app.relaunch()/fermait la
+// fenêtre — ça provoquait un plantage constaté en pratique, et de toute
+// façon un redémarrage complet était un marteau-pilon pour le vrai problème :
+// l'état en mémoire du profil précédent — token Spotify en cache, file de
+// téléchargement, process spotDL actifs — qui ne doit jamais "fuiter" vers
+// le profil suivant). On réinitialise cet état directement à la place.
+//
+// Ordre important : on arrête TOUT téléchargement en cours (queue + chaque
+// playlist active) et on ATTEND que ça soit vraiment fini (pas juste
+// "demandé") avant de fermer la connexion à la base du profil actuel — une
+// seule connexion getDb() partagée dans ce process (cf. db/connection.ts) ;
+// si un worker écrivait encore pendant qu'on bascule vers la base du
+// nouveau profil, l'écriture irait dans la MAUVAISE base. Le délai de 15s
+// est une limite de sécurité, pas une attente normale : killActiveSpotdlProcesses()
+// devrait faire redescendre isDownloading()/isAnyPlaylistDownloading() à
+// false en quelques centaines de ms dans l'immense majorité des cas.
+//
+// setSwitchingProfile(true) posé AVANT requestStop() et retiré seulement à
+// la toute fin (finally) : ferme la fenêtre de course trouvée lors de
+// l'audit du 17/07/2026 — sans lui, un download:enqueueAndPrioritize
+// déclenché par un simple changement de titre en lecture pendant le switch
+// pouvait relancer processQueue() (qui réinitialise stopRequested à son
+// démarrage), annulant l'arrêt déjà demandé et risquant une écriture sur la
+// connexion DB en train de se fermer. processQueue()/downloadPlaylist()
+// consultent ce drapeau et refusent de démarrer tant qu'il est actif.
+ipcMain.handle('profiles:switchProfile', async () => {
+  setSwitchingProfile(true)
+  try {
+    requestStop()
+    requestAllPlaylistStops()
+    killActiveSpotdlProcesses()
+
+    const deadline = Date.now() + 15_000
+    while ((isDownloading() || isAnyPlaylistDownloading()) && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 50))
+    }
+
+    closeDb()
+    resetAuthCache()
+    resetQueueState()
+    resetPlaylistDownloadState()
+
+    return { ok: true }
+  } finally {
+    setSwitchingProfile(false)
+  }
+})
 
 // Canal IPC de test pour l'étape 1 : ouvre (ou crée) la base SQLCipher et
 // renvoie la liste des tables + le nombre de titres, sans jamais exposer la
@@ -130,6 +399,31 @@ ipcMain.handle('auth:logout', () => {
   return { connected: isConnected() }
 })
 
+// Canaux de l'assistant "Bring Your Own Client ID" (cf. CLAUDE.md) : le
+// Client ID n'est pas un secret pour un client PKCE public (RFC 7636), donc
+// stocké en clair dans app_state — pas de safeStorage ici, contrairement au
+// refresh token (tokenStore.ts). Validation de format côté main process en
+// plus du renderer (auth:validateClientId) : le renderer ne doit jamais être
+// la seule ligne de défense, même pour une donnée non sensible comme celle-ci.
+ipcMain.handle('settings:getSpotifyClientId', () => ({ clientId: getStoredSpotifyClientId() }))
+
+ipcMain.handle('settings:setSpotifyClientId', (_event, clientId: string) => {
+  const result = validateClientIdFormat(String(clientId))
+  if (!result.valid) throw new Error(result.message)
+  setStoredSpotifyClientId(String(clientId))
+})
+
+ipcMain.handle('auth:validateClientId', (_event, clientId: string) => validateClientIdFormat(String(clientId)))
+
+ipcMain.handle('auth:getRedirectUri', () => REDIRECT_URI)
+
+// Ouvre toujours la même URL fixe (jamais un paramètre venu du renderer) :
+// même si le renderer était compromis, il ne pourrait pas faire ouvrir une
+// page arbitraire au navigateur système via ce canal.
+ipcMain.handle('auth:openSpotifyDashboard', async () => {
+  await shell.openExternal('https://developer.spotify.com/dashboard')
+})
+
 // Canal IPC de l'étape 3 : import des playlists + titres likés depuis
 // Spotify (métadonnées uniquement, pas de téléchargement audio — ça viendra
 // à l'étape 4). Toute la logique réseau + écriture SQLite tourne dans le
@@ -155,6 +449,11 @@ ipcMain.handle('library:getPlaylistTrackList', (_event, playlistId: number) => g
 ipcMain.handle('library:getLyrics', (_event, trackId: number) => getLyrics(trackId))
 ipcMain.handle('library:getTrackCover', (_event, trackId: number) => getTrackCover(trackId))
 
+// Suppression d'un titre depuis n'importe quelle liste (menu déroulant de
+// TrackMenu) : supprime le fichier audio/paroles s'il était téléchargé, et la
+// ligne SQL elle-même (cf. le commentaire de deleteTrack, tracks.ts).
+ipcMain.handle('library:deleteTrack', (_event, trackId: number) => deleteTrack(trackId))
+
 // Étape 8 : playlists créées localement (mêmes tables que l'import Spotify,
 // cf. playlists.ts). Chaque appel renvoie/lève une erreur explicite plutôt
 // que d'échouer silencieusement (nom vide, etc.).
@@ -170,6 +469,54 @@ ipcMain.handle('library:removeTrackFromPlaylist', (_event, playlistId: number, t
   removeTrackFromPlaylist(playlistId, trackId),
 )
 
+// Étape "mosaïque de pochettes" (PlaylistsGrid) : jusqu'à 4 ids de titres
+// téléchargés pris au hasard dans la playlist, cf. le commentaire de
+// getPlaylistCoverTrackIds.
+ipcMain.handle('library:getPlaylistCoverTrackIds', (_event, playlistId: number) =>
+  getPlaylistCoverTrackIds(playlistId),
+)
+
+// Pochette personnalisée de playlist : le sélecteur de fichier tourne dans le
+// main process (dialog.showOpenDialog) — le renderer ne fournit jamais de
+// chemin de fichier lui-même, seulement l'id de la playlist. `filters`
+// restreint l'affichage aux images côté UI système ; setPlaylistCoverFromFile
+// copie ensuite le fichier choisi dans userData, jamais de référence directe
+// vers son emplacement d'origine.
+ipcMain.handle('library:setPlaylistCover', async (_event, playlistId: number) => {
+  if (!mainWindow) return { updated: false }
+  const result = await dialog.showOpenDialog(mainWindow, {
+    title: 'Choisir une pochette de playlist',
+    properties: ['openFile'],
+    filters: [{ name: 'Images', extensions: ['jpg', 'jpeg', 'png', 'webp', 'gif'] }],
+  })
+  if (result.canceled || result.filePaths.length === 0) return { updated: false }
+  await setPlaylistCoverFromFile(playlistId, result.filePaths[0])
+  return { updated: true }
+})
+
+ipcMain.handle('library:removePlaylistCover', (_event, playlistId: number) => removePlaylistCover(playlistId))
+
+// Étape 10 : reprise de la dernière lecture au lancement + préférences
+// d'apparence (thème). Valeur toujours sérialisée en JSON côté renderer — le
+// main process ne connaît pas la forme exacte de l'état persisté, juste une
+// clé/valeur texte (cf. library/appState.ts). Vérification à l'exécution (pas
+// seulement le typage TS, qui n'est qu'une contrainte de compilation côté
+// renderer) : une clé hors whitelist est rejetée plutôt que d'ouvrir un
+// stockage clé/valeur arbitraire.
+const APP_STATE_KEYS: readonly AppStateKey[] = ['playback', 'theme', 'youtubeCookiesBrowser']
+
+function assertAppStateKey(key: unknown): AppStateKey {
+  if (typeof key !== 'string' || !APP_STATE_KEYS.includes(key as AppStateKey)) {
+    throw new Error(`Clé app_state inconnue : ${String(key)}`)
+  }
+  return key as AppStateKey
+}
+
+ipcMain.handle('app:getState', (_event, key: unknown) => getAppState(assertAppStateKey(key)))
+ipcMain.handle('app:setState', (_event, key: unknown, value: string) =>
+  setAppState(assertAppStateKey(key), value),
+)
+
 // Canaux IPC de l'étape 4 : téléchargement audio (wrapper spotDL) + tags +
 // paroles. Le téléchargement d'une bibliothèque complète peut prendre des
 // heures — 'download:start' ne bloque donc pas en attendant la fin, il lance
@@ -183,15 +530,30 @@ ipcMain.handle('download:stop', () => {
   requestStop()
 })
 
-ipcMain.handle('download:start', () => {
-  if (isDownloading()) return { started: false }
-
+function startQueueProcessing(): void {
   processQueue((progress) => {
     mainWindow?.webContents.send('download:progress', progress)
-  }).then((reason) => {
-    mainWindow?.webContents.send('download:finished', { reason })
-  })
+  }).then(
+    (result) => {
+      mainWindow?.webContents.send('download:finished', result)
+    },
+    // Filet de sécurité : processQueue() ne devrait plus jamais rejeter (cf.
+    // son commentaire), mais sans ce .catch, une régression future referait
+    // exactement le bug déjà rencontré — un rejet non géré ici, invisible
+    // dans l'UI, qui donne l'impression que le téléchargement "ne démarre
+    // juste pas".
+    (err) => {
+      mainWindow?.webContents.send('download:finished', {
+        reason: 'error',
+        message: err instanceof Error ? err.message : String(err),
+      })
+    },
+  )
+}
 
+ipcMain.handle('download:start', () => {
+  if (isDownloading()) return { started: false }
+  startQueueProcessing()
   return { started: true }
 })
 
@@ -201,6 +563,28 @@ ipcMain.handle('download:start', () => {
 ipcMain.handle('download:retryFailed', () => ({ retried: retryFailedTracks() }))
 
 ipcMain.handle('download:listFailed', () => getFailedTracks())
+
+// Étape 10 : quand le contexte de lecture (bibliothèque/playlist en cours de
+// lecture) contient des titres pas encore téléchargés, on les télécharge en
+// fond en priorité sur le reste de la queue — sans bloquer la lecture des
+// titres déjà disponibles. Prend des ids de titres internes (pas des ids
+// Spotify) : le renderer n'a jamais besoin de connaître les ids Spotify.
+ipcMain.handle('download:enqueueAndPrioritize', (_event, trackIds: number[]) => {
+  const spotifyIds = getSpotifyIdsForTracks(trackIds)
+  const enqueued = enqueueAndPrioritize(spotifyIds)
+  if (enqueued > 0 && !isDownloading()) startQueueProcessing()
+  return { enqueued }
+})
+
+// Menu déroulant TrackMenu ("Télécharger ce titre") : téléchargement immédiat
+// d'un seul titre, volontairement séparé de download:enqueueAndPrioritize
+// ci-dessus (cf. le commentaire de downloadSingleTrack) pour ne jamais
+// relancer toute la queue partagée par effet de bord.
+ipcMain.handle('download:track', (_event, trackId: number) =>
+  downloadSingleTrack(trackId, (progress) => {
+    mainWindow?.webContents.send('download:progress', progress)
+  }),
+)
 
 // Canaux playlist : téléchargement indépendant de la queue principale, dans
 // Musique/Despote Hi-Fi/Playlists/<nom>/. Un titre déjà en bibliothèque est
@@ -212,9 +596,23 @@ ipcMain.handle('download:playlist', (_event, playlistId: number) => {
 
   downloadPlaylist(playlistId, (progress) => {
     mainWindow?.webContents.send('playlist:progress', { playlistId, ...progress })
-  }).then((result) => {
-    mainWindow?.webContents.send('playlist:finished', { playlistId, ...result })
-  })
+  }).then(
+    (result) => {
+      mainWindow?.webContents.send('playlist:finished', { playlistId, ...result })
+    },
+    // Même filet de sécurité que startQueueProcessing (cf. son commentaire) :
+    // downloadPlaylist() ne devrait plus jamais rejeter, mais un rejet non
+    // géré ici serait tout aussi invisible côté UI.
+    (err) => {
+      mainWindow?.webContents.send('playlist:finished', {
+        playlistId,
+        copied: 0,
+        failed: 0,
+        stopReason: 'error',
+        message: err instanceof Error ? err.message : String(err),
+      })
+    },
+  )
 
   return { started: true }
 })
@@ -235,11 +633,26 @@ ipcMain.handle('download:openMusicFolder', async () => {
   if (error) throw new Error(error)
 })
 
+// Réponse du renderer à 'app:beforeQuit' une fois la sauvegarde terminée
+// (l'appel setAppState lui-même a déjà abouti à ce moment, cf. commentaire
+// de readyToClose) : on peut fermer la fenêtre pour de vrai maintenant.
+ipcMain.on('app:confirmQuit', () => {
+  readyToClose = true
+  mainWindow?.close()
+})
+
 app.whenReady().then(async () => {
-  // Toute ligne encore "downloading" vient d'un crash/coupure survenu pendant
-  // un téléchargement précédent — on la remet en pending avant que l'UI ne
-  // permette de relancer la queue (test CLAUDE.md #7).
-  await resetStaleDownloads()
+  // Premier lancement après l'introduction du multi-profil : si une
+  // despote.db à l'ancien emplacement fixe existe déjà, l'enregistre comme
+  // profil "legacy" sans rien déplacer ni rechiffrer (cf. profileStore.ts).
+  // Idempotent, donc sûr à appeler à chaque démarrage.
+  await ensureLegacyProfileMigrated()
+
+  // Contrairement à avant, resetStaleDownloads() n'est PAS appelé ici : il a
+  // besoin de getDb(), qui exige un profil actif (cf. profiles/
+  // activeProfile.ts) — impossible avant que l'utilisateur n'ait choisi son
+  // profil dans le sélecteur affiché au lancement. Reporté dans le handler
+  // IPC 'profiles:activate', juste après que le profil soit choisi.
 
   // Content-Security-Policy stricte appliquée à toutes les réponses.
   // 'self' uniquement : aucun script/style/media externe ne doit charger
@@ -252,8 +665,8 @@ app.whenReady().then(async () => {
   // de développement : le build packagé (branche prod ci-dessous, celle
   // livrée à l'utilisateur final) reste sur la CSP strict sans 'unsafe-inline'.
   const csp = VITE_DEV_SERVER_URL
-    ? "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: file:; media-src 'self' file:; connect-src 'self' ws://localhost:* http://localhost:*;"
-    : "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: file:; media-src 'self' file:; connect-src 'self';"
+    ? "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: despote-media:; media-src 'self' despote-media:; connect-src 'self' ws://localhost:* http://localhost:*;"
+    : "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: despote-media:; media-src 'self' despote-media:; connect-src 'self';"
 
   session.defaultSession.webRequest.onHeadersReceived((details, callback) => {
     callback({
@@ -262,6 +675,124 @@ app.whenReady().then(async () => {
         'Content-Security-Policy': [csp],
       },
     })
+  })
+
+  // Sert les fichiers audio locaux au renderer via un chemin distinct de
+  // file:// (cf. commentaire de registerSchemesAsPrivileged ci-dessus).
+  // Toute requête dont le chemin résolu sort de musicRoot est rejetée — ça
+  // bloque en particulier "..\\" et les liens symboliques pointant ailleurs.
+  //
+  // musicRoot est résolu À CHAQUE REQUÊTE (pas une fois ici, hors de la
+  // fonction) : getMusicRoot() dépend maintenant du profil actif (cf.
+  // downloadManager.ts), qui n'est pas encore connu au moment où ce
+  // protocole est enregistré (avant le choix du profil dans le sélecteur).
+  // Le coût — recalculer un join/resolve de chaîne — est négligeable face à
+  // la lecture du fichier lui-même qui suit juste après.
+  protocol.handle('despote-media', async (request) => {
+    try {
+      const url = new URL(request.url)
+
+      // Route pochettes : despote-media://cover/<trackId>. Sert la vignette
+      // depuis le cache disque (cf. getTrackCoverFile), extraite à la première
+      // demande. Traitée AVANT la validation musicRoot ci-dessous car le cache
+      // vit dans userData, pas dans le dossier musique — aucun risque de
+      // traversée : trackId est un entier, le chemin est construit par nos soins.
+      if (url.host === 'cover') {
+        const trackId = Number(url.pathname.replace(/^\//, ''))
+        if (!Number.isInteger(trackId)) return new Response('Introuvable', { status: 404 })
+        const cover = await getTrackCoverFile(trackId)
+        if (!cover) return new Response('Introuvable', { status: 404 })
+        const stream = fsSync.createReadStream(cover.path)
+        return new Response(Readable.toWeb(stream) as unknown as ReadableStream, {
+          status: 200,
+          headers: { 'Content-Type': cover.contentType },
+        })
+      }
+
+      // Route pochette de playlist : despote-media://playlist-cover/<id>?v=...
+      // Le paramètre "v" (mtime, cf. getPlaylistCoverVersion) n'est là que
+      // pour forcer le renderer à recharger l'image après un changement de
+      // pochette — jamais lu ici, seul le pathname (l'id) compte.
+      if (url.host === 'playlist-cover') {
+        const playlistId = Number(url.pathname.replace(/^\//, ''))
+        if (!Number.isInteger(playlistId)) return new Response('Introuvable', { status: 404 })
+        const cover = await getPlaylistCoverFile(playlistId)
+        if (!cover) return new Response('Introuvable', { status: 404 })
+        const stream = fsSync.createReadStream(cover.path)
+        return new Response(Readable.toWeb(stream) as unknown as ReadableStream, {
+          status: 200,
+          headers: { 'Content-Type': cover.contentType },
+        })
+      }
+
+      // Route photo de profil : despote-media://profile-picture/<id>?v=...
+      // (id = string, pas un entier — cf. profileId en UUID, contrairement
+      // aux ids de titre/playlist). Utilisable AVANT qu'un profil ne soit
+      // actif : getProfilePictureFile ne dépend jamais de getActiveProfile()
+      // (cf. son commentaire dans profileStore.ts), donc le picker peut
+      // afficher la photo de CHAQUE profil listé, pas seulement celui activé.
+      if (url.host === 'profile-picture') {
+        const profileId = url.pathname.replace(/^\//, '')
+        if (!profileId) return new Response('Introuvable', { status: 404 })
+        const picture = await getProfilePictureFile(profileId)
+        if (!picture) return new Response('Introuvable', { status: 404 })
+        const stream = fsSync.createReadStream(picture.path)
+        return new Response(Readable.toWeb(stream) as unknown as ReadableStream, {
+          status: 200,
+          headers: { 'Content-Type': picture.contentType },
+        })
+      }
+
+      const musicRoot = path.resolve(getMusicRoot())
+      // NTFS n'est pas sensible à la casse : fs.realpath() peut renvoyer une
+      // casse différente de celle construite par app.getPath('music') (casse
+      // "réelle" du disque vs celle du profil Windows). Comparer en
+      // minuscules uniquement sur Windows évite un faux rejet d'un fichier
+      // pourtant bien dans musicRoot — sans jamais élargir ce qui est
+      // accepté (l'ambiguïté ne joue que dans le sens "rejette à tort",
+      // jamais "accepte à tort").
+      const musicRootForCompare = process.platform === 'win32' ? musicRoot.toLowerCase() : musicRoot
+
+      let requestedPath = decodeURIComponent(url.pathname)
+      if (/^\/[a-zA-Z]:/.test(requestedPath)) requestedPath = requestedPath.slice(1)
+      const resolved = await fs.realpath(path.resolve(requestedPath))
+      const resolvedForCompare = process.platform === 'win32' ? resolved.toLowerCase() : resolved
+      if (resolvedForCompare !== musicRootForCompare && !resolvedForCompare.startsWith(musicRootForCompare + path.sep)) {
+        return new Response('Interdit', { status: 403 })
+      }
+
+      const stat = await fs.stat(resolved)
+      const contentType = mimeTypeFor(resolved)
+      const range = request.headers.get('range')
+
+      if (range) {
+        const match = /bytes=(\d+)-(\d*)/.exec(range)
+        const start = match ? Number(match[1]) : 0
+        const end = match?.[2] ? Number(match[2]) : stat.size - 1
+        const stream = fsSync.createReadStream(resolved, { start, end })
+        return new Response(Readable.toWeb(stream) as unknown as ReadableStream, {
+          status: 206,
+          headers: {
+            'Content-Range': `bytes ${start}-${end}/${stat.size}`,
+            'Accept-Ranges': 'bytes',
+            'Content-Length': String(end - start + 1),
+            'Content-Type': contentType,
+          },
+        })
+      }
+
+      const stream = fsSync.createReadStream(resolved)
+      return new Response(Readable.toWeb(stream) as unknown as ReadableStream, {
+        status: 200,
+        headers: {
+          'Content-Length': String(stat.size),
+          'Accept-Ranges': 'bytes',
+          'Content-Type': contentType,
+        },
+      })
+    } catch {
+      return new Response('Introuvable', { status: 404 })
+    }
   })
 
   createWindow()
@@ -273,6 +804,13 @@ app.whenReady().then(async () => {
 
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit()
+})
+
+// Tue les process spotDL encore actifs avant de quitter pour de bon — sans
+// ça, un enfant Windows non détaché peut survivre à la fermeture de l'app
+// (cf. commentaire de killActiveSpotdlProcesses dans spotdlRunner.ts).
+app.on('before-quit', () => {
+  killActiveSpotdlProcesses()
 })
 
 // Défense en profondeur : bloque toute tentative d'ouvrir une nouvelle

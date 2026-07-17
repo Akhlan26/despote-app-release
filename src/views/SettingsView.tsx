@@ -1,19 +1,20 @@
+import { Check, CheckCircle2, XCircle } from 'lucide-react'
 import { ProgressBar, Spinner } from '../components/Indicators'
-import type { PlaylistInfo } from '../lib/types'
+import { THEME_ACCENTS, type ThemeAccent, type ThemeMode } from '../hooks/useTheme'
+import { COOKIE_BROWSERS } from '../hooks/useYoutubeCookiesBrowser'
+
+function formatWaitDuration(seconds: number): string {
+  const hours = Math.floor(seconds / 3600)
+  const minutes = Math.round((seconds % 3600) / 60)
+  if (hours === 0) return `${minutes} min`
+  return `${hours} h${minutes > 0 ? ` ${minutes} min` : ''}`
+}
 
 interface DownloadProgressInfo {
   title: string
   artist: string
   status: 'downloading' | 'completed' | 'failed'
   error?: string
-}
-
-interface PlaylistProgressInfo {
-  title: string
-  artist: string
-  status: 'copied' | 'failed'
-  error?: string
-  remaining: number
 }
 
 interface FailedTrack {
@@ -25,12 +26,23 @@ interface FailedTrack {
 interface SettingsViewProps {
   electronVersion: string | null
   dbHealth: { encrypted: boolean; tables: string[]; trackCount: number } | 'error' | null
+  activeProfileName: string
+  onSwitchProfile: () => void
+
+  themeMode: ThemeMode
+  themeAccent: ThemeAccent
+  onThemeModeChange: (mode: ThemeMode) => void
+  onThemeAccentChange: (accent: ThemeAccent) => void
+
+  youtubeCookiesBrowser: string | null
+  onYoutubeCookiesBrowserChange: (browser: string | null) => void
 
   connected: boolean
   authError: string | null
   loggingIn: boolean
   onLogin: () => void
   onLogout: () => void
+  onOpenOnboardingWizard: () => void
 
   importing: boolean
   importResult: {
@@ -50,6 +62,8 @@ interface SettingsViewProps {
   } | null
   lastProgress: DownloadProgressInfo | null
   finishedReason: string | null
+  rateLimitedSeconds: number | null
+  finishedErrorMessage: string | null
   failedTracks: FailedTrack[]
   downloadingNow: Record<number, { title: string; artist: string }>
   onEnqueue: () => void
@@ -57,37 +71,30 @@ interface SettingsViewProps {
   onStopDownloads: () => void
   onOpenMusicFolder: () => void
   onRetryFailed: () => void
-
-  playlists: PlaylistInfo[]
-  selectedPlaylistId: number | null
-  onSelectPlaylistForDownload: (id: number | null) => void
-  onDownloadPlaylist: (id: number) => void
-  onPausePlaylist: (id: number) => void
-  playlistProgress: Record<number, PlaylistProgressInfo>
-  playlistDownloadingNow: Record<number, { title: string; artist: string }[]>
-  playlistFailedTracks: Record<number, FailedTrack[]>
-
-  newPlaylistName: string
-  onNewPlaylistNameChange: (v: string) => void
-  onCreatePlaylist: () => void
-  renamingPlaylistId: number | null
-  renameValue: string
-  onRenameValueChange: (v: string) => void
-  onStartRename: (id: number, currentName: string) => void
-  onConfirmRename: (id: number) => void
-  onCancelRename: () => void
-  onDeletePlaylist: (id: number) => void
 }
 
+// Les playlists (créer/renommer/supprimer/télécharger) ne sont plus gérées
+// ici : ces actions vivent maintenant directement dans PlaylistsGrid et
+// PlaylistView, au plus près de la playlist concernée plutôt que dans un menu
+// séparé qui obligeait à choisir dans un menu déroulant.
 export default function SettingsView(props: SettingsViewProps) {
   const {
     electronVersion,
     dbHealth,
+    activeProfileName,
+    onSwitchProfile,
+    themeMode,
+    themeAccent,
+    onThemeModeChange,
+    onThemeAccentChange,
+    youtubeCookiesBrowser,
+    onYoutubeCookiesBrowserChange,
     connected,
     authError,
     loggingIn,
     onLogin,
     onLogout,
+    onOpenOnboardingWizard,
     importing,
     importResult,
     importError,
@@ -95,6 +102,8 @@ export default function SettingsView(props: SettingsViewProps) {
     downloadStatus,
     lastProgress,
     finishedReason,
+    rateLimitedSeconds,
+    finishedErrorMessage,
     failedTracks,
     downloadingNow,
     onEnqueue,
@@ -102,33 +111,65 @@ export default function SettingsView(props: SettingsViewProps) {
     onStopDownloads,
     onOpenMusicFolder,
     onRetryFailed,
-    playlists,
-    selectedPlaylistId,
-    onSelectPlaylistForDownload,
-    onDownloadPlaylist,
-    onPausePlaylist,
-    playlistProgress,
-    playlistDownloadingNow,
-    playlistFailedTracks,
-    newPlaylistName,
-    onNewPlaylistNameChange,
-    onCreatePlaylist,
-    renamingPlaylistId,
-    renameValue,
-    onRenameValueChange,
-    onStartRename,
-    onConfirmRename,
-    onCancelRename,
-    onDeletePlaylist,
   } = props
-
-  const selectedPlaylist = playlists.find((p) => p.id === selectedPlaylistId)
-  const selectedProgress = selectedPlaylistId !== null ? playlistProgress[selectedPlaylistId] : undefined
-  const selectedActive = selectedPlaylistId !== null ? playlistDownloadingNow[selectedPlaylistId] ?? [] : []
-  const selectedFailures = selectedPlaylistId !== null ? playlistFailedTracks[selectedPlaylistId] ?? [] : []
 
   return (
     <>
+      <h2>Apparence</h2>
+      <div className="card">
+        <p className="small-text">Mode</p>
+        <div style={{ display: 'flex', gap: '0.5em', marginBottom: '1em' }}>
+          <button
+            className={themeMode === 'dark' ? 'btn-primary' : undefined}
+            aria-pressed={themeMode === 'dark'}
+            onClick={() => onThemeModeChange('dark')}
+          >
+            Sombre
+          </button>
+          <button
+            className={themeMode === 'light' ? 'btn-primary' : undefined}
+            aria-pressed={themeMode === 'light'}
+            onClick={() => onThemeModeChange('light')}
+          >
+            Clair
+          </button>
+        </div>
+
+        <p className="small-text">Couleur des boutons</p>
+        <div style={{ display: 'flex', gap: '0.5em' }}>
+          {THEME_ACCENTS.map((a) => (
+            <button
+              key={a.key}
+              onClick={() => onThemeAccentChange(a.key)}
+              title={a.label}
+              aria-pressed={themeAccent === a.key}
+              style={{
+                width: 36,
+                height: 36,
+                padding: 0,
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                background: a.color,
+              }}
+            >
+              {themeAccent === a.key && <Check size={16} color="#0a0a0a" />}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <h2>Profil</h2>
+      <div className="card">
+        <p>
+          Connecté en tant que <strong>{activeProfileName}</strong>
+        </p>
+        <p className="small-text">
+          Chaque profil a sa propre bibliothèque, son propre compte Spotify et son propre code de verrouillage.
+        </p>
+        <button onClick={onSwitchProfile}>Changer de profil</button>
+      </div>
+
       <h2>Compte &amp; bibliothèque</h2>
       <div className="card">
         <p className="small-text">
@@ -141,16 +182,17 @@ export default function SettingsView(props: SettingsViewProps) {
         {connected ? (
           <button onClick={onLogout}>Se déconnecter</button>
         ) : (
-          <button onClick={onLogin} disabled={loggingIn}>
+          <button className="btn-primary" onClick={onLogin} disabled={loggingIn}>
             {loggingIn ? 'Connexion en cours (voir le navigateur)...' : 'Se connecter à Spotify'}
           </button>
-        )}
+        )}{' '}
+        <button onClick={onOpenOnboardingWizard}>Modifier ma clé Spotify</button>
         {authError && <p className="error-text">Erreur : {authError}</p>}
 
         {connected && (
           <>
             <div style={{ marginTop: '0.8em' }}>
-              <button onClick={onImport} disabled={importing}>
+              <button className="btn-primary" onClick={onImport} disabled={importing}>
                 {importing ? 'Import en cours (peut prendre plusieurs minutes)...' : 'Importer playlists + titres likés'}
               </button>
             </div>
@@ -195,7 +237,9 @@ export default function SettingsView(props: SettingsViewProps) {
         {downloadStatus?.isDownloading ? (
           <button onClick={onStopDownloads}>Mettre en pause (après le titre en cours)</button>
         ) : (
-          <button onClick={onStartDownloads}>Démarrer le téléchargement</button>
+          <button className="btn-primary" onClick={onStartDownloads}>
+            Démarrer le téléchargement
+          </button>
         )}{' '}
         <button onClick={onOpenMusicFolder}>Ouvrir le dossier des musiques</button>{' '}
         {failedTracks.length > 0 && (
@@ -217,125 +261,57 @@ export default function SettingsView(props: SettingsViewProps) {
           </div>
         )}
         {lastProgress && (
-          <p className="small-text">
-            {lastProgress.status === 'completed' && `✓ ${lastProgress.artist} — ${lastProgress.title}`}
-            {lastProgress.status === 'failed' &&
-              `✗ ${lastProgress.artist} — ${lastProgress.title} (${lastProgress.error})`}
-          </p>
-        )}
-        {finishedReason === 'circuit-breaker' && (
-          <p className="error-text">
-            Arrêté après plusieurs échecs consécutifs — vérifie ta connexion réseau puis relance.
+          <p className="small-text" style={{ display: 'flex', alignItems: 'center', gap: '0.4em' }}>
+            {lastProgress.status === 'completed' && (
+              <>
+                <CheckCircle2 size={14} /> {lastProgress.artist} — {lastProgress.title}
+              </>
+            )}
+            {lastProgress.status === 'failed' && (
+              <>
+                <XCircle size={14} /> {lastProgress.artist} — {lastProgress.title} ({lastProgress.error})
+              </>
+            )}
           </p>
         )}
         {finishedReason === 'empty' && <p className="small-text">File d'attente terminée.</p>}
+        {finishedReason === 'rate-limited' && (
+          <p className="error-text">
+            Arrêté : limite de débit Spotify atteinte{rateLimitedSeconds ? ` — réessaie dans ${formatWaitDuration(rateLimitedSeconds)}` : ''}.
+            Les titres restants sont toujours en attente, rien n'est perdu — relance simplement plus tard.
+          </p>
+        )}
+        {finishedReason === 'error' && (
+          <p className="error-text">
+            Le téléchargement s'est arrêté à cause d'une erreur inattendue : {finishedErrorMessage ?? 'raison inconnue.'}
+          </p>
+        )}
       </div>
 
-      <h2>Playlists — dossiers dédiés</h2>
+      <h2>Réduire les blocages YouTube</h2>
       <div className="card">
         <p className="small-text">
-          Télécharge une playlist (ou les titres likés) indépendamment du reste : les titres déjà en
-          bibliothèque sont simplement copiés (pas retéléchargés) dans un dossier dédié.
+          YouTube peut temporairement bloquer les téléchargements ("Sign in to confirm you're not a bot") après
+          plusieurs titres d'affilée. Choisir un navigateur ici fait lire ses cookies de session par le
+          téléchargeur — les requêtes ressemblent alors à celles d'un compte connecté plutôt qu'à un script
+          anonyme, ce qui réduit nettement ces blocages.
+        </p>
+        <p className="small-text">
+          Aucun cookie n'est copié ni stocké par Déspote Hi-Fi : ils restent dans le navigateur choisi, qui doit
+          être fermé pendant le téléchargement (Windows verrouille son magasin de cookies tant qu'il est ouvert) et
+          être connecté à YouTube. Désactivé par défaut — à activer seulement si les blocages deviennent gênants.
         </p>
         <select
-          value={selectedPlaylistId ?? ''}
-          onChange={(e) => onSelectPlaylistForDownload(e.target.value ? Number(e.target.value) : null)}
+          value={youtubeCookiesBrowser ?? ''}
+          onChange={(e) => onYoutubeCookiesBrowserChange(e.target.value || null)}
         >
-          <option value="">Choisir une playlist...</option>
-          {playlists.map((p) => (
-            <option key={p.id} value={p.id}>
-              {p.name} ({p.downloadedCount}/{p.trackCount})
+          <option value="">Désactivé</option>
+          {COOKIE_BROWSERS.map((b) => (
+            <option key={b.key} value={b.key}>
+              {b.label}
             </option>
           ))}
-        </select>{' '}
-        <button
-          onClick={() => selectedPlaylistId !== null && onDownloadPlaylist(selectedPlaylistId)}
-          disabled={selectedPlaylistId === null}
-        >
-          Télécharger
-        </button>{' '}
-        {selectedPlaylistId !== null && (
-          <button onClick={() => onPausePlaylist(selectedPlaylistId)}>Mettre en pause</button>
-        )}
-        {selectedPlaylistId !== null && selectedPlaylist && (
-          <>
-            {selectedActive.map((t, i) => (
-              <p key={i} className="small-text" style={{ margin: '0.3em 0' }}>
-                <Spinner />
-                {t.artist} — {t.title}
-              </p>
-            ))}
-            {selectedProgress && (
-              <p className="small-text">
-                {selectedProgress.status === 'copied'
-                  ? `✓ ${selectedProgress.artist} — ${selectedProgress.title}`
-                  : `✗ ${selectedProgress.artist} — ${selectedProgress.title} (${selectedProgress.error})`}
-              </p>
-            )}
-            <ProgressBar
-              percent={
-                selectedProgress && selectedPlaylist.trackCount > 0
-                  ? (100 * (selectedPlaylist.trackCount - selectedProgress.remaining)) / selectedPlaylist.trackCount
-                  : 0
-              }
-            />
-            {selectedFailures.length > 0 && (
-              <>
-                <button onClick={() => onDownloadPlaylist(selectedPlaylistId)}>
-                  Réessayer les échecs ({selectedFailures.length})
-                </button>
-                <div className="scroll-box" style={{ marginTop: '0.4em' }}>
-                  {selectedFailures.map((f, i) => (
-                    <div key={i}>
-                      {f.artist} — {f.title} : {f.error}
-                    </div>
-                  ))}
-                </div>
-              </>
-            )}
-          </>
-        )}
-      </div>
-
-      <h2>Playlists locales</h2>
-      <div className="card">
-        <input
-          type="text"
-          placeholder="Nom de la nouvelle playlist"
-          value={newPlaylistName}
-          onChange={(e) => onNewPlaylistNameChange(e.target.value)}
-          onKeyDown={(e) => e.key === 'Enter' && onCreatePlaylist()}
-        />{' '}
-        <button onClick={onCreatePlaylist} disabled={!newPlaylistName.trim()}>
-          Créer
-        </button>
-        <ul className="small-text">
-          {playlists
-            .filter((p) => p.id !== 0)
-            .map((p) => (
-              <li key={p.id} style={{ margin: '0.3em 0' }}>
-                {renamingPlaylistId === p.id ? (
-                  <>
-                    <input
-                      type="text"
-                      value={renameValue}
-                      onChange={(e) => onRenameValueChange(e.target.value)}
-                      onKeyDown={(e) => e.key === 'Enter' && onConfirmRename(p.id)}
-                      autoFocus
-                    />{' '}
-                    <button onClick={() => onConfirmRename(p.id)}>OK</button>{' '}
-                    <button onClick={onCancelRename}>Annuler</button>
-                  </>
-                ) : (
-                  <>
-                    {p.name} ({p.trackCount} titres){' '}
-                    <button onClick={() => onStartRename(p.id, p.name)}>Renommer</button>{' '}
-                    <button onClick={() => onDeletePlaylist(p.id)}>Supprimer</button>
-                  </>
-                )}
-              </li>
-            ))}
-        </ul>
+        </select>
       </div>
     </>
   )

@@ -1,0 +1,40 @@
+import { useEffect, useRef } from 'react'
+import type { LyricLine } from '../lib/lrc'
+
+interface LyricsPanelProps {
+  lyrics: LyricLine[]
+  activeLyric: number
+  onSeek: (seconds: number) => void
+}
+
+// Paroles synchronisées en grand, avec défilement automatique vers la ligne
+// active — cliquer une ligne saute à ce moment du titre (comme les paroles
+// intégrées de Spotify).
+export default function LyricsPanel({ lyrics, activeLyric, onSeek }: LyricsPanelProps) {
+  const lineRefs = useRef<(HTMLParagraphElement | null)[]>([])
+
+  useEffect(() => {
+    lineRefs.current[activeLyric]?.scrollIntoView({ block: 'center', behavior: 'smooth' })
+  }, [activeLyric])
+
+  if (lyrics.length === 0) {
+    return <p className="small-text">Pas de paroles disponibles pour ce titre.</p>
+  }
+
+  return (
+    <div className="lyrics-panel">
+      {lyrics.map((line, i) => (
+        <p
+          key={i}
+          ref={(el) => {
+            lineRefs.current[i] = el
+          }}
+          className={`lyrics-line${i === activeLyric ? ' active' : ''}`}
+          onClick={() => onSeek(line.time)}
+        >
+          {line.text || '♪'}
+        </p>
+      ))}
+    </div>
+  )
+}

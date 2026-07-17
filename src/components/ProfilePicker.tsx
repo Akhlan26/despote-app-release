@@ -1,0 +1,597 @@
+import { useEffect, useState } from 'react'
+import { ArrowLeft, ImagePlus, KeyRound, Lock, MoreVertical, Trash2, User, UserPlus, X } from 'lucide-react'
+
+interface ProfileSummary {
+  id: string
+  name: string
+  hasPin: boolean
+  createdAt: string
+  isLegacy: boolean
+  pictureVersion: number | null
+}
+
+interface ProfilePickerProps {
+  onActivated: (profile: { id: string; name: string }) => void
+}
+
+// 'pin' sert deux intentions : déverrouiller pour ACTIVER le profil, ou
+// déverrouiller pour le GÉRER (renommer, changer le code, supprimer).
+// Indispensable de bien distinguer les deux — sans "intent", n'importe qui
+// pourrait ouvrir le menu "..." d'un profil protégé et changer/retirer son
+// code ou le supprimer sans jamais prouver qu'il connaît le code actuel,
+// ce qui annulerait complètement la protection.
+type Screen =
+  | { name: 'grid' }
+  | { name: 'pin'; profile: ProfileSummary; intent: 'activate' | 'manage' }
+  | { name: 'create' }
+  // verifiedPin : le code tapé à l'écran précédent (null si le profil n'en a
+  // pas) — transmis tel quel aux actions sensibles (changer le code,
+  // supprimer) pour que le MAIN PROCESS le revérifie lui-même avant
+  // d'agir, cf. profileStore.ts::setProfilePin/deleteProfile. Ce n'est pas
+  // juste une formalité UI : window.despote.* est appelable directement
+  // (console DevTools...), donc c'est cette revérification côté main qui
+  // protège réellement, pas le simple fait d'être arrivé sur cet écran.
+  | { name: 'manage'; profile: ProfileSummary; verifiedPin: string | null }
+
+// Sélecteur affiché avant tout le reste de l'app (cf. AppRoot.tsx) : usage
+// partagé d'une même session Windows entre plusieurs personnes, chacune avec
+// sa propre bibliothèque, son propre compte Spotify, son propre chiffrement
+// (cf. CLAUDE.md et profiles/profileStore.ts côté main process). Jamais
+// d'auto-connexion silencieuse au dernier profil utilisé — juste mis en
+// avant (badge) pour aller plus vite, une sélection explicite reste requise
+// à chaque lancement.
+export default function ProfilePicker({ onActivated }: ProfilePickerProps) {
+  const [profiles, setProfiles] = useState<ProfileSummary[]>([])
+  const [lastActiveId, setLastActiveId] = useState<string | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [screen, setScreen] = useState<Screen>({ name: 'grid' })
+
+  function refresh(): Promise<ProfileSummary[]> {
+    return window.despote.listProfiles().then((list) => {
+      setProfiles(list)
+      return list
+    })
+  }
+
+  useEffect(() => {
+    Promise.all([refresh(), window.despote.getLastActiveProfile()]).then(([, lastId]) => {
+      setLastActiveId(lastId)
+      setLoading(false)
+    })
+  }, [])
+
+  // pin: null pour un profil sans code (activation directe) — pour un
+  // profil protégé, l'appel repasse quand même par ici avec le code tapé
+  // pour qu'il soit revérifié CÔTÉ MAIN PROCESS (cf. le commentaire de
+  // 'profiles:activate' dans main.ts) : ne jamais activer sur la seule foi
+  // qu'un écran de code a été traversé côté renderer.
+  async function activate(profileId: string, pin: string | null): Promise<{ ok: boolean; lockedForSeconds?: number }> {
+    const result = await window.despote.activateProfile(profileId, pin)
+    if (result.ok) {
+      onActivated({ id: result.id, name: result.name })
+      return { ok: true }
+    }
+    return { ok: false, lockedForSeconds: result.lockedForSeconds }
+  }
+
+  function handleSelect(profile: ProfileSummary) {
+    if (profile.hasPin) {
+      setScreen({ name: 'pin', profile, intent: 'activate' })
+    } else {
+      activate(profile.id, null)
+    }
+  }
+
+  // Même exigence de code que pour activer le profil : gérer (renommer,
+  // changer/retirer le code, supprimer) un profil protégé sans jamais avoir
+  // prouvé qu'on connaît son code actuel serait une porte dérobée évidente.
+  function handleManage(profile: ProfileSummary) {
+    if (profile.hasPin) {
+      setScreen({ name: 'pin', profile, intent: 'manage' })
+    } else {
+      setScreen({ name: 'manage', profile, verifiedPin: null })
+    }
+  }
+
+  if (loading) return <div className="profile-picker-overlay" />
+
+  return (
+    <div className="profile-picker-overlay">
+      <div className="profile-picker-card card">
+        {screen.name === 'grid' && (
+          <GridScreen
+            profiles={profiles}
+            lastActiveId={lastActiveId}
+            onSelect={handleSelect}
+            onCreate={() => setScreen({ name: 'create' })}
+            onManage={handleManage}
+          />
+        )}
+        {screen.name === 'pin' && (
+          <PinScreen
+            profile={screen.profile}
+            onBack={() => setScreen({ name: 'grid' })}
+            // Deux vérifications différentes selon l'intention : 'activate'
+            // passe par activate() (qui fait à la fois vérifier ET ouvrir le
+            // profil, cf. profiles:activate), 'manage' par un simple
+            // unlockProfile (vérifie sans rien activer, juste pour débloquer
+            // l'écran de gestion).
+            onSubmit={
+              screen.intent === 'activate'
+                ? (pin) => activate(screen.profile.id, pin)
+                : (pin) => window.despote.unlockProfile(screen.profile.id, pin)
+            }
+            onSuccess={(pin) => {
+              if (screen.intent === 'manage') setScreen({ name: 'manage', profile: screen.profile, verifiedPin: pin })
+              // 'activate' n'a rien de plus à faire ici : onActivated() a
+              // déjà été déclenché à l'intérieur de activate() ci-dessus.
+            }}
+          />
+        )}
+        {screen.name === 'create' && (
+          <CreateScreen
+            onBack={() => setScreen({ name: 'grid' })}
+            onCreated={(profile, pin) => activate(profile.id, pin)}
+          />
+        )}
+        {screen.name === 'manage' && (
+          <ManageScreen
+            profile={screen.profile}
+            verifiedPin={screen.verifiedPin}
+            onBack={() => setScreen({ name: 'grid' })}
+            onChanged={async () => {
+              const list = await refresh()
+              const updated = list.find((p) => p.id === screen.profile.id)
+              if (updated) setScreen({ name: 'manage', profile: updated, verifiedPin: screen.verifiedPin })
+            }}
+            // Distinct de onChanged : le code qu'on vient de prouver connaître
+            // change ICI (nouveau code, ou plus de code du tout) — sans ce
+            // callback dédié, une suppression tentée juste après un
+            // changement de code enverrait l'ANCIEN code au main process, qui
+            // le rejetterait à raison (cf. le commentaire de verifiedPin).
+            onPinChanged={async (newPin) => {
+              const list = await refresh()
+              const updated = list.find((p) => p.id === screen.profile.id)
+              if (updated) setScreen({ name: 'manage', profile: updated, verifiedPin: newPin })
+            }}
+            onDeleted={async () => {
+              await refresh()
+              setScreen({ name: 'grid' })
+            }}
+          />
+        )}
+      </div>
+    </div>
+  )
+}
+
+// pictureVersion vient du mtime du fichier (cf. son commentaire dans
+// profileStore.ts) : sert de cache-buster dans l'URL despote-media pour que
+// le renderer recharge bien l'image après un changement de photo, plutôt que
+// de continuer à servir l'ancienne depuis son cache.
+function ProfileAvatar({ id, name, pictureVersion }: { id: string; name: string; pictureVersion: number | null }) {
+  if (pictureVersion !== null) {
+    return (
+      <img
+        src={`despote-media://profile-picture/${id}?v=${pictureVersion}`}
+        alt=""
+        aria-hidden
+        className="profile-avatar profile-avatar-picture"
+      />
+    )
+  }
+  const initial = name.trim().charAt(0).toUpperCase() || '?'
+  return (
+    <div className="profile-avatar" aria-hidden>
+      {initial}
+    </div>
+  )
+}
+
+function GridScreen({
+  profiles,
+  lastActiveId,
+  onSelect,
+  onCreate,
+  onManage,
+}: {
+  profiles: ProfileSummary[]
+  lastActiveId: string | null
+  onSelect: (profile: ProfileSummary) => void
+  onCreate: () => void
+  onManage: (profile: ProfileSummary) => void
+}) {
+  return (
+    <>
+      <h2>Qui utilise Déspote Hi-Fi ?</h2>
+      <p className="small-text">Chaque profil a sa propre bibliothèque, son propre compte Spotify.</p>
+
+      <div className="profile-grid">
+        {profiles.map((p) => (
+          <div key={p.id} className="profile-tile-wrap">
+            <button className="profile-tile" onClick={() => onSelect(p)}>
+              <ProfileAvatar id={p.id} name={p.name} pictureVersion={p.pictureVersion} />
+              <span className="profile-tile-name">{p.name}</span>
+              {p.hasPin && (
+                <span className="small-text profile-tile-pin">
+                  <Lock size={12} /> Verrouillé
+                </span>
+              )}
+              {p.id === lastActiveId && <span className="small-text profile-tile-last">Dernier utilisé</span>}
+            </button>
+            <button className="profile-tile-menu-btn" onClick={() => onManage(p)} title="Gérer ce profil">
+              <MoreVertical size={14} />
+            </button>
+          </div>
+        ))}
+
+        <button className="profile-tile profile-tile-create" onClick={onCreate}>
+          <div className="profile-avatar profile-avatar-add" aria-hidden>
+            <UserPlus size={20} />
+          </div>
+          <span className="profile-tile-name">Nouveau profil</span>
+        </button>
+      </div>
+    </>
+  )
+}
+
+function PinScreen({
+  profile,
+  onBack,
+  onSubmit,
+  onSuccess,
+}: {
+  profile: ProfileSummary
+  onBack: () => void
+  // La vérification elle-même diffère selon ce qu'on compte faire du code
+  // (activer le profil vs. juste débloquer l'écran de gestion) — cf. les
+  // deux points d'appel dans ProfilePicker. PinScreen ne fait que collecter
+  // le code et afficher le résultat, il ne décide jamais lui-même de ce que
+  // "code correct" déclenche.
+  onSubmit: (pin: string) => Promise<{ ok: boolean; lockedForSeconds?: number }>
+  // Reçoit le code qui vient d'être vérifié (pas juste "ok") : nécessaire
+  // pour le transmettre plus loin comme preuve côté main process (cf. le
+  // commentaire de Screen['manage'].verifiedPin).
+  onSuccess: (pin: string) => void
+}) {
+  const [pin, setPin] = useState('')
+  const [error, setError] = useState<string | null>(null)
+  const [lockedForSeconds, setLockedForSeconds] = useState<number | null>(null)
+  const [checking, setChecking] = useState(false)
+
+  async function submit() {
+    setChecking(true)
+    setError(null)
+    try {
+      const result = await onSubmit(pin)
+      if (result.ok) {
+        onSuccess(pin)
+        return
+      }
+      if (result.lockedForSeconds) {
+        setLockedForSeconds(result.lockedForSeconds)
+        setError(`Trop d'essais — réessaie dans ${result.lockedForSeconds} secondes.`)
+      } else {
+        setError('Code incorrect.')
+      }
+      setPin('')
+    } finally {
+      setChecking(false)
+    }
+  }
+
+  return (
+    <>
+      <button className="profile-picker-back" onClick={onBack}>
+        <ArrowLeft size={14} /> Retour
+      </button>
+      <div className="profile-picker-centered">
+        <ProfileAvatar id={profile.id} name={profile.name} pictureVersion={profile.pictureVersion} />
+        <h2>{profile.name}</h2>
+        <p className="small-text">Ce profil est protégé par un code.</p>
+        <input
+          type="password"
+          inputMode="numeric"
+          placeholder="Code"
+          value={pin}
+          autoFocus
+          disabled={checking || lockedForSeconds !== null}
+          onChange={(e) => setPin(e.target.value)}
+          onKeyDown={(e) => e.key === 'Enter' && pin.length >= 4 && submit()}
+          style={{ textAlign: 'center', fontSize: '1.1rem', letterSpacing: '0.3em', width: '10em' }}
+        />
+        <button
+          className="btn-primary"
+          onClick={submit}
+          disabled={pin.length < 4 || checking || lockedForSeconds !== null}
+        >
+          Déverrouiller
+        </button>
+        {error && <p className="error-text">{error}</p>}
+      </div>
+    </>
+  )
+}
+
+function CreateScreen({
+  onBack,
+  onCreated,
+}: {
+  onBack: () => void
+  // Transmet aussi le code tout juste défini (null si aucun) : la première
+  // activation qui suit doit prouver ce code au main process comme
+  // n'importe quelle autre (cf. profiles:activate) — le profil vient d'être
+  // créé, mais "vient d'être créé" n'est pas une preuve de code.
+  onCreated: (profile: ProfileSummary, pin: string | null) => void
+}) {
+  const [name, setName] = useState('')
+  const [wantsPin, setWantsPin] = useState(false)
+  const [pin, setPin] = useState('')
+  const [pinConfirm, setPinConfirm] = useState('')
+  const [error, setError] = useState<string | null>(null)
+  const [creating, setCreating] = useState(false)
+
+  async function submit() {
+    setError(null)
+    if (!name.trim()) {
+      setError('Le nom ne peut pas être vide.')
+      return
+    }
+    if (wantsPin) {
+      if (pin.length < 4) {
+        setError('Le code doit faire au moins 4 caractères.')
+        return
+      }
+      if (pin !== pinConfirm) {
+        setError('Les deux codes ne correspondent pas.')
+        return
+      }
+    }
+
+    setCreating(true)
+    try {
+      const finalPin = wantsPin ? pin : null
+      const profile = await window.despote.createProfile(name, finalPin)
+      onCreated(profile, finalPin)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setCreating(false)
+    }
+  }
+
+  return (
+    <>
+      <button className="profile-picker-back" onClick={onBack}>
+        <ArrowLeft size={14} /> Retour
+      </button>
+      <h2>Nouveau profil</h2>
+      <p className="small-text">Nom affiché</p>
+      <input type="text" value={name} onChange={(e) => setName(e.target.value)} autoFocus style={{ width: '100%' }} />
+
+      <p className="small-text" style={{ marginTop: '1em' }}>
+        <label style={{ display: 'flex', alignItems: 'center', gap: '0.4em', cursor: 'pointer' }}>
+          <input type="checkbox" checked={wantsPin} onChange={(e) => setWantsPin(e.target.checked)} />
+          Protéger ce profil par un code (recommandé si d'autres personnes utilisent cet ordinateur)
+        </label>
+      </p>
+
+      {wantsPin && (
+        <>
+          <input
+            type="password"
+            inputMode="numeric"
+            placeholder="Code (4 caractères minimum)"
+            value={pin}
+            onChange={(e) => setPin(e.target.value)}
+            style={{ width: '100%', marginTop: '0.5em' }}
+          />
+          <input
+            type="password"
+            inputMode="numeric"
+            placeholder="Confirmer le code"
+            value={pinConfirm}
+            onChange={(e) => setPinConfirm(e.target.value)}
+            style={{ width: '100%', marginTop: '0.5em' }}
+          />
+        </>
+      )}
+
+      {error && <p className="error-text">{error}</p>}
+
+      <button className="btn-primary" onClick={submit} disabled={creating} style={{ marginTop: '1em' }}>
+        {creating ? 'Création...' : 'Créer et continuer'}
+      </button>
+    </>
+  )
+}
+
+function ManageScreen({
+  profile,
+  verifiedPin,
+  onBack,
+  onChanged,
+  onPinChanged,
+  onDeleted,
+}: {
+  profile: ProfileSummary
+  // Le code déjà prouvé pour atteindre cet écran (null si le profil n'en a
+  // pas) — transmis au main process comme preuve pour les actions
+  // sensibles, cf. le commentaire de Screen['manage'].verifiedPin.
+  verifiedPin: string | null
+  onBack: () => void
+  onChanged: () => void
+  onPinChanged: (newPin: string | null) => void
+  onDeleted: () => void
+}) {
+  const [name, setName] = useState(profile.name)
+  const [pin, setPin] = useState('')
+  const [pinConfirm, setPinConfirm] = useState('')
+  const [error, setError] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [deleteArmed, setDeleteArmed] = useState(false)
+
+  // updated: false == l'utilisateur a annulé le sélecteur de fichier système,
+  // pas une erreur — rien à afficher dans ce cas (même convention que
+  // handleChangePlaylistCover dans App.tsx).
+  async function pickPicture() {
+    setBusy(true)
+    setError(null)
+    try {
+      const result = await window.despote.setProfilePicture(profile.id, verifiedPin)
+      if (result.updated) onChanged()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function removePicture() {
+    setBusy(true)
+    setError(null)
+    try {
+      await window.despote.removeProfilePicture(profile.id, verifiedPin)
+      onChanged()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function saveName() {
+    if (!name.trim() || name.trim() === profile.name) return
+    setBusy(true)
+    setError(null)
+    try {
+      await window.despote.renameProfile(profile.id, verifiedPin, name)
+      onChanged()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function savePin() {
+    setError(null)
+    if (pin.length > 0) {
+      if (pin.length < 4) {
+        setError('Le code doit faire au moins 4 caractères.')
+        return
+      }
+      if (pin !== pinConfirm) {
+        setError('Les deux codes ne correspondent pas.')
+        return
+      }
+    }
+    setBusy(true)
+    try {
+      const newPin = pin.length > 0 ? pin : null
+      await window.despote.setProfilePin(profile.id, verifiedPin, newPin)
+      setPin('')
+      setPinConfirm('')
+      onPinChanged(newPin)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function confirmDelete() {
+    setBusy(true)
+    setError(null)
+    try {
+      await window.despote.deleteProfile(profile.id, verifiedPin)
+      onDeleted()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err))
+      setBusy(false)
+    }
+  }
+
+  return (
+    <>
+      <button className="profile-picker-back" onClick={onBack}>
+        <ArrowLeft size={14} /> Retour
+      </button>
+      <h2 style={{ display: 'flex', alignItems: 'center', gap: '0.5em' }}>
+        <User size={18} /> {profile.name}
+      </h2>
+
+      <div className="profile-manage-avatar-row">
+        <ProfileAvatar id={profile.id} name={profile.name} pictureVersion={profile.pictureVersion} />
+        <div className="profile-manage-avatar-actions">
+          <button onClick={pickPicture} disabled={busy}>
+            <ImagePlus size={14} /> {profile.pictureVersion !== null ? 'Changer la photo' : 'Ajouter une photo'}
+          </button>
+          {profile.pictureVersion !== null && (
+            <button onClick={removePicture} disabled={busy}>
+              <X size={14} /> Retirer la photo
+            </button>
+          )}
+        </div>
+      </div>
+
+      <p className="small-text">Renommer</p>
+      <div style={{ display: 'flex', gap: '0.5em' }}>
+        <input type="text" value={name} onChange={(e) => setName(e.target.value)} style={{ flex: 1 }} />
+        <button onClick={saveName} disabled={busy || !name.trim() || name.trim() === profile.name}>
+          Enregistrer
+        </button>
+      </div>
+
+      <p className="small-text" style={{ marginTop: '1em', display: 'flex', alignItems: 'center', gap: '0.4em' }}>
+        <KeyRound size={14} /> {profile.hasPin ? 'Changer le code' : 'Ajouter un code'}
+      </p>
+      <input
+        type="password"
+        inputMode="numeric"
+        placeholder={profile.hasPin ? 'Nouveau code (laisser vide pour retirer)' : 'Nouveau code'}
+        value={pin}
+        onChange={(e) => setPin(e.target.value)}
+        style={{ width: '100%' }}
+      />
+      <input
+        type="password"
+        inputMode="numeric"
+        placeholder="Confirmer"
+        value={pinConfirm}
+        onChange={(e) => setPinConfirm(e.target.value)}
+        disabled={pin.length === 0}
+        style={{ width: '100%', marginTop: '0.5em' }}
+      />
+      <button onClick={savePin} disabled={busy} style={{ marginTop: '0.5em' }}>
+        {pin.length === 0 && profile.hasPin ? 'Retirer le code' : 'Enregistrer le code'}
+      </button>
+
+      {error && <p className="error-text">{error}</p>}
+
+      {!profile.isLegacy && (
+        <div className="profile-manage-danger">
+          <p className="small-text">
+            Supprimer ce profil retire sa bibliothèque, sa connexion Spotify et son code — définitivement. Les
+            titres déjà téléchargés restent sur le disque.
+          </p>
+          {deleteArmed ? (
+            <div style={{ display: 'flex', gap: '0.5em' }}>
+              <button onClick={confirmDelete} disabled={busy} style={{ color: 'var(--danger)' }}>
+                <Trash2 size={14} /> Confirmer la suppression
+              </button>
+              <button onClick={() => setDeleteArmed(false)} disabled={busy}>
+                Annuler
+              </button>
+            </div>
+          ) : (
+            <button onClick={() => setDeleteArmed(true)}>
+              <Trash2 size={14} /> Supprimer ce profil
+            </button>
+          )}
+        </div>
+      )}
+    </>
+  )
+}

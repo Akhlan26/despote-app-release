@@ -1,7 +1,13 @@
 import fs from 'node:fs/promises'
+import path from 'node:path'
 import { parseFile } from 'music-metadata'
 import { getDb } from '../db/connection'
 import { LIKED_SONGS_ID } from '../download/playlistDownload'
+import { getProfileDataDir } from '../profiles/profileStore'
+import { getActiveProfile } from '../profiles/activeProfile'
+import { COVER_EXT_CONTENT_TYPE } from '../lib/imageContentType'
+import { isWithinRoot } from '../lib/pathGuard'
+import { getMusicRoot } from '../download/downloadManager'
 
 export interface LibraryTrack {
   id: number
@@ -122,12 +128,22 @@ export function getPlaylistTrackList(playlistId: number): LibraryTrack[] {
 // Le renderer ne lit jamais le fichier .lrc lui-même (pas d'accès fs côté
 // renderer, sandbox oblige) : le main process lit le texte et le renvoie tel
 // quel, le parsing du format LRC ([mm:ss.xx]texte) se fait côté UI.
+//
+// isWithinRoot(...) revalide que lyrics_path pointe bien dans musicRoot avant
+// de lire quoi que ce soit — cette fonction est un IPC directement appelable
+// par le renderer (window.despote.getLyrics), donc directement un lecteur de
+// fichier arbitraire si jamais lyrics_path pouvait un jour être influencé
+// autrement qu'en interne (trouvé lors de l'audit du 17/07/2026 ; non
+// exploitable aujourd'hui, aucun chemin connu ne permet ça, mais l'invariant
+// mérite d'être vérifié explicitement plutôt que supposé silencieusement —
+// même raisonnement que la validation déjà en place pour despote-media).
 export async function getLyrics(trackId: number): Promise<string | null> {
   const db = getDb()
   const row = db.prepare('SELECT lyrics_path AS lyricsPath FROM tracks WHERE id = ?').get(trackId) as
     | { lyricsPath: string | null }
     | undefined
   if (!row?.lyricsPath) return null
+  if (!(await isWithinRoot(row.lyricsPath, getMusicRoot()))) return null
 
   try {
     return await fs.readFile(row.lyricsPath, 'utf-8')
@@ -139,8 +155,115 @@ export async function getLyrics(trackId: number): Promise<string | null> {
 // spotDL embarque la jaquette directement dans les tags du fichier audio (pas
 // de fichier cover.jpg séparé) : on l'extrait à la demande plutôt qu'à
 // l'import, pour ne payer ce coût que pour le titre réellement affiché dans
-// le lecteur.
+// le lecteur. Même revalidation isWithinRoot que getLyrics ci-dessus et pour
+// la même raison.
 export async function getTrackCover(trackId: number): Promise<string | null> {
+  const db = getDb()
+  const row = db.prepare('SELECT file_path AS filePath FROM tracks WHERE id = ?').get(trackId) as
+    | { filePath: string | null }
+    | undefined
+  if (!row?.filePath) return null
+  if (!(await isWithinRoot(row.filePath, getMusicRoot()))) return null
+
+  try {
+    const metadata = await parseFile(row.filePath, { skipCovers: false })
+    const picture = metadata.common.picture?.[0]
+    if (!picture) return null
+    return `data:${picture.format};base64,${Buffer.from(picture.data).toString('base64')}`
+  } catch {
+    return null
+  }
+}
+
+// Cache disque des pochettes pour l'affichage EN LISTE (une vignette par
+// ligne, potentiellement des milliers). getTrackCover ci-dessus parse le
+// fichier audio ENTIER et renvoie un data-URL base64 : acceptable pour le seul
+// titre en cours, ruineux répété par ligne (parsing massif + base64 gardé en
+// mémoire JS). Ici on extrait UNE fois vers un petit fichier image dans le
+// cache de l'app, puis le protocole despote-media le sert directement au
+// <img loading="lazy"> — le navigateur ne réclame que les vignettes visibles
+// et gère lui-même leur mémoire.
+// Réexportée : réutilisée telle quelle par library/playlists.ts (pochettes
+// de playlist) et profiles/profileStore.ts (photos de profil) — définie dans
+// lib/imageContentType.ts (module sans dépendance) plutôt qu'ici pour éviter
+// un import circulaire avec profileStore.ts, qui est lui-même importé par ce
+// fichier (cf. getProfileDataDir ci-dessus).
+export { COVER_EXT_CONTENT_TYPE }
+
+// Supprime définitivement un titre de la bibliothèque, quel que soit
+// l'endroit d'où l'action est déclenchée ("Tous les titres", une playlist,
+// les titres likés) : contrairement à removeTrackFromPlaylist (playlists.ts),
+// qui ne retire qu'un lien playlist_tracks, ici le titre disparaît partout.
+// playlist_tracks et liked_tracks suivent via ON DELETE CASCADE (schéma
+// étape 1) : pas besoin de les nettoyer à la main.
+// Ligne SQL supprimée D'ABORD (même ordre que deletePlaylist) : si un rm
+// échoue ensuite (verrou fichier, antivirus...), le titre reste malgré tout
+// supprimé de la bibliothèque plutôt que de laisser une erreur fs bloquer
+// toute l'opération — au pire un fichier orphelin reste sur le disque.
+export async function deleteTrack(trackId: number): Promise<void> {
+  const db = getDb()
+  const row = db
+    .prepare('SELECT file_path AS filePath, lyrics_path AS lyricsPath, spotify_id AS spotifyId FROM tracks WHERE id = ?')
+    .get(trackId) as { filePath: string | null; lyricsPath: string | null; spotifyId: string | null } | undefined
+  if (!row) return
+
+  // Pas de FK entre download_queue et tracks (spotify_track_id est un TEXT
+  // libre, cf. schema.ts) : un job encore en attente pour ce titre ne serait
+  // jamais nettoyé tout seul sans cette suppression explicite.
+  if (row.spotifyId) {
+    db.prepare('DELETE FROM download_queue WHERE spotify_track_id = ?').run(row.spotifyId)
+  }
+
+  db.prepare('DELETE FROM tracks WHERE id = ?').run(trackId)
+
+  // isWithinRoot(...) avant le rm : même raisonnement que getLyrics/
+  // getTrackCover ci-dessus, mais pour une suppression plutôt qu'une
+  // lecture (trouvé lors du même audit du 17/07/2026) — non exploitable
+  // aujourd'hui, mais évite qu'un futur bug faisant pointer file_path hors
+  // musicRoot ne transforme ce nettoyage en suppression de fichier arbitraire.
+  if (row.filePath && (await isWithinRoot(row.filePath, getMusicRoot()))) await fs.rm(row.filePath, { force: true })
+  if (row.lyricsPath && (await isWithinRoot(row.lyricsPath, getMusicRoot())))
+    await fs.rm(row.lyricsPath, { force: true })
+
+  for (const ext of Object.keys(COVER_EXT_CONTENT_TYPE)) {
+    await fs.rm(path.join(coverCacheDir(), `${trackId}${ext}`), { force: true })
+  }
+}
+
+// Dans le dossier de DONNÉES du profil actif (pas userData/ directement,
+// sauf pour le profil legacy où c'est la même chose) : les ids de titres
+// repartent de 1 dans chaque base de profil, un cache partagé entre profils
+// ferait se collisionner/écraser les vignettes de titres différents portant
+// le même id (cf. le commentaire de getProfileDataDir).
+function coverCacheDir(): string {
+  return path.join(getProfileDataDir(getActiveProfile().id), 'cover-cache')
+}
+
+function extForFormat(format: string): string {
+  if (format.includes('png')) return '.png'
+  if (format.includes('webp')) return '.webp'
+  if (format.includes('gif')) return '.gif'
+  return '.jpg'
+}
+
+export async function getTrackCoverFile(
+  trackId: number,
+): Promise<{ path: string; contentType: string } | null> {
+  const dir = coverCacheDir()
+
+  // Cache hit : les pochettes ne changent pas une fois le titre téléchargé, on
+  // se contente de la clé trackId (au pire une pochette obsolète après un
+  // retéléchargement — cas rare, sans gravité pour un usage personnel).
+  for (const [ext, contentType] of Object.entries(COVER_EXT_CONTENT_TYPE)) {
+    const candidate = path.join(dir, `${trackId}${ext}`)
+    try {
+      await fs.access(candidate)
+      return { path: candidate, contentType }
+    } catch {
+      // pas ce format en cache, on essaie le suivant
+    }
+  }
+
   const db = getDb()
   const row = db.prepare('SELECT file_path AS filePath FROM tracks WHERE id = ?').get(trackId) as
     | { filePath: string | null }
@@ -151,7 +274,12 @@ export async function getTrackCover(trackId: number): Promise<string | null> {
     const metadata = await parseFile(row.filePath, { skipCovers: false })
     const picture = metadata.common.picture?.[0]
     if (!picture) return null
-    return `data:${picture.format};base64,${Buffer.from(picture.data).toString('base64')}`
+
+    const ext = extForFormat(picture.format)
+    await fs.mkdir(dir, { recursive: true })
+    const outPath = path.join(dir, `${trackId}${ext}`)
+    await fs.writeFile(outPath, Buffer.from(picture.data))
+    return { path: outPath, contentType: COVER_EXT_CONTENT_TYPE[ext] }
   } catch {
     return null
   }

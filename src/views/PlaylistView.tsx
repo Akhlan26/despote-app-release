@@ -1,0 +1,242 @@
+import { useEffect, useState } from 'react'
+import { CheckCircle2, Download, ImageOff, ImagePlus, Pause, Pencil, Trash2, XCircle } from 'lucide-react'
+import { ProgressBar, Spinner } from '../components/Indicators'
+import PlaylistCover from '../components/PlaylistCover'
+import TrackTable from '../components/TrackTable'
+import type { LibraryTrack, PlaylistInfo } from '../lib/types'
+
+interface PlaylistProgressInfo {
+  title: string
+  artist: string
+  status: 'copied' | 'failed'
+  error?: string
+  remaining: number
+}
+
+interface FailedTrack {
+  title: string
+  artist: string
+  error: string
+}
+
+interface PlaylistViewProps {
+  playlistInfo: PlaylistInfo
+  // false pour "Titres likés" (id 0) : pas une vraie playlist en base, donc
+  // ni renommable ni supprimable — seul le téléchargement s'applique.
+  canManage: boolean
+  tracks: LibraryTrack[]
+  currentTrackId: number | null
+  playlists: PlaylistInfo[]
+  onPlay: (trackId: number) => void
+  onAddToQueue: (track: LibraryTrack) => void
+  onAddToPlaylist: (playlistId: number, trackId: number) => void
+  onRemoveFromPlaylist?: (trackId: number) => void
+  onDownloadTrack: (trackId: number) => void
+  onDeleteTrack: (trackId: number) => void
+
+  isDownloading: boolean
+  downloadingNow: { title: string; artist: string }[]
+  progress?: PlaylistProgressInfo
+  errorMessage?: string
+  failures: FailedTrack[]
+  onDownload: () => void
+  onPause: () => void
+
+  isRenaming: boolean
+  renameValue: string
+  onRenameValueChange: (v: string) => void
+  onStartRename: () => void
+  onConfirmRename: () => void
+  onCancelRename: () => void
+  onDelete: () => void
+
+  onChangeCover: () => void
+  onRemoveCover: () => void
+}
+
+// Vue d'une playlist ouverte (ou des titres likés) : header avec nom/actions
+// + suivi du téléchargement + liste des titres. Toutes les actions qui
+// vivaient auparavant dans Réglages ("Playlists — dossiers dédiés" et une
+// partie de "Playlists locales") sont ici, au plus près de la playlist
+// réellement affichée — plus besoin de sélectionner la playlist dans un menu
+// déroulant séparé, App.tsx connaît déjà celle qu'on regarde (viewPlaylistId).
+export default function PlaylistView({
+  playlistInfo,
+  canManage,
+  tracks,
+  currentTrackId,
+  playlists,
+  onPlay,
+  onAddToQueue,
+  onAddToPlaylist,
+  onRemoveFromPlaylist,
+  onDownloadTrack,
+  onDeleteTrack,
+  isDownloading,
+  downloadingNow,
+  progress,
+  errorMessage,
+  failures,
+  onDownload,
+  onPause,
+  isRenaming,
+  renameValue,
+  onRenameValueChange,
+  onStartRename,
+  onConfirmRename,
+  onCancelRename,
+  onDelete,
+  onChangeCover,
+  onRemoveCover,
+}: PlaylistViewProps) {
+  // Échantillon pour la mosaïque de repli (PlaylistCover), propre à cette vue
+  // — inutile de le demander si une pochette personnalisée est déjà définie
+  // (elle prime de toute façon). Une seule playlist ici, contrairement à
+  // PlaylistsGrid : pas besoin du dédoublonnage par lot fait là-bas.
+  const [coverTrackIds, setCoverTrackIds] = useState<number[]>([])
+  useEffect(() => {
+    if (playlistInfo.coverVersion !== null) return
+    let cancelled = false
+    window.despote.getPlaylistCoverTrackIds(playlistInfo.id).then((ids) => {
+      if (!cancelled) setCoverTrackIds(ids)
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [playlistInfo.id, playlistInfo.coverVersion])
+
+  // Reflète l'état persisté (downloadedCount/trackCount) par défaut — pas
+  // seulement la progression de la session en cours (`progress.remaining`
+  // n'existe qu'une fois qu'un téléchargement a réellement tourné depuis
+  // l'ouverture de l'app) : sans ce repli, la barre affichait 0% pour une
+  // playlist déjà entièrement téléchargée lors d'une session précédente.
+  const percent =
+    playlistInfo.trackCount > 0
+      ? progress
+        ? (100 * (playlistInfo.trackCount - progress.remaining)) / playlistInfo.trackCount
+        : (100 * playlistInfo.downloadedCount) / playlistInfo.trackCount
+      : 0
+
+  return (
+    <>
+      <div className="playlist-view-header">
+        {canManage && (
+          <div className="playlist-view-cover">
+            <PlaylistCover playlistId={playlistInfo.id} coverVersion={playlistInfo.coverVersion} trackIds={coverTrackIds} />
+          </div>
+        )}
+
+        <div style={{ flex: 1, minWidth: 0 }}>
+          {isRenaming ? (
+            <div style={{ display: 'flex', gap: '0.4em', alignItems: 'center' }}>
+              <input
+                type="text"
+                value={renameValue}
+                onChange={(e) => onRenameValueChange(e.target.value)}
+                onKeyDown={(e) => e.key === 'Enter' && onConfirmRename()}
+                autoFocus
+              />
+              <button onClick={onConfirmRename}>OK</button>
+              <button onClick={onCancelRename}>Annuler</button>
+            </div>
+          ) : (
+            <h2 style={{ display: 'flex', alignItems: 'center', gap: '0.4em' }}>
+              {playlistInfo.name}
+              {canManage && (
+                <button onClick={onStartRename} title="Renommer">
+                  <Pencil size={14} />
+                </button>
+              )}
+            </h2>
+          )}
+          <p className="small-text">
+            {tracks.length} titre{tracks.length > 1 ? 's' : ''}
+          </p>
+          {canManage && (
+            <div className="playlist-view-cover-actions">
+              <button onClick={onChangeCover}>
+                <ImagePlus size={14} /> Changer la pochette
+              </button>
+              {playlistInfo.coverVersion !== null && (
+                <button onClick={onRemoveCover}>
+                  <ImageOff size={14} /> Retirer la pochette
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+
+        <div className="playlist-view-actions">
+          {isDownloading ? (
+            <button onClick={onPause}>
+              <Pause size={16} /> Mettre en pause
+            </button>
+          ) : (
+            <button className="btn-primary" onClick={onDownload}>
+              <Download size={16} /> Télécharger
+            </button>
+          )}
+          {canManage && (
+            <button onClick={onDelete} title="Supprimer la playlist">
+              <Trash2 size={16} />
+            </button>
+          )}
+        </div>
+      </div>
+
+      {playlistInfo.trackCount > 0 && <ProgressBar percent={percent} />}
+
+      {errorMessage && (
+        <p className="error-text">
+          Le téléchargement s'est arrêté à cause d'une erreur inattendue : {errorMessage}
+        </p>
+      )}
+
+      {downloadingNow.map((t, i) => (
+        <p key={i} className="small-text" style={{ margin: '0.3em 0' }}>
+          <Spinner />
+          {t.artist} — {t.title}
+        </p>
+      ))}
+
+      {progress && (
+        <p className="small-text" style={{ display: 'flex', alignItems: 'center', gap: '0.4em' }}>
+          {progress.status === 'copied' ? (
+            <>
+              <CheckCircle2 size={14} /> {progress.artist} — {progress.title}
+            </>
+          ) : (
+            <>
+              <XCircle size={14} /> {progress.artist} — {progress.title} ({progress.error})
+            </>
+          )}
+        </p>
+      )}
+
+      {failures.length > 0 && (
+        <>
+          <button onClick={onDownload}>Réessayer les échecs ({failures.length})</button>
+          <div className="scroll-box" style={{ marginTop: '0.4em', marginBottom: '1rem' }}>
+            {failures.map((f, i) => (
+              <div key={i}>
+                {f.artist} — {f.title} : {f.error}
+              </div>
+            ))}
+          </div>
+        </>
+      )}
+
+      <TrackTable
+        tracks={tracks}
+        currentTrackId={currentTrackId}
+        playlists={playlists}
+        onPlay={onPlay}
+        onAddToQueue={onAddToQueue}
+        onAddToPlaylist={onAddToPlaylist}
+        onRemoveFromPlaylist={onRemoveFromPlaylist}
+        onDownloadTrack={onDownloadTrack}
+        onDeleteTrack={onDeleteTrack}
+      />
+    </>
+  )
+}

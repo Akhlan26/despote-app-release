@@ -1,0 +1,223 @@
+import { useEffect, useState } from 'react'
+import { Spinner } from './Indicators'
+
+interface OnboardingWizardProps {
+  onComplete: () => void
+  // Absent lors du premier lancement (wizard bloquant, pas d'échappatoire
+  // tant qu'aucun Client ID n'est configuré) — présent quand rouvert depuis
+  // Réglages ("Modifier ma clé Spotify"), où annuler doit ramener à l'app.
+  onCancel?: () => void
+}
+
+type Screen = 1 | 2 | 3 | 4 | 5
+
+export default function OnboardingWizard({ onComplete, onCancel }: OnboardingWizardProps) {
+  const [screen, setScreen] = useState<Screen>(1)
+  const [redirectUri, setRedirectUri] = useState('')
+  const [copied, setCopied] = useState(false)
+
+  const [clientIdInput, setClientIdInput] = useState('')
+  const [validating, setValidating] = useState(false)
+  const [validated, setValidated] = useState(false)
+  const [validationError, setValidationError] = useState<string | null>(null)
+
+  const [connecting, setConnecting] = useState(false)
+  const [connectError, setConnectError] = useState<string | null>(null)
+
+  useEffect(() => {
+    window.despote.getRedirectUri().then(setRedirectUri)
+    // Préremplit avec la valeur déjà en base (cas "Modifier ma clé Spotify") :
+    // évite qu'un ami qui a déjà un Client ID configuré voie un champ vide et
+    // croie devoir en recréer un.
+    window.despote.getSpotifyClientId().then(({ clientId }) => {
+      if (clientId) setClientIdInput(clientId)
+    })
+  }, [])
+
+  async function handleCopyRedirectUri() {
+    await navigator.clipboard.writeText(redirectUri)
+    setCopied(true)
+    setTimeout(() => setCopied(false), 2000)
+  }
+
+  async function handleValidate() {
+    setValidating(true)
+    setValidationError(null)
+    try {
+      const result = await window.despote.validateClientId(clientIdInput)
+      if (result.valid) {
+        setValidated(true)
+      } else {
+        setValidated(false)
+        setValidationError(result.message ?? 'Client ID invalide.')
+      }
+    } finally {
+      setValidating(false)
+    }
+  }
+
+  // Modifier le Client ID invalide une validation précédente : sans ça, on
+  // pourrait passer à l'écran 5 avec un champ modifié après coup mais jamais
+  // revalidé.
+  function handleClientIdChange(value: string) {
+    setClientIdInput(value)
+    setValidated(false)
+    setValidationError(null)
+  }
+
+  async function handleConnect() {
+    setConnecting(true)
+    setConnectError(null)
+    try {
+      await window.despote.setSpotifyClientId(clientIdInput)
+      await window.despote.authLogin()
+      onComplete()
+    } catch (err) {
+      setConnectError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setConnecting(false)
+    }
+  }
+
+  return (
+    <div className="onboarding-overlay">
+      <div className="onboarding-card card">
+        {onCancel && (
+          <button className="onboarding-cancel" onClick={onCancel}>
+            Annuler
+          </button>
+        )}
+
+        {screen === 1 && (
+          <>
+            {/* SCREENSHOT: écran de bienvenue */}
+            <h2>Bienvenue dans Déspote Hi-Fi</h2>
+            <p>
+              Avant de commencer, l'app a besoin de se connecter à votre compte Spotify. Pour des
+              raisons de sécurité, chaque personne qui utilise Déspote Hi-Fi doit créer sa propre
+              clé d'accès Spotify — ça ne prend que quelques minutes et vous ne le referez plus
+              jamais.
+            </p>
+            <button className="btn-primary" onClick={() => setScreen(2)}>
+              Commencer
+            </button>
+          </>
+        )}
+
+        {screen === 2 && (
+          <>
+            {/* SCREENSHOT: dashboard Spotify Developer, bouton "Create app" */}
+            <h2>Créez votre clé d'accès</h2>
+            <ol className="onboarding-steps">
+              <li>Cliquez sur le bouton ci-dessous pour ouvrir le site des développeurs Spotify.</li>
+              <li>Connectez-vous avec votre compte Spotify habituel.</li>
+              <li>Cliquez sur « Create app ».</li>
+              <li>Donnez-lui n'importe quel nom, par exemple « Ma bibliothèque ».</li>
+              <li>Une description : n'importe laquelle convient.</li>
+              <li>Cochez la case « Web API ».</li>
+              <li>Ne fermez pas cette fenêtre : l'adresse à coller est à l'écran suivant.</li>
+            </ol>
+            <button onClick={() => window.despote.openSpotifyDashboard()}>Ouvrir le site Spotify</button>{' '}
+            <button className="btn-primary" onClick={() => setScreen(3)}>
+              Suivant
+            </button>
+            <p className="small-text">
+              <button className="onboarding-back" onClick={() => setScreen(1)}>
+                Retour
+              </button>
+            </p>
+          </>
+        )}
+
+        {screen === 3 && (
+          <>
+            {/* SCREENSHOT: champ "Redirect URI" dans le formulaire Spotify */}
+            <h2>Collez cette adresse dans Spotify</h2>
+            <p>
+              Dans le formulaire Spotify, trouvez le champ « Redirect URI ». Copiez l'adresse
+              ci-dessous, collez-la dans ce champ, cliquez sur « Add », puis enregistrez (Save).
+            </p>
+            <input type="text" value={redirectUri} readOnly style={{ width: '100%' }} />
+            <p>
+              <button onClick={handleCopyRedirectUri}>{copied ? 'Copié !' : 'Copier'}</button>{' '}
+              <button className="btn-primary" onClick={() => setScreen(4)}>
+                Suivant
+              </button>
+            </p>
+            <p className="small-text">
+              <button className="onboarding-back" onClick={() => setScreen(2)}>
+                Retour
+              </button>
+            </p>
+          </>
+        )}
+
+        {screen === 4 && (
+          <>
+            {/* SCREENSHOT: page Settings de l'app Spotify, Client ID visible en haut */}
+            <h2>Récupérez votre Client ID</h2>
+            <p>
+              Une fois votre app créée et enregistrée, ouvrez ses paramètres (Settings). Le
+              « Client ID » s'affiche en haut de la page. Copiez-le et collez-le ici.
+            </p>
+            <input
+              type="text"
+              value={clientIdInput}
+              onChange={(e) => handleClientIdChange(e.target.value)}
+              placeholder="Collez votre Client ID ici"
+              style={{ width: '100%' }}
+            />
+            <p>
+              <button onClick={handleValidate} disabled={validating || clientIdInput.trim().length === 0}>
+                {validating ? (
+                  <>
+                    <Spinner />
+                    Validation...
+                  </>
+                ) : (
+                  'Valider'
+                )}
+              </button>{' '}
+              <button className="btn-primary" onClick={() => setScreen(5)} disabled={!validated}>
+                Suivant
+              </button>
+            </p>
+            {validationError && <p className="error-text">{validationError}</p>}
+            {validated && <p className="small-text">Client ID valide.</p>}
+            <p className="small-text">
+              <button className="onboarding-back" onClick={() => setScreen(3)}>
+                Retour
+              </button>
+            </p>
+          </>
+        )}
+
+        {screen === 5 && (
+          <>
+            <h2>Tout est prêt</h2>
+            <p>
+              Cliquez sur le bouton ci-dessous pour vous connecter à Spotify et commencer à
+              importer votre bibliothèque.
+            </p>
+            <button className="btn-primary" onClick={handleConnect} disabled={!validated || connecting}>
+              {connecting ? (
+                <>
+                  <Spinner />
+                  Connexion en cours (voir le navigateur)...
+                </>
+              ) : (
+                'Se connecter à Spotify'
+              )}
+            </button>
+            {connectError && <p className="error-text">Erreur : {connectError}</p>}
+            <p className="small-text">
+              <button className="onboarding-back" onClick={() => setScreen(4)} disabled={connecting}>
+                Retour
+              </button>
+            </p>
+          </>
+        )}
+      </div>
+    </div>
+  )
+}

@@ -56,6 +56,7 @@ export function applySchema(db: Database.Database): void {
       track_id INTEGER PRIMARY KEY REFERENCES tracks(id) ON DELETE CASCADE,
       added_at TEXT NOT NULL
     );
+    CREATE INDEX IF NOT EXISTS idx_liked_tracks_added_at ON liked_tracks(added_at);
 
     -- Le refresh token est déjà protégé par le chiffrement SQLCipher de
     -- l'ensemble du fichier .db (au repos) : pas besoin d'un second chiffrement
@@ -77,5 +78,40 @@ export function applySchema(db: Database.Database): void {
       last_error TEXT,
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
+
+    -- État d'UI à faire traverser les redémarrages de l'app (reprise de la
+    -- dernière lecture) : clé/valeur générique plutôt que des colonnes dédiées,
+    -- pour ne pas avoir à retoucher le schéma à chaque nouvel élément d'état
+    -- persisté (position de lecture, file, contexte, aléatoire...).
+    CREATE TABLE IF NOT EXISTS app_state (
+      key TEXT PRIMARY KEY,
+      value TEXT NOT NULL
+    );
   `)
+
+  // Cache du détail complet Spotify (disc_number, ISRC, pochette, date de
+  // sortie...) nécessaire à spotdlRunner.ts pour construire le fichier
+  // .spotdl. Rempli au premier appel réussi à fetchFullTrack et jamais
+  // invalidé ensuite : ces métadonnées ne changent pas pour un titre déjà
+  // sorti, donc plus jamais besoin de rappeler l'API Spotify pour ce titre
+  // après la première fois (y compris lors des tentatives suivantes en cas
+  // d'échec du téléchargement audio lui-même).
+  // Vérifié en JS plutôt que via `ALTER TABLE ... ADD COLUMN IF NOT EXISTS` :
+  // cette syntaxe (SQLite ≥ 3.35) n'est pas supportée par la build SQLite de
+  // better-sqlite3-multiple-ciphers utilisée ici malgré `sqlite_version()`
+  // annonçant 3.53.2 — vérifié en pratique (`SqliteError: near "EXISTS"`).
+  const trackColumns = db.prepare('PRAGMA table_info(tracks)').all() as { name: string }[]
+  if (!trackColumns.some((c) => c.name === 'spotify_metadata_json')) {
+    db.exec('ALTER TABLE tracks ADD COLUMN spotify_metadata_json TEXT')
+  }
+
+  // Pochette personnalisée importée par l'utilisateur (PlaylistsGrid /
+  // PlaylistView) : chemin vers un fichier copié dans userData/playlist-covers
+  // (jamais le chemin d'origine choisi dans le sélecteur système, cf.
+  // library/playlists.ts::setPlaylistCoverFromFile). NULL = pas de pochette
+  // personnalisée, la mosaïque automatique (PlaylistCover.tsx) prend le relais.
+  const playlistColumns = db.prepare('PRAGMA table_info(playlists)').all() as { name: string }[]
+  if (!playlistColumns.some((c) => c.name === 'cover_path')) {
+    db.exec('ALTER TABLE playlists ADD COLUMN cover_path TEXT')
+  }
 }

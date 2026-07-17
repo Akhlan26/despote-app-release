@@ -14,4 +14,8 @@ export interface PlaylistInfo {
   name: string
   trackCount: number
   downloadedCount: number
+  // mtime du fichier de pochette personnalisée (null si aucune, cf.
+  // getPlaylistCoverVersion côté main process) — sert de cache-buster pour
+  // l'URL despote-media://playlist-cover/<id>?v=..., pas juste un indicateur.
+  coverVersion: number | null
 }

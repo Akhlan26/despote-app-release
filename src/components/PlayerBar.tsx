@@ -1,6 +1,19 @@
-import { useEffect, useRef, useState } from 'react'
+import { useState, type CSSProperties } from 'react'
+import {
+  Maximize2,
+  Mic2,
+  Minimize2,
+  Pause,
+  Play,
+  Shuffle,
+  SkipBack,
+  SkipForward,
+  Volume1,
+  Volume2,
+  VolumeX,
+} from 'lucide-react'
 import { formatDuration } from '../lib/format'
-import { parseLrc, activeLyricIndex, type LyricLine } from '../lib/lrc'
+import type { usePlayback } from '../hooks/usePlayback'
 
 interface PlayableTrack {
   id: number
@@ -11,108 +24,90 @@ interface PlayableTrack {
 }
 
 interface PlayerBarProps {
-  tracks: PlayableTrack[]
-  currentTrackId: number | null
-  onSelectTrack: (trackId: number) => void
-  // "Suivant" (bouton ⏭ ou fin de lecture) dépend de la file d'attente (étape
-  // 7), gérée par App.tsx — le lecteur ne sait pas si une file existe, il
-  // délègue entièrement cette décision plutôt que de dupliquer la logique.
+  currentTrack: PlayableTrack | null
+  playback: ReturnType<typeof usePlayback>
+  hasNext: boolean
+  hasPrevious: boolean
   onNext: () => void
+  onPrevious: () => void
+  shuffle: boolean
+  onToggleShuffle: () => void
+  // Vue "En cours de lecture" actuellement affichée : quand elle l'est, la
+  // grande jaquette de NowPlayingView porte déjà le nom de transition partagé
+  // — celle-ci doit s'en délester pour éviter le conflit "même nom porté par
+  // deux éléments à la fois", cf. cover-art plus bas.
+  expanded: boolean
+  onExpand: () => void
 }
 
-// file:// est explicitement autorisé par la CSP (media-src 'self' file:,
-// posée dès l'étape 0) : le renderer peut lire l'audio local directement,
-// sans passer par IPC ni charger le fichier en mémoire côté main process.
-function toFileUrl(path: string): string {
-  const normalized = path.replace(/\\/g, '/')
-  return `file://${normalized.startsWith('/') ? '' : '/'}${encodeURI(normalized)}`
+// Icône de volume qui reflète le niveau réel plutôt qu'une seule icône fixe
+// — petit détail, mais c'est exactement le genre de chose qui fait qu'un
+// lecteur a l'air soigné plutôt qu'assemblé au minimum.
+function VolumeIcon({ volume }: { volume: number }) {
+  if (volume === 0) return <VolumeX size={16} className="small-text" />
+  if (volume < 0.5) return <Volume1 size={16} className="small-text" />
+  return <Volume2 size={16} className="small-text" />
 }
 
-export default function PlayerBar({ tracks, currentTrackId, onSelectTrack, onNext }: PlayerBarProps) {
-  const audioRef = useRef<HTMLAudioElement>(null)
-  const [isPlaying, setIsPlaying] = useState(false)
-  const [currentTime, setCurrentTime] = useState(0)
-  const [duration, setDuration] = useState(0)
-  const [volume, setVolume] = useState(0.8)
-  const [cover, setCover] = useState<string | null>(null)
-  const [lyrics, setLyrics] = useState<LyricLine[]>([])
+export default function PlayerBar({
+  currentTrack,
+  playback,
+  hasNext,
+  hasPrevious,
+  onNext,
+  onPrevious,
+  shuffle,
+  onToggleShuffle,
+  expanded,
+  onExpand,
+}: PlayerBarProps) {
   const [showLyrics, setShowLyrics] = useState(false)
+  const { isPlaying, currentTime, duration, volume, cover, lyrics, activeLyric, togglePlay, seek, setVolume } =
+    playback
 
-  const currentTrack = tracks.find((t) => t.id === currentTrackId) ?? null
-
-  // Changement de titre : charge la nouvelle source, jaquette et paroles.
-  // Un titre non téléchargé (filePath null) ne peut pas être lu — on ne
-  // tente même pas de charger l'élément audio.
-  useEffect(() => {
-    setCover(null)
-    setLyrics([])
-    setCurrentTime(0)
-
-    if (!currentTrack?.filePath) {
-      audioRef.current?.pause()
-      return
-    }
-
-    window.despote.getTrackCover(currentTrack.id).then(setCover)
-    window.despote.getLyrics(currentTrack.id).then((raw) => setLyrics(raw ? parseLrc(raw) : []))
-
-    const audio = audioRef.current
-    if (audio) {
-      audio.src = toFileUrl(currentTrack.filePath)
-      audio.play().then(() => setIsPlaying(true)).catch(() => setIsPlaying(false))
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [currentTrackId])
-
-  useEffect(() => {
-    if (audioRef.current) audioRef.current.volume = volume
-  }, [volume])
-
-  function togglePlay() {
-    const audio = audioRef.current
-    if (!audio || !currentTrack?.filePath) return
-    if (isPlaying) {
-      audio.pause()
-      setIsPlaying(false)
-    } else {
-      audio.play().then(() => setIsPlaying(true))
-    }
-  }
-
-  // "Précédent" reste une navigation simple dans la liste affichée — revenir
-  // en arrière ne doit pas consommer la file d'attente (qui n'avance que
-  // vers l'avant).
-  function playPrevious() {
-    const downloaded = tracks.filter((t) => t.filePath)
-    const pos = downloaded.findIndex((t) => t.id === currentTrackId)
-    if (pos <= 0) return
-    onSelectTrack(downloaded[pos - 1].id)
-  }
-
-  function handleSeek(value: number) {
-    if (audioRef.current) audioRef.current.currentTime = value
-    setCurrentTime(value)
-  }
-
-  const activeLyric = activeLyricIndex(lyrics, currentTime)
+  // Remplit la piste du curseur jusqu'à la position actuelle (cf.
+  // input[type=range] dans index.css) : une propriété CSS custom plutôt
+  // qu'un second élément superposé, mise à jour sur le même style déjà
+  // ré-écrit à chaque tick (value={currentTime}) — n'ajoute aucun
+  // rafraîchissement supplémentaire à un composant qui se re-rend déjà
+  // ~4×/seconde pendant la lecture.
+  const seekStyle = {
+    flex: 1,
+    '--range-progress': `${duration > 0 ? (currentTime / duration) * 100 : 0}%`,
+  } as CSSProperties
+  const volumeStyle = { width: 80, '--range-progress': `${volume * 100}%` } as CSSProperties
 
   return (
     <div style={{ position: 'relative', display: 'flex', alignItems: 'center', gap: '1rem' }}>
-      <audio
-        ref={audioRef}
-        onTimeUpdate={(e) => setCurrentTime(e.currentTarget.currentTime)}
-        onLoadedMetadata={(e) => setDuration(e.currentTarget.duration)}
-        onEnded={onNext}
-        onPlay={() => setIsPlaying(true)}
-        onPause={() => setIsPlaying(false)}
-      />
-
-      <div style={{ display: 'flex', alignItems: 'center', gap: '0.6em', width: 220, flexShrink: 0 }}>
-        {cover ? (
-          <img src={cover} alt="" style={{ width: 48, height: 48, borderRadius: 4, objectFit: 'cover' }} />
-        ) : (
-          <div style={{ width: 48, height: 48, borderRadius: 4, background: 'var(--bg-hover)', flexShrink: 0 }} />
-        )}
+      <button
+        onClick={onExpand}
+        disabled={!currentTrack}
+        title={expanded ? 'Réduire' : 'Agrandir'}
+        className="player-bar-now-playing"
+      >
+        <div className="player-bar-cover-wrap">
+          {cover ? (
+            <img
+              src={cover}
+              alt=""
+              className="cover-art"
+              style={{ width: 48, height: 48, viewTransitionName: expanded ? undefined : 'now-playing-cover' }}
+            />
+          ) : (
+            <div
+              className="cover-art"
+              style={{ width: 48, height: 48, viewTransitionName: expanded ? undefined : 'now-playing-cover' }}
+            />
+          )}
+          {isPlaying && (
+            <span className="player-bar-eq" aria-hidden>
+              <i /><i /><i />
+            </span>
+          )}
+          <span className="player-bar-cover-overlay" aria-hidden>
+            {expanded ? <Minimize2 size={16} /> : <Maximize2 size={16} />}
+          </span>
+        </div>
         <div style={{ minWidth: 0 }}>
           {currentTrack ? (
             <>
@@ -125,22 +120,36 @@ export default function PlayerBar({ tracks, currentTrackId, onSelectTrack, onNex
             </>
           ) : (
             <p className="small-text" style={{ margin: 0 }}>
-              Aucun titre — clique ▶ dans la bibliothèque
+              Aucun titre — clique lire dans la bibliothèque
             </p>
           )}
         </div>
-      </div>
+      </button>
 
       <div style={{ flex: 1, minWidth: 0 }}>
-        <div style={{ textAlign: 'center' }}>
-          <button onClick={playPrevious} title="Précédent">
-            ⏮
-          </button>{' '}
-          <button onClick={togglePlay} disabled={!currentTrack?.filePath} title="Lecture/Pause">
-            {isPlaying ? '⏸' : '▶'}
-          </button>{' '}
-          <button onClick={onNext} title="Suivant">
-            ⏭
+        <div className="player-bar-transport">
+          <button
+            className="player-bar-icon-btn"
+            onClick={onToggleShuffle}
+            title="Lecture aléatoire"
+            aria-pressed={shuffle}
+            style={{ color: shuffle ? 'var(--accent-blue)' : undefined }}
+          >
+            <Shuffle size={16} />
+          </button>
+          <button className="player-bar-icon-btn" onClick={onPrevious} disabled={!hasPrevious} title="Précédent">
+            <SkipBack size={16} />
+          </button>
+          <button
+            onClick={togglePlay}
+            disabled={!currentTrack?.filePath}
+            title="Lecture/Pause"
+            className="btn-primary player-bar-play-btn"
+          >
+            {isPlaying ? <Pause size={18} /> : <Play size={18} />}
+          </button>
+          <button className="player-bar-icon-btn" onClick={onNext} disabled={!hasNext} title="Suivant">
+            <SkipForward size={16} />
           </button>
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.5em' }}>
@@ -150,18 +159,30 @@ export default function PlayerBar({ tracks, currentTrackId, onSelectTrack, onNex
             min={0}
             max={duration || 0}
             value={currentTime}
-            onChange={(e) => handleSeek(Number(e.target.value))}
-            style={{ flex: 1 }}
+            onChange={(e) => seek(Number(e.target.value))}
+            style={seekStyle}
           />
           <span className="small-text">{formatDuration(duration)}</span>
         </div>
       </div>
 
       <div style={{ display: 'flex', alignItems: 'center', gap: '0.6em', width: 180, flexShrink: 0, justifyContent: 'flex-end' }}>
-        <button onClick={() => setShowLyrics((v) => !v)} disabled={lyrics.length === 0} title="Paroles">
-          Paroles
-        </button>
-        <span className="small-text">Vol.</span>
+        {/* Inutile sur l'écran jaquette lui-même : il a son propre onglet
+            "Paroles" dédié (cf. NowPlayingView), bien plus lisible que cette
+            mini pop-up. */}
+        {!expanded && (
+          <button
+            className="player-bar-icon-btn"
+            onClick={() => setShowLyrics((v) => !v)}
+            disabled={lyrics.length === 0}
+            title="Paroles"
+            aria-pressed={showLyrics}
+            style={{ color: showLyrics ? 'var(--accent-blue)' : undefined }}
+          >
+            <Mic2 size={16} />
+          </button>
+        )}
+        <VolumeIcon volume={volume} />
         <input
           type="range"
           min={0}
@@ -169,11 +190,11 @@ export default function PlayerBar({ tracks, currentTrackId, onSelectTrack, onNex
           step={0.01}
           value={volume}
           onChange={(e) => setVolume(Number(e.target.value))}
-          style={{ width: 80 }}
+          style={volumeStyle}
         />
       </div>
 
-      {showLyrics && lyrics.length > 0 && (
+      {!expanded && showLyrics && lyrics.length > 0 && (
         <div
           className="card"
           style={{
@@ -192,7 +213,7 @@ export default function PlayerBar({ tracks, currentTrackId, onSelectTrack, onNex
               style={{
                 margin: '0.2em 0',
                 fontSize: '0.85rem',
-                color: i === activeLyric ? 'var(--accent)' : 'var(--text-secondary)',
+                color: i === activeLyric ? 'var(--accent-blue)' : 'var(--text-secondary)',
                 fontWeight: i === activeLyric ? 600 : 400,
               }}
             >

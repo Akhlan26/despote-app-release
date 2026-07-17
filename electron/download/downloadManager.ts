@@ -1,22 +1,26 @@
 import { app } from 'electron'
 import fs from 'node:fs/promises'
 import path from 'node:path'
+import { randomUUID } from 'node:crypto'
 import type Database from 'better-sqlite3-multiple-ciphers'
 import { getDb } from '../db/connection'
-import { runSpotdl, AUDIO_FORMAT } from './spotdlRunner'
+import { runSpotdl, runSpotdlBatch, AUDIO_FORMAT, type SpotdlResult } from './spotdlRunner'
 import { sanitizeFilename } from './sanitize'
+import { moveFile } from './atomicMove'
+import { SpotifyRateLimitedError } from '../spotify/api'
+import { getActiveProfile, isSwitchingProfile } from '../profiles/activeProfile'
+import { LEGACY_PROFILE_ID } from '../profiles/profileStore'
 
-// Exportées : réutilisées telles quelles par playlistDownload.ts, pour que le
-// téléchargement de playlist ait la même résilience (retries, coupe-circuit)
-// que la queue principale plutôt qu'une version au rabais.
+// Exportée : réutilisée telle quelle par playlistDownload.ts, pour que le
+// téléchargement de playlist ait la même résilience (retries) que la queue
+// principale plutôt qu'une version au rabais.
+//
+// Pas de coupe-circuit sur les échecs consécutifs : un titre qui échoue
+// (paroles en panne, vidéo source indisponible...) ne doit jamais empêcher le
+// reste de la queue de continuer, même en rafale — l'utilisateur gère les
+// échecs après coup via le panneau dédié (getFailedTracks/retryFailedTracks),
+// pas en voyant tout le téléchargement s'arrêter au milieu.
 export const MAX_ATTEMPTS = 3
-// Coupe-circuit : plusieurs échecs consécutifs (pas forcément le même titre)
-// indiquent probablement un problème systémique (réseau coupé, spotDL/ffmpeg
-// cassé) plutôt que des titres individuellement introuvables. Sans ça, une
-// coupure réseau pendant un import de plusieurs milliers de titres
-// épuiserait les tentatives de TOUTE la bibliothèque en quelques minutes
-// (cf. CLAUDE.md, test "couper le wifi en plein téléchargement").
-export const CONSECUTIVE_FAILURE_LIMIT = 3
 
 // Plusieurs téléchargements à la fois : le temps par titre est dominé par de
 // l'attente réseau (YouTube, paroles), pas du calcul — le paralléliser réduit
@@ -24,7 +28,39 @@ export const CONSECUTIVE_FAILURE_LIMIT = 3
 // propre dossier de staging isolé, cf. spotdlRunner.ts). 3 à la fois est un
 // compromis : assez pour accélérer nettement, pas assez pour se faire
 // throttle/bannir par YouTube comme le ferait un scraping massif en parallèle.
+//
+// Réutilisée telle quelle par playlistDownload.ts (son propre pool de
+// workers, un titre par worker via downloadTrackToLibrary) ET par
+// QUEUE_BATCH_THREADS ci-dessous (nombre de threads internes à spotDL pour
+// chaque LOT de la file principale) : dans les deux cas, c'est la même
+// limite de concurrence réseau vis-à-vis de YouTube qu'on cherche à
+// respecter, seul le mécanisme diffère (plusieurs process mono-titre vs un
+// process multi-titres multi-thread).
 export const CONCURRENT_DOWNLOADS = 3
+
+// Nombre de titres regroupés dans un seul process spotDL pour la file
+// d'attente PRINCIPALE (processQueue ci-dessous) — jamais utilisé par
+// downloadTrackToLibrary (téléchargement d'un seul titre depuis le menu) ni
+// par playlistDownload.ts (téléchargement d'une playlist entière), qui
+// restent inchangés et continuent de lancer un process spotDL par titre.
+// Voir le commentaire de runSpotdlBatch (spotdlRunner.ts) pour le
+// raisonnement complet du gain (amortir le coût de démarrage du process
+// packagé sur plusieurs titres). 4 est un compromis délibérément modeste :
+// assez pour amortir significativement ce coût sur un gros import, assez
+// petit pour que la file "en cours de lecture" (téléchargement prioritaire
+// d'un titre qu'on s'apprête à écouter, cf. enqueueAndPrioritize) n'attende
+// jamais plus que la fin d'un lot de 4 avant d'être servie — un lot plus
+// gros accélérerait encore un peu plus les gros imports, mais au prix d'une
+// attente plus longue pour ce cas précis.
+export const QUEUE_BATCH_SIZE = 4
+
+// Threads internes à spotDL pour paralléliser le téléchargement À L'INTÉRIEUR
+// d'un même lot — calé sur CONCURRENT_DOWNLOADS (l'ancien nombre de process
+// concurrents avant l'introduction du traitement par lot) pour garder
+// exactement le même niveau de concurrence réseau vis-à-vis de YouTube que
+// ce qui était déjà en place, plutôt que d'en changer à l'occasion de ce
+// refactor.
+export const QUEUE_BATCH_THREADS = CONCURRENT_DOWNLOADS
 
 export interface DownloadProgress {
   trackId: number
@@ -42,12 +78,39 @@ export interface QueueSummary {
   downloadedTracks: number
 }
 
+// Profil "legacy" (migré depuis une installation mono-profil, cf.
+// profileStore.ts) : garde l'ancien chemin fixe, sans sous-dossier — bouger
+// une bibliothèque déjà téléchargée (potentiellement des dizaines de Go)
+// serait risqué (coupure en plein déplacement, chemin déjà ouvert dans
+// l'Explorateur...) pour un gain nul. Les nouveaux profils obtiennent
+// chacun leur propre sous-dossier, pour ne jamais mélanger leurs
+// bibliothèques respectives sur le disque.
+//
+// Ce sous-dossier n'est jamais supprimé automatiquement, y compris quand le
+// profil lui-même est supprimé (cf. profileStore.ts::deleteProfile) :
+// supprimer des fichiers audio déjà téléchargés sans confirmation explicite
+// et dédiée n'est jamais un comportement de cette app.
 export function getMusicRoot(): string {
-  return path.join(app.getPath('music'), 'Despote Hi-Fi')
+  const profile = getActiveProfile()
+  if (profile.id === LEGACY_PROFILE_ID) {
+    return path.join(app.getPath('music'), 'Despote Hi-Fi')
+  }
+  return path.join(app.getPath('music'), 'Despote Hi-Fi', `${sanitizeFilename(profile.name)}-${profile.id.slice(0, 6)}`)
 }
 
+// Scopé par profil (contrairement à avant l'audit du 17/07/2026, qui
+// renvoyait un chemin fixe partagé par tous les profils) : sur une session
+// Windows partagée entre plusieurs personnes — exactement le scénario du
+// multi-profil, cf. CLAUDE.md — %TEMP% est commun à tout le compte Windows,
+// pas à un profil de l'app. Sans ce scoping, le Profil B pouvait parcourir
+// %TEMP%\despote-hifi-staging pendant un téléchargement du Profil A et y
+// voir titre/artiste/ISRC en clair (le .spotdl) ainsi que l'audio partiel.
+// Pas de cas particulier pour le profil legacy (contrairement à
+// getMusicRoot()) : rien ici ne doit rester stable d'une session à l'autre,
+// le staging est par nature éphémère (nettoyé à chaque démarrage par
+// resetStaleDownloads), donc aucune compatibilité à préserver.
 export function getStagingRoot(): string {
-  return path.join(app.getPath('temp'), 'despote-hifi-staging')
+  return path.join(app.getPath('temp'), 'despote-hifi-staging', getActiveProfile().id)
 }
 
 // Un seul traitement de queue à la fois (protège contre un double-clic sur
@@ -61,6 +124,18 @@ export function requestStop(): void {
 
 export function isDownloading(): boolean {
   return isProcessing
+}
+
+// À appeler lors d'un changement de profil (cf. profiles:switchProfile dans
+// main.ts), UNIQUEMENT une fois isDownloading() redevenu false (la queue a
+// vraiment fini de s'arrêter, pas juste "demandé" via requestStop) :
+// stopRequested à true resterait sinon bloqué pour le profil suivant, qui ne
+// pourrait plus jamais démarrer le moindre téléchargement. priorityTrackIds
+// contient des ids Spotify qui n'ont aucun sens pour un autre profil (chaque
+// profil a sa propre bibliothèque), à vider pareil.
+export function resetQueueState(): void {
+  stopRequested = false
+  priorityTrackIds.clear()
 }
 
 // À appeler une fois au démarrage de l'app : toute ligne encore "downloading"
@@ -78,6 +153,26 @@ export async function resetStaleDownloads(): Promise<void> {
   for (const { spotify_track_id: spotifyId } of stale) {
     await fs.rm(path.join(getStagingRoot(), spotifyId), { recursive: true, force: true })
   }
+
+  // Dossiers de LOT orphelins (cf. downloadBatch plus bas) : un crash pendant
+  // le traitement d'un lot de la file principale laisse son dossier de
+  // staging partagé (batch-<uuid>, PAS un dossier par spotify_track_id)
+  // derrière lui — jamais nettoyé par la boucle ci-dessus, qui ne connaît que
+  // le staging par titre unique (runSpotdl). Cette fonction ne tourne qu'au
+  // lancement de l'app (ou à l'activation d'un profil) : aucun lot ne peut
+  // être authentiquement "en cours" à ce moment-là, donc tout dossier
+  // batch-* trouvé ici est par définition orphelin d'un crash précédent.
+  try {
+    const entries = await fs.readdir(getStagingRoot())
+    for (const entry of entries) {
+      if (entry.startsWith('batch-')) {
+        await fs.rm(path.join(getStagingRoot(), entry), { recursive: true, force: true })
+      }
+    }
+  } catch {
+    // Dossier de staging pas encore créé (tout premier lancement, ou aucun
+    // téléchargement n'a jamais eu lieu pour ce profil) : rien à nettoyer.
+  }
 }
 
 export function enqueuePendingTracks(): number {
@@ -91,6 +186,44 @@ export function enqueuePendingTracks(): number {
     )
     .run()
   return result.changes
+}
+
+// Priorité en mémoire (pas en base : purement une préférence d'ordre de
+// traitement, pas un état à faire persister) pour les titres à venir dans le
+// contexte de lecture actuel (étape 10 — "télécharger en fond ce qu'on
+// s'apprête à écouter"). claimNextTrack() les sert avant le reste de la
+// queue FIFO, sans jamais les faire sauter la file d'un autre worker
+// (retirés du set dès qu'ils sont réclamés, cf. claimNextTrack).
+const priorityTrackIds = new Set<string>()
+
+export function getSpotifyIdsForTracks(trackIds: number[]): string[] {
+  if (trackIds.length === 0) return []
+  const db = getDb()
+  const placeholders = trackIds.map(() => '?').join(',')
+  const rows = db
+    .prepare(`SELECT spotify_id AS spotifyId FROM tracks WHERE id IN (${placeholders}) AND spotify_id IS NOT NULL`)
+    .all(...trackIds) as { spotifyId: string }[]
+  return rows.map((r) => r.spotifyId)
+}
+
+// N'ajoute (et ne priorise) que les titres pas déjà téléchargés — inutile de
+// prioriser un titre déjà présent en bibliothèque.
+export function enqueueAndPrioritize(spotifyIds: string[]): number {
+  if (spotifyIds.length === 0) return 0
+  const db = getDb()
+  const placeholders = spotifyIds.map(() => '?').join(',')
+  const undownloaded = db
+    .prepare(`SELECT spotify_id AS spotifyId FROM tracks WHERE spotify_id IN (${placeholders}) AND file_path IS NULL`)
+    .all(...spotifyIds) as { spotifyId: string }[]
+
+  const insert = db.prepare(
+    'INSERT INTO download_queue (spotify_track_id) VALUES (?) ON CONFLICT(spotify_track_id) DO NOTHING',
+  )
+  for (const { spotifyId } of undownloaded) {
+    insert.run(spotifyId)
+    priorityTrackIds.add(spotifyId)
+  }
+  return undownloaded.length
 }
 
 // Remet à zéro les titres définitivement échoués : ils repartent pour
@@ -150,40 +283,153 @@ export interface TrackToDownload {
   albumTitle: string | null
 }
 
-// Cœur du téléchargement, réutilisé par la queue principale et par le
-// téléchargement de playlist (electron/download/playlistDownload.ts) :
-// télécharge, place le fichier dans Artiste/Album/Titre.mp3, met à jour
-// tracks.file_path/lyrics_path. Ne touche pas à download_queue — c'est aux
-// appelants de gérer leur propre suivi (queue partagée ou liste de playlist).
-export async function downloadTrackToLibrary(track: TrackToDownload): Promise<void> {
+// Déplace le résultat spotDL (audio + paroles éventuelles) vers Artiste/
+// Album/Titre.mp3 et met à jour tracks.file_path/lyrics_path — extrait de
+// downloadTrackToLibrary (ci-dessous) pour être réutilisé tel quel par
+// downloadBatch (processQueue, plus bas) : le téléchargement lui-même diffère
+// (runSpotdl pour un titre, runSpotdlBatch pour un lot), mais "que faire du
+// résultat une fois qu'on l'a" est identique dans les deux cas. Pur
+// déplacement de code, aucun changement de comportement pour
+// downloadTrackToLibrary.
+async function finalizeTrackFiles(track: TrackToDownload, spotdlResult: SpotdlResult): Promise<void> {
   const db = getDb()
+  const { audioPath, lyricsPath } = spotdlResult
+
+  const artistDir = sanitizeFilename(track.artistName)
+  const albumDir = sanitizeFilename(track.albumTitle ?? 'Titres divers')
+  const fileBase = sanitizeFilename(track.title)
+  const finalDir = path.join(getMusicRoot(), artistDir, albumDir)
+  await fs.mkdir(finalDir, { recursive: true })
+
+  const finalAudioPath = path.join(finalDir, `${fileBase}.${AUDIO_FORMAT}`)
+  await moveFile(audioPath, finalAudioPath)
+
+  // Un échec du déplacement des paroles (verrou antivirus, EXDEV...) ne
+  // doit jamais faire échouer tout le titre — l'audio est déjà en place à
+  // ce stade. Même logique que le repli sans paroles de spotdlRunner.ts :
+  // les paroles sont un bonus, jamais une condition de réussite.
+  let finalLyricsPath: string | null = null
+  if (lyricsPath) {
+    const candidateLyricsPath = path.join(finalDir, `${fileBase}.lrc`)
+    try {
+      await moveFile(lyricsPath, candidateLyricsPath)
+      finalLyricsPath = candidateLyricsPath
+    } catch {
+      finalLyricsPath = null
+    }
+  }
+
+  db.prepare('UPDATE tracks SET file_path = ?, lyrics_path = ? WHERE id = ?').run(
+    finalAudioPath,
+    finalLyricsPath,
+    track.trackId,
+  )
+}
+
+// Cœur du téléchargement D'UN SEUL TITRE, réutilisé par downloadSingleTrack
+// (menu déroulant "Télécharger ce titre") et par le téléchargement de
+// playlist (electron/download/playlistDownload.ts) : télécharge, place le
+// fichier dans Artiste/Album/Titre.mp3, met à jour tracks.file_path/
+// lyrics_path. Ne touche pas à download_queue — c'est aux appelants de gérer
+// leur propre suivi (queue partagée ou liste de playlist). Signature et
+// comportement INCHANGÉS par le passage au traitement par lot de la file
+// principale (cf. downloadBatch plus bas, qui n'appelle jamais cette
+// fonction) : ces deux flux continuent de lancer un process spotDL par titre.
+export async function downloadTrackToLibrary(track: TrackToDownload): Promise<void> {
   const stagingDir = path.join(getStagingRoot(), track.spotifyId)
 
   try {
-    const { audioPath, lyricsPath } = await runSpotdl(track.spotifyId, stagingDir)
-
-    const artistDir = sanitizeFilename(track.artistName)
-    const albumDir = sanitizeFilename(track.albumTitle ?? 'Titres divers')
-    const fileBase = sanitizeFilename(track.title)
-    const finalDir = path.join(getMusicRoot(), artistDir, albumDir)
-    await fs.mkdir(finalDir, { recursive: true })
-
-    const finalAudioPath = path.join(finalDir, `${fileBase}.${AUDIO_FORMAT}`)
-    await fs.rename(audioPath, finalAudioPath)
-
-    let finalLyricsPath: string | null = null
-    if (lyricsPath) {
-      finalLyricsPath = path.join(finalDir, `${fileBase}.lrc`)
-      await fs.rename(lyricsPath, finalLyricsPath)
-    }
-
-    db.prepare('UPDATE tracks SET file_path = ?, lyrics_path = ? WHERE id = ?').run(
-      finalAudioPath,
-      finalLyricsPath,
-      track.trackId,
-    )
+    const result = await runSpotdl(track.spotifyId, stagingDir)
+    await finalizeTrackFiles(track, result)
   } finally {
-    await fs.rm(stagingDir, { recursive: true, force: true })
+    // Nettoyage du staging protégé : sur Windows, l'antivirus (ou un handle
+    // ffmpeg pas encore relâché) peut tenir un verrou sur le .mp3 fraîchement
+    // écrit et faire échouer ce rm avec EBUSY. À ce stade l'audio est DÉJÀ
+    // déplacé en bibliothèque et la base à jour — laisser cette erreur remonter
+    // ferait compter comme "échec" (attempt consommé) un titre pourtant
+    // téléchargé avec succès, en plus de produire un rejet non géré dans le
+    // main process. On avale donc l'erreur : au pire un dossier temporaire
+    // orphelin reste, nettoyé au prochain resetStaleDownloads()/redémarrage.
+    await fs.rm(stagingDir, { recursive: true, force: true }).catch(() => {})
+  }
+}
+
+export interface SingleDownloadResult {
+  success: boolean
+  error?: string
+}
+
+// Téléchargement immédiat d'UN SEUL titre (menu déroulant TrackMenu,
+// "Télécharger ce titre") — volontairement distinct de enqueueAndPrioritize
+// (utilisée par le lookahead de lecture, étape 10) : celle-ci ne fait que
+// prioriser un titre DANS la queue partagée (download_queue) puis relance
+// processQueue() sur TOUTE la queue si elle n'était pas déjà en cours — donc
+// si download_queue contenait encore des centaines de titres en attente (une
+// playlist ou "Titres likés" téléchargée puis mise en pause), cliquer
+// "Télécharger" sur un seul titre relançait tout ce backlog en parallèle. Ici
+// on télécharge directement le titre visé via downloadTrackToLibrary, sans
+// jamais toucher à isProcessing/processQueue/priorityTrackIds — ça peut
+// tourner en parallèle d'un téléchargement de queue déjà en cours sans
+// interférence (dossier de staging isolé par spotifyId, cf. downloadTrackToLibrary).
+export async function downloadSingleTrack(
+  trackId: number,
+  onProgress: (progress: DownloadProgress) => void,
+): Promise<SingleDownloadResult> {
+  const db = getDb()
+  const row = db
+    .prepare(
+      `SELECT t.id AS trackId, t.spotify_id AS spotifyId, t.title AS title,
+              a.name AS artistName, al.title AS albumTitle
+       FROM tracks t
+       JOIN artists a ON a.id = t.artist_id
+       LEFT JOIN albums al ON al.id = t.album_id
+       WHERE t.id = ? AND t.file_path IS NULL`,
+    )
+    .get(trackId) as
+    | { trackId: number; spotifyId: string | null; title: string; artistName: string; albumTitle: string | null }
+    | undefined
+
+  // Déjà téléchargé, ou titre sans correspondance Spotify (jamais le cas en
+  // pratique après import, mais pas une erreur pour l'utilisateur) : rien à faire.
+  if (!row || !row.spotifyId) return { success: true }
+
+  // La queue partagée a déjà réclamé ce titre pile à cet instant (rare) :
+  // éviter un second spotDL concurrent sur le même dossier de staging
+  // (path.join(getStagingRoot(), spotifyId), commun aux deux chemins).
+  const alreadyClaimed = db
+    .prepare("SELECT 1 FROM download_queue WHERE spotify_track_id = ? AND status = 'downloading'")
+    .get(row.spotifyId)
+  if (alreadyClaimed) return { success: true }
+
+  const track: TrackToDownload = {
+    trackId: row.trackId,
+    spotifyId: row.spotifyId,
+    title: row.title,
+    artistName: row.artistName,
+    albumTitle: row.albumTitle,
+  }
+
+  onProgress({ trackId: track.trackId, title: track.title, artist: track.artistName, status: 'downloading', remaining: 0 })
+
+  try {
+    await downloadTrackToLibrary(track)
+    // Retire une éventuelle entrée encore "pending" pour ce titre dans la
+    // queue partagée : sans ça, un futur démarrage de la queue le
+    // retélécharge inutilement alors qu'il est déjà en bibliothèque.
+    db.prepare('DELETE FROM download_queue WHERE spotify_track_id = ?').run(row.spotifyId)
+    onProgress({ trackId: track.trackId, title: track.title, artist: track.artistName, status: 'completed', remaining: 0 })
+    return { success: true }
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err)
+    onProgress({
+      trackId: track.trackId,
+      title: track.title,
+      artist: track.artistName,
+      status: 'failed',
+      error: message,
+      remaining: 0,
+    })
+    return { success: false, error: message }
   }
 }
 
@@ -196,133 +442,259 @@ interface QueuedTrack extends TrackToDownload {
 // `await` entre les deux : Node étant mono-thread, aucun autre worker ne peut
 // s'intercaler entre la lecture et l'écriture, donc deux workers concurrents
 // ne peuvent jamais réclamer la même ligne malgré l'absence de verrou explicite.
+const QUEUED_TRACK_SELECT = `
+  SELECT
+    q.id AS queueId, q.attempts AS attempts,
+    t.id AS trackId, t.spotify_id AS spotifyId, t.title AS title,
+    a.name AS artistName, al.title AS albumTitle
+  FROM download_queue q
+  JOIN tracks t ON t.spotify_id = q.spotify_track_id
+  JOIN artists a ON a.id = t.artist_id
+  LEFT JOIN albums al ON al.id = t.album_id
+  WHERE q.status = 'pending'
+`
+
 function claimNextTrack(db: Database.Database): QueuedTrack | undefined {
-  const next = db
-    .prepare(
-      `SELECT
-         q.id AS queueId, q.attempts AS attempts,
-         t.id AS trackId, t.spotify_id AS spotifyId, t.title AS title,
-         a.name AS artistName, al.title AS albumTitle
-       FROM download_queue q
-       JOIN tracks t ON t.spotify_id = q.spotify_track_id
-       JOIN artists a ON a.id = t.artist_id
-       LEFT JOIN albums al ON al.id = t.album_id
-       WHERE q.status = 'pending'
-       ORDER BY q.id
-       LIMIT 1`,
-    )
-    .get() as QueuedTrack | undefined
+  let next: QueuedTrack | undefined
+
+  if (priorityTrackIds.size > 0) {
+    const ids = [...priorityTrackIds]
+    const placeholders = ids.map(() => '?').join(',')
+    next = db
+      .prepare(`${QUEUED_TRACK_SELECT} AND q.spotify_track_id IN (${placeholders}) ORDER BY q.id LIMIT 1`)
+      .get(...ids) as QueuedTrack | undefined
+  }
+
+  if (!next) {
+    next = db.prepare(`${QUEUED_TRACK_SELECT} ORDER BY q.id LIMIT 1`).get() as QueuedTrack | undefined
+  }
 
   if (next) {
+    priorityTrackIds.delete(next.spotifyId)
     db.prepare("UPDATE download_queue SET status = 'downloading' WHERE id = ?").run(next.queueId)
   }
 
   return next
 }
 
-export type StopReason = 'empty' | 'stopped' | 'circuit-breaker'
+// Réclame jusqu'à batchSize titres d'un coup (priorité d'abord, puis FIFO,
+// cf. claimNextTrack) pour processQueue ci-dessous — jamais utilisée par
+// downloadSingleTrack ni playlistDownload.ts, qui réclament toujours un seul
+// titre à la fois via claimNextTrack directement, inchangés.
+function claimNextBatch(db: Database.Database, batchSize: number): QueuedTrack[] {
+  const batch: QueuedTrack[] = []
+  for (let i = 0; i < batchSize; i++) {
+    const next = claimNextTrack(db)
+    if (!next) break
+    batch.push(next)
+  }
+  return batch
+}
 
-// Traite un titre déjà réclamé (claimNextTrack) et renvoie true en cas de
-// succès, false en cas d'échec — utilisé par chaque worker de processQueue.
-async function downloadOneTrack(
+// 'error' : échec inattendu AVANT ou EN DEHORS du traitement d'un titre
+// précis (bug, DB corrompue...). Sans ce cas, processQueue() rejetait sa
+// promesse : comme startQueueProcessing()
+// (main.ts) ne l'attrape jamais, ça produisait un rejet de promesse non géré
+// dans le main process — aucun événement 'download:finished' n'était émis,
+// donc rien ne s'affichait côté UI (ni erreur, ni "terminé") : le
+// téléchargement semblait juste ne jamais démarrer.
+export type StopReason = 'empty' | 'stopped' | 'rate-limited' | 'error'
+export interface ProcessQueueResult {
+  reason: StopReason
+  retryAfterSeconds?: number
+  message?: string
+}
+
+// Marque un titre du lot en échec pour CETTE tentative — même logique
+// d'usure des tentatives (MAX_ATTEMPTS) que l'ancien traitement titre par
+// titre : reste 'pending' (retenté au prochain passage) tant que le nombre
+// d'essais n'est pas épuisé, bascule en 'failed' (panneau dédié côté UI)
+// sinon.
+function markBatchTrackFailed(
   db: Database.Database,
-  next: QueuedTrack,
+  track: QueuedTrack,
+  message: string,
   onProgress: (progress: DownloadProgress) => void,
-): Promise<boolean> {
-  const remaining = (
+  remaining: number,
+): void {
+  const attempts = track.attempts + 1
+  const status = attempts >= MAX_ATTEMPTS ? 'failed' : 'pending'
+  db.prepare('UPDATE download_queue SET status = ?, attempts = ?, last_error = ? WHERE id = ?').run(
+    status,
+    attempts,
+    message,
+    track.queueId,
+  )
+  onProgress({
+    trackId: track.trackId,
+    title: track.title,
+    artist: track.artistName,
+    status: 'failed',
+    error: message,
+    remaining,
+  })
+}
+
+interface BatchOutcome {
+  rateLimited?: SpotifyRateLimitedError
+}
+
+// Traite un lot déjà réclamé (claimNextBatch) : un seul process spotDL pour
+// tout le lot (cf. runSpotdlBatch, spotdlRunner.ts) au lieu d'un process par
+// titre — voir QUEUE_BATCH_SIZE ci-dessus pour le raisonnement complet du
+// gain. Un SpotifyRateLimitedError (levée en construisant la liste des
+// titres du lot, cf. fetchFullTrackCached dans spotdlRunner.ts, ou par
+// runSpotdlBatch lui-même) n'est pas un échec du lot — systémique, donc tout
+// le lot repart 'pending' sans consommer de tentative, même traitement que
+// l'ancien code pour un titre unique. Un échec du process spotDL en lui-même
+// (spawn, timeout...) touche tout le lot : chaque titre consomme une
+// tentative, comme s'il avait individuellement échoué — jamais de rejet qui
+// remonterait jusqu'à processQueue (cf. son commentaire sur le filet 'error').
+async function downloadBatch(
+  db: Database.Database,
+  batch: QueuedTrack[],
+  onProgress: (progress: DownloadProgress) => void,
+): Promise<BatchOutcome> {
+  const remainingBefore = (
     db.prepare("SELECT count(*) AS c FROM download_queue WHERE status IN ('pending', 'downloading')").get() as {
       c: number
     }
   ).c
 
-  onProgress({
-    trackId: next.trackId,
-    title: next.title,
-    artist: next.artistName,
-    status: 'downloading',
-    remaining,
-  })
-
-  try {
-    await downloadTrackToLibrary(next)
-    db.prepare('DELETE FROM download_queue WHERE id = ?').run(next.queueId)
-
+  // spotDL ne rapporte pas de progression titre par titre À L'INTÉRIEUR d'un
+  // même process (cf. runSpotdlBatch) : tout le lot passe "en cours" d'un
+  // coup ici, puis "terminé"/"échoué" un par un une fois le lot fini plus
+  // bas — contrepartie assumée du gain de vitesse (granularité de progression
+  // par lot plutôt que par titre pendant le téléchargement lui-même).
+  for (const track of batch) {
     onProgress({
-      trackId: next.trackId,
-      title: next.title,
-      artist: next.artistName,
-      status: 'completed',
-      remaining: remaining - 1,
+      trackId: track.trackId,
+      title: track.title,
+      artist: track.artistName,
+      status: 'downloading',
+      remaining: remainingBefore,
     })
-    return true
-  } catch (err) {
-    const message = err instanceof Error ? err.message : String(err)
-    const attempts = next.attempts + 1
-    const status = attempts >= MAX_ATTEMPTS ? 'failed' : 'pending'
-    db.prepare('UPDATE download_queue SET status = ?, attempts = ?, last_error = ? WHERE id = ?').run(
-      status,
-      attempts,
-      message,
-      next.queueId,
-    )
-
-    onProgress({
-      trackId: next.trackId,
-      title: next.title,
-      artist: next.artistName,
-      status: 'failed',
-      error: message,
-      remaining: remaining - (status === 'failed' ? 1 : 0),
-    })
-    return false
   }
-}
 
-export async function processQueue(
-  onProgress: (progress: DownloadProgress) => void,
-): Promise<StopReason> {
-  if (isProcessing) return 'stopped'
-  isProcessing = true
-  stopRequested = false
-  let consecutiveFailures = 0
-  let circuitBroken = false
+  const stagingDir = path.join(getStagingRoot(), `batch-${randomUUID()}`)
+  let results: Map<string, SpotdlResult>
+  try {
+    results = await runSpotdlBatch(
+      batch.map((t) => t.spotifyId),
+      stagingDir,
+      QUEUE_BATCH_THREADS,
+    )
+  } catch (err) {
+    await fs.rm(stagingDir, { recursive: true, force: true }).catch(() => {})
 
-  const db = getDb()
+    if (err instanceof SpotifyRateLimitedError) {
+      const ids = batch.map((t) => t.queueId)
+      db.prepare(
+        `UPDATE download_queue SET status = 'pending' WHERE id IN (${ids.map(() => '?').join(',')})`,
+      ).run(...ids)
+      return { rateLimited: err }
+    }
 
-  // CONCURRENT_DOWNLOADS workers tournent en parallèle, chacun réclamant le
-  // prochain titre disponible via claimNextTrack (sûr sans verrou explicite,
-  // cf. son commentaire) jusqu'à ce qu'il n'y ait plus rien, qu'un arrêt soit
-  // demandé, ou que le coupe-circuit se déclenche (partagé entre workers :
-  // un problème réseau touche généralement plusieurs téléchargements
-  // simultanés en même temps, pas un seul).
-  async function worker(): Promise<void> {
-    for (;;) {
-      if (stopRequested || circuitBroken) return
+    const message = err instanceof Error ? err.message : String(err)
+    let remaining = remainingBefore
+    for (const track of batch) {
+      remaining -= 1
+      markBatchTrackFailed(db, track, message, onProgress, remaining)
+    }
+    return {}
+  }
 
-      const next = claimNextTrack(db)
-      if (!next) return
+  let remaining = remainingBefore
+  for (const track of batch) {
+    remaining -= 1
+    const result = results.get(track.spotifyId)
 
-      const success = await downloadOneTrack(db, next, onProgress)
+    if (!result) {
+      markBatchTrackFailed(db, track, "spotDL n'a produit aucun fichier audio pour ce titre.", onProgress, remaining)
+      continue
+    }
 
-      if (success) {
-        consecutiveFailures = 0
-      } else {
-        consecutiveFailures++
-        if (consecutiveFailures >= CONSECUTIVE_FAILURE_LIMIT) {
-          circuitBroken = true
-          return
-        }
-      }
+    try {
+      await finalizeTrackFiles(track, result)
+      db.prepare('DELETE FROM download_queue WHERE id = ?').run(track.queueId)
+      onProgress({
+        trackId: track.trackId,
+        title: track.title,
+        artist: track.artistName,
+        status: 'completed',
+        remaining,
+      })
+    } catch (err) {
+      markBatchTrackFailed(
+        db,
+        track,
+        err instanceof Error ? err.message : String(err),
+        onProgress,
+        remaining,
+      )
     }
   }
 
+  // Nettoyage APRÈS avoir déplacé tous les fichiers du lot vers la
+  // bibliothèque (finalizeTrackFiles ci-dessus) — même raisonnement que
+  // downloadTrackToLibrary : avale l'erreur (verrou antivirus Windows...),
+  // au pire un dossier orphelin nettoyé au prochain resetStaleDownloads().
+  await fs.rm(stagingDir, { recursive: true, force: true }).catch(() => {})
+
+  return {}
+}
+
+// Traite la file d'attente PAR LOTS de QUEUE_BATCH_SIZE (un seul process
+// spotDL par lot, cf. downloadBatch) au lieu d'un pool de CONCURRENT_DOWNLOADS
+// workers traitant chacun un titre à la fois — voir le commentaire de
+// QUEUE_BATCH_SIZE pour le raisonnement complet. Lots traités SÉQUENTIELLEMENT
+// (jamais deux lots en parallèle) : la concurrence réseau reste portée par
+// QUEUE_BATCH_THREADS À L'INTÉRIEUR de chaque lot, pas par plusieurs lots
+// simultanés — revenir à un total plus agressif que l'ancien
+// CONCURRENT_DOWNLOADS n'est pas le but de ce changement (cf. le risque de
+// throttling/bannissement déjà documenté).
+export async function processQueue(
+  onProgress: (progress: DownloadProgress) => void,
+): Promise<ProcessQueueResult> {
+  // isSwitchingProfile() : refuse de démarrer tant qu'un changement de profil
+  // est en cours (cf. profiles:switchProfile dans main.ts) — trouvé lors de
+  // l'audit du 17/07/2026 : sans ce garde-fou, ce démarrage réinitialise
+  // stopRequested juste en dessous, ce qui pouvait annuler l'arrêt déjà
+  // demandé par un switch en cours et risquer une écriture sur la connexion
+  // DB en train de se fermer.
+  if (isProcessing || isSwitchingProfile()) return { reason: 'stopped' }
+  isProcessing = true
+  stopRequested = false
+
+  const db = getDb()
+  let rateLimitedBy: SpotifyRateLimitedError | null = null
+
+  // processQueue() ne doit JAMAIS rejeter sa promesse : c'est ce qui garantit
+  // que 'download:finished' est toujours émis côté main.ts, donc que l'UI
+  // affiche toujours quelque chose plutôt que de rester bloquée en silence
+  // (cf. commentaire de StopReason 'error' ci-dessus). Un titre "normal" en
+  // échec ne remonte jamais jusqu'ici (déjà géré dans downloadBatch) — ce
+  // filet couvre une erreur vraiment inattendue (bug, DB corrompue...).
   try {
-    await Promise.all(Array.from({ length: CONCURRENT_DOWNLOADS }, () => worker()))
+    for (;;) {
+      if (stopRequested) break
+
+      const batch = claimNextBatch(db, QUEUE_BATCH_SIZE)
+      if (batch.length === 0) break
+
+      const outcome = await downloadBatch(db, batch, onProgress)
+      if (outcome.rateLimited) {
+        rateLimitedBy = outcome.rateLimited
+        break
+      }
+    }
+  } catch (err) {
+    return { reason: 'error', message: err instanceof Error ? err.message : String(err) }
   } finally {
     isProcessing = false
   }
 
-  if (stopRequested) return 'stopped'
-  if (circuitBroken) return 'circuit-breaker'
-  return 'empty'
+  if (stopRequested) return { reason: 'stopped' }
+  if (rateLimitedBy) return { reason: 'rate-limited', retryAfterSeconds: rateLimitedBy.retryAfterSeconds }
+  return { reason: 'empty' }
 }

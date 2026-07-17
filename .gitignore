@@ -2,8 +2,10 @@ node_modules/
 dist/
 dist-electron/
 release/
+vendor/
 *.log
 .env
 *.sqlite
 *.sqlite3
 *.tsbuildinfo
+.claude/settings.local.json

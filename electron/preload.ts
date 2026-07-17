@@ -1,4 +1,15 @@
 import { contextBridge, ipcRenderer } from 'electron'
+import type { AppStateKey } from './library/appState'
+import type { TrackSortBy, SortDir } from './library/tracks'
+
+interface ProfileSummaryDTO {
+  id: string
+  name: string
+  hasPin: boolean
+  createdAt: string
+  isLegacy: boolean
+  pictureVersion: number | null
+}
 
 // Seule porte d'entrée du renderer vers le main process. Chaque méthode
 // exposée ici doit correspondre à un canal `ipcMain.handle` précis et
@@ -6,11 +17,48 @@ import { contextBridge, ipcRenderer } from 'electron'
 // (fs, child_process...) ni de référence directe.
 contextBridge.exposeInMainWorld('despote', {
   getVersion: (): Promise<string> => ipcRenderer.invoke('app:getVersion'),
+
+  // Sélecteur de profil (usage partagé sur une même session Windows) :
+  // utilisables avant qu'un profil ne soit actif, cf. leur commentaire côté
+  // main.ts.
+  listProfiles: (): Promise<ProfileSummaryDTO[]> => ipcRenderer.invoke('profiles:list'),
+  getLastActiveProfile: (): Promise<string | null> => ipcRenderer.invoke('profiles:getLastActive'),
+  profileHasPin: (profileId: string): Promise<boolean> => ipcRenderer.invoke('profiles:hasPin', profileId),
+  createProfile: (name: string, pin: string | null): Promise<ProfileSummaryDTO> =>
+    ipcRenderer.invoke('profiles:create', name, pin),
+  renameProfile: (profileId: string, currentPin: string | null, name: string): Promise<void> =>
+    ipcRenderer.invoke('profiles:rename', profileId, currentPin, name),
+  setProfilePin: (profileId: string, currentPin: string | null, newPin: string | null): Promise<void> =>
+    ipcRenderer.invoke('profiles:setPin', profileId, currentPin, newPin),
+  deleteProfile: (profileId: string, currentPin: string | null): Promise<void> =>
+    ipcRenderer.invoke('profiles:delete', profileId, currentPin),
+  setProfilePicture: (profileId: string, currentPin: string | null): Promise<{ updated: boolean }> =>
+    ipcRenderer.invoke('profiles:setPicture', profileId, currentPin),
+  removeProfilePicture: (profileId: string, currentPin: string | null): Promise<void> =>
+    ipcRenderer.invoke('profiles:removePicture', profileId, currentPin),
+  unlockProfile: (profileId: string, pin: string): Promise<{ ok: boolean; lockedForSeconds?: number }> =>
+    ipcRenderer.invoke('profiles:unlock', profileId, pin),
+  activateProfile: (
+    profileId: string,
+    pin: string | null,
+  ): Promise<{ ok: true; id: string; name: string } | { ok: false; lockedForSeconds?: number }> =>
+    ipcRenderer.invoke('profiles:activate', profileId, pin),
+  switchProfile: (): Promise<{ ok: true }> => ipcRenderer.invoke('profiles:switchProfile'),
+
   dbHealth: (): Promise<{ encrypted: boolean; tables: string[]; trackCount: number }> =>
     ipcRenderer.invoke('db:health'),
   authStatus: (): Promise<{ connected: boolean }> => ipcRenderer.invoke('auth:status'),
   authLogin: (): Promise<{ connected: boolean }> => ipcRenderer.invoke('auth:login'),
   authLogout: (): Promise<{ connected: boolean }> => ipcRenderer.invoke('auth:logout'),
+
+  getSpotifyClientId: (): Promise<{ clientId: string | null }> =>
+    ipcRenderer.invoke('settings:getSpotifyClientId'),
+  setSpotifyClientId: (clientId: string): Promise<void> =>
+    ipcRenderer.invoke('settings:setSpotifyClientId', clientId),
+  validateClientId: (clientId: string): Promise<{ valid: boolean; message?: string }> =>
+    ipcRenderer.invoke('auth:validateClientId', clientId),
+  getRedirectUri: (): Promise<string> => ipcRenderer.invoke('auth:getRedirectUri'),
+  openSpotifyDashboard: (): Promise<void> => ipcRenderer.invoke('auth:openSpotifyDashboard'),
   importFromSpotify: (): Promise<{
     playlistsImported: number
     playlistsSkipped: { name: string; reason: string }[]
@@ -42,7 +90,9 @@ contextBridge.exposeInMainWorld('despote', {
     ipcRenderer.on('download:progress', listener)
     return () => ipcRenderer.removeListener('download:progress', listener)
   },
-  onDownloadFinished: (callback: (result: { reason: string }) => void): (() => void) => {
+  onDownloadFinished: (
+    callback: (result: { reason: string; retryAfterSeconds?: number; message?: string }) => void,
+  ): (() => void) => {
     const listener = (_event: Electron.IpcRendererEvent, result: unknown) =>
       callback(result as never)
     ipcRenderer.on('download:finished', listener)
@@ -54,8 +104,9 @@ contextBridge.exposeInMainWorld('despote', {
   listFailedDownloads: (): Promise<{ title: string; artist: string; error: string }[]> =>
     ipcRenderer.invoke('download:listFailed'),
 
-  listPlaylists: (): Promise<{ id: number; name: string; trackCount: number; downloadedCount: number }[]> =>
-    ipcRenderer.invoke('library:listPlaylists'),
+  listPlaylists: (): Promise<
+    { id: number; name: string; trackCount: number; downloadedCount: number; coverVersion: number | null }[]
+  > => ipcRenderer.invoke('library:listPlaylists'),
   downloadPlaylist: (playlistId: number): Promise<{ started: boolean }> =>
     ipcRenderer.invoke('download:playlist', playlistId),
   onPlaylistProgress: (
@@ -77,7 +128,9 @@ contextBridge.exposeInMainWorld('despote', {
       playlistId: number
       copied: number
       failed: number
-      stopReason: 'done' | 'stopped' | 'circuit-breaker'
+      stopReason: 'done' | 'stopped' | 'rate-limited' | 'error'
+      retryAfterSeconds?: number
+      message?: string
     }) => void,
   ): (() => void) => {
     const listener = (_event: Electron.IpcRendererEvent, result: unknown) => callback(result as never)
@@ -91,8 +144,8 @@ contextBridge.exposeInMainWorld('despote', {
 
   getTracks: (options: {
     search?: string
-    sortBy?: 'added_at' | 'title' | 'artist' | 'album'
-    sortDir?: 'asc' | 'desc'
+    sortBy?: TrackSortBy
+    sortDir?: SortDir
   }): Promise<
     {
       id: number
@@ -124,6 +177,7 @@ contextBridge.exposeInMainWorld('despote', {
   getLyrics: (trackId: number): Promise<string | null> => ipcRenderer.invoke('library:getLyrics', trackId),
   getTrackCover: (trackId: number): Promise<string | null> =>
     ipcRenderer.invoke('library:getTrackCover', trackId),
+  deleteTrack: (trackId: number): Promise<void> => ipcRenderer.invoke('library:deleteTrack', trackId),
 
   createPlaylist: (name: string): Promise<{ id: number }> => ipcRenderer.invoke('library:createPlaylist', name),
   renamePlaylist: (playlistId: number, name: string): Promise<void> =>
@@ -133,4 +187,30 @@ contextBridge.exposeInMainWorld('despote', {
     ipcRenderer.invoke('library:addTrackToPlaylist', playlistId, trackId),
   removeTrackFromPlaylist: (playlistId: number, trackId: number): Promise<void> =>
     ipcRenderer.invoke('library:removeTrackFromPlaylist', playlistId, trackId),
+  getPlaylistCoverTrackIds: (playlistId: number): Promise<number[]> =>
+    ipcRenderer.invoke('library:getPlaylistCoverTrackIds', playlistId),
+  setPlaylistCover: (playlistId: number): Promise<{ updated: boolean }> =>
+    ipcRenderer.invoke('library:setPlaylistCover', playlistId),
+  removePlaylistCover: (playlistId: number): Promise<void> =>
+    ipcRenderer.invoke('library:removePlaylistCover', playlistId),
+
+  enqueueAndPrioritize: (trackIds: number[]): Promise<{ enqueued: number }> =>
+    ipcRenderer.invoke('download:enqueueAndPrioritize', trackIds),
+  downloadTrack: (trackId: number): Promise<{ success: boolean; error?: string }> =>
+    ipcRenderer.invoke('download:track', trackId),
+
+  getAppState: (key: AppStateKey): Promise<string | null> => ipcRenderer.invoke('app:getState', key),
+  setAppState: (key: AppStateKey, value: string): Promise<void> =>
+    ipcRenderer.invoke('app:setState', key, value),
+
+  // Coordonne la fermeture de la fenêtre avec la sauvegarde de l'état de
+  // lecture (cf. commentaire de readyToClose dans main.ts) : le renderer doit
+  // explicitement confirmer avoir fini d'écrire avant que la fenêtre ne se
+  // ferme réellement.
+  onBeforeQuit: (callback: () => void): (() => void) => {
+    const listener = () => callback()
+    ipcRenderer.on('app:beforeQuit', listener)
+    return () => ipcRenderer.removeListener('app:beforeQuit', listener)
+  },
+  confirmQuit: (): void => ipcRenderer.send('app:confirmQuit'),
 })

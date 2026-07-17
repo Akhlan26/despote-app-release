@@ -1,5 +1,6 @@
 import fs from 'node:fs/promises'
 import path from 'node:path'
+import type Database from 'better-sqlite3-multiple-ciphers'
 import { getDb } from '../db/connection'
 import { sanitizeFilename } from './sanitize'
 import {
@@ -7,25 +8,27 @@ import {
   downloadTrackToLibrary,
   CONCURRENT_DOWNLOADS,
   MAX_ATTEMPTS,
-  CONSECUTIVE_FAILURE_LIMIT,
   type TrackToDownload,
 } from './downloadManager'
+import { SpotifyRateLimitedError } from '../spotify/api'
+import { LIKED_SONGS_ID, getPlaylistCoverVersion } from '../library/playlists'
+import { isSwitchingProfile } from '../profiles/activeProfile'
 
-// Id spécial (aucune vraie playlist ne peut avoir cet id, AUTOINCREMENT part
-// à 1) : les titres likés ne sont pas une vraie playlist en base (pas de
-// ligne dans `playlists`), mais l'utilisateur veut pouvoir les télécharger
-// exactement comme une playlist — même liste déroulante, même dossier dédié,
-// même suivi de progression.
-export const LIKED_SONGS_ID = 0
+// Réexporté : les autres modules (main.ts, library/tracks.ts) continuent de
+// l'importer depuis ce fichier, comme avant — seule sa définition a bougé
+// (cf. le commentaire de LIKED_SONGS_ID dans library/playlists.ts, pour
+// éviter un import circulaire entre les deux fichiers).
+export { LIKED_SONGS_ID }
 
 export interface PlaylistInfo {
   id: number
   name: string
   trackCount: number
   downloadedCount: number
+  coverVersion: number | null
 }
 
-export function listPlaylists(): PlaylistInfo[] {
+export async function listPlaylists(): Promise<PlaylistInfo[]> {
   const db = getDb()
 
   const liked = db
@@ -38,10 +41,10 @@ export function listPlaylists(): PlaylistInfo[] {
     )
     .get() as { trackCount: number; downloadedCount: number }
 
-  const playlists = db
+  const rows = db
     .prepare(
       `SELECT
-         p.id AS id, p.name AS name,
+         p.id AS id, p.name AS name, p.cover_path AS coverPath,
          count(pt.track_id) AS trackCount,
          count(CASE WHEN t.file_path IS NOT NULL THEN 1 END) AS downloadedCount
        FROM playlists p
@@ -50,9 +53,20 @@ export function listPlaylists(): PlaylistInfo[] {
        GROUP BY p.id
        ORDER BY p.name`,
     )
-    .all() as PlaylistInfo[]
+    .all() as { id: number; name: string; coverPath: string | null; trackCount: number; downloadedCount: number }[]
 
-  return [{ id: LIKED_SONGS_ID, name: 'Titres likés', ...liked }, ...playlists]
+  // stat() par playlist pour la "version" de pochette (cf. son commentaire
+  // dans library/playlists.ts) : nombre de playlists toujours modeste pour un
+  // usage personnel, pas besoin de paralléliser autrement qu'avec
+  // Promise.all ici.
+  const playlists = await Promise.all(
+    rows.map(async ({ coverPath, ...rest }) => ({
+      ...rest,
+      coverVersion: await getPlaylistCoverVersion(coverPath),
+    })),
+  )
+
+  return [{ id: LIKED_SONGS_ID, name: 'Titres likés', coverVersion: null, ...liked }, ...playlists]
 }
 
 interface PlaylistTrack extends TrackToDownload {
@@ -108,6 +122,22 @@ function getPlaylistFolder(playlistId: number, playlistName: string): string {
     : path.join(getMusicRoot(), 'Playlists', sanitizeFilename(playlistName))
 }
 
+// Lien physique (même fichier sur le disque, deux chemins) plutôt qu'une
+// copie : un titre présent dans 5 playlists ne coûte l'espace disque qu'une
+// seule fois au lieu de 6 (bibliothèque + 5 copies). Musique/Despote Hi-Fi/
+// et ses sous-dossiers sont toujours sur le même volume NTFS, donc ça marche
+// en pratique ; le repli en copie couvre le cas où ce ne serait pas vrai
+// (EXDEV = source et destination sur des volumes différents).
+async function linkOrCopy(src: string, dest: string): Promise<void> {
+  await fs.rm(dest, { force: true })
+  try {
+    await fs.link(src, dest)
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== 'EXDEV') throw err
+    await fs.copyFile(src, dest)
+  }
+}
+
 export interface PlaylistDownloadProgress {
   title: string
   artist: string
@@ -116,7 +146,11 @@ export interface PlaylistDownloadProgress {
   remaining: number
 }
 
-export type PlaylistStopReason = 'done' | 'stopped' | 'circuit-breaker'
+// 'error' : même raisonnement que StopReason dans downloadManager.ts — un
+// échec inattendu hors du traitement d'un titre précis ne doit jamais faire
+// rejeter downloadPlaylist() (sinon 'playlist:finished' n'est jamais émis
+// côté main.ts et l'UI reste bloquée en silence, sans message).
+export type PlaylistStopReason = 'done' | 'stopped' | 'rate-limited' | 'error'
 export interface PlaylistFailure {
   title: string
   artist: string
@@ -132,6 +166,29 @@ const lastFailures = new Map<number, PlaylistFailure[]>()
 
 export function isPlaylistDownloading(playlistId: number): boolean {
   return activeDownloads.has(playlistId)
+}
+
+export function isAnyPlaylistDownloading(): boolean {
+  return activeDownloads.size > 0
+}
+
+// Utilisées lors d'un changement de profil (cf. profiles:switchProfile dans
+// main.ts) : demande l'arrêt de TOUS les téléchargements de playlist en
+// cours (pas un id précis, contrairement à requestPlaylistStop), pour que le
+// process puisse ensuite basculer la connexion DB vers le nouveau profil
+// sans qu'un worker resté en vol n'écrive dans la mauvaise base.
+export function requestAllPlaylistStops(): void {
+  for (const id of activeDownloads) requestPlaylistStop(id)
+}
+
+// À appeler seulement une fois isAnyPlaylistDownloading() redevenu false
+// (cf. l'attente dans profiles:switchProfile) : stopRequests devrait déjà
+// être vide à ce stade (chaque worker le nettoie en terminant), mais on
+// s'assure de repartir sur un état neuf pour le profil suivant plutôt que de
+// suivre uniquement les invariants internes.
+export function resetPlaylistDownloadState(): void {
+  stopRequests.clear()
+  lastFailures.clear()
 }
 
 // Arrêt "après le titre en cours", comme la queue principale : les titres
@@ -153,27 +210,69 @@ export function getPlaylistFailures(playlistId: number): PlaylistFailure[] {
 export async function downloadPlaylist(
   playlistId: number,
   onProgress: (progress: PlaylistDownloadProgress) => void,
-): Promise<{ copied: number; failed: number; stopReason: PlaylistStopReason }> {
-  if (activeDownloads.has(playlistId)) {
-    throw new Error('Ce téléchargement est déjà en cours.')
-  }
-
-  const db = getDb()
-  let playlistName = 'Titres likés'
-  if (playlistId !== LIKED_SONGS_ID) {
-    const playlist = db.prepare('SELECT name FROM playlists WHERE id = ?').get(playlistId) as
-      | { name: string }
-      | undefined
-    if (!playlist) {
-      throw new Error('Playlist introuvable.')
+): Promise<{
+  copied: number
+  failed: number
+  stopReason: PlaylistStopReason
+  retryAfterSeconds?: number
+  message?: string
+}> {
+  // Tout le corps est enveloppé (jusqu'au bout de la fonction) : downloadPlaylist()
+  // ne doit jamais rejeter sa promesse, sinon le 'then' fire-and-forget de
+  // main.ts (download:playlist) ne s'exécute jamais, 'playlist:finished'
+  // n'est jamais émis, et l'UI reste bloquée en silence sans le moindre
+  // message (cf. commentaire de PlaylistStopReason 'error').
+  try {
+    if (activeDownloads.has(playlistId)) {
+      throw new Error('Ce téléchargement est déjà en cours.')
     }
-    playlistName = playlist.name
+    // Même garde-fou que processQueue() (downloadManager.ts) et pour la même
+    // raison (audit du 17/07/2026) : refuse de démarrer un nouveau
+    // téléchargement de playlist tant qu'un changement de profil est en
+    // cours, pour ne jamais écrire sur la connexion DB en train de se fermer.
+    if (isSwitchingProfile()) {
+      throw new Error('Changement de profil en cours — réessaie dans un instant.')
+    }
+
+    const db = getDb()
+    let playlistName = 'Titres likés'
+    if (playlistId !== LIKED_SONGS_ID) {
+      const playlist = db.prepare('SELECT name FROM playlists WHERE id = ?').get(playlistId) as
+        | { name: string }
+        | undefined
+      if (!playlist) {
+        throw new Error('Playlist introuvable.')
+      }
+      playlistName = playlist.name
+    }
+
+    activeDownloads.add(playlistId)
+    stopRequests.delete(playlistId)
+    lastFailures.set(playlistId, [])
+
+    return await runPlaylistDownload(playlistId, playlistName, db, onProgress)
+  } catch (err) {
+    return {
+      copied: 0,
+      failed: 0,
+      stopReason: 'error',
+      message: err instanceof Error ? err.message : String(err),
+    }
   }
+}
 
-  activeDownloads.add(playlistId)
-  stopRequests.delete(playlistId)
-  lastFailures.set(playlistId, [])
-
+async function runPlaylistDownload(
+  playlistId: number,
+  playlistName: string,
+  db: Database.Database,
+  onProgress: (progress: PlaylistDownloadProgress) => void,
+): Promise<{
+  copied: number
+  failed: number
+  stopReason: PlaylistStopReason
+  retryAfterSeconds?: number
+  message?: string
+}> {
   try {
     const tracks = getPlaylistTracks(playlistId)
     const playlistDir = getPlaylistFolder(playlistId, playlistName)
@@ -182,14 +281,18 @@ export async function downloadPlaylist(
     let copied = 0
     let failed = 0
     let cursor = 0
-    let consecutiveFailures = 0
-    let circuitBroken = false
+    // Propriété d'objet plutôt que `let` capturé : TS ne "sur-rétrécit" pas
+    // le type d'une propriété d'objet à travers les frontières de closures
+    // (cf. le même commentaire dans downloadManager.ts).
+    const state: { rateLimitedBy: SpotifyRateLimitedError | null } = { rateLimitedBy: null }
 
     // Même résilience que la queue principale (downloadManager.ts) : chaque
-    // titre a droit à MAX_ATTEMPTS essais, et un coupe-circuit partagé entre
-    // workers arrête les nouvelles prises en cas de problème systémique
-    // (réseau coupé, spotDL cassé) plutôt que d'essayer aveuglément tous les
-    // titres restants un par un.
+    // titre a droit à MAX_ATTEMPTS essais. Pas de coupe-circuit sur les
+    // échecs "normaux" (contenu introuvable...) — un titre en échec ne doit
+    // jamais arrêter les autres, l'utilisateur voit les échecs dans le
+    // panneau dédié (getPlaylistFailures) et gère ça après coup. Un
+    // SpotifyRateLimitedError est différent : systémique, donc pas retenté
+    // ici (cf. son commentaire dans spotify/api.ts) — il remonte tel quel.
     async function attemptTrack(track: PlaylistTrack): Promise<{ ok: boolean; error?: string }> {
       for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
         try {
@@ -208,14 +311,15 @@ export async function downloadPlaylist(
 
           const ext = path.extname(track.filePath)
           const destBase = `${String(track.position + 1).padStart(3, '0')} - ${sanitizeFilename(track.artistName)} - ${sanitizeFilename(track.title)}`
-          await fs.copyFile(track.filePath, path.join(playlistDir, `${destBase}${ext}`))
+          await linkOrCopy(track.filePath, path.join(playlistDir, `${destBase}${ext}`))
 
           if (track.lyricsPath) {
-            await fs.copyFile(track.lyricsPath, path.join(playlistDir, `${destBase}.lrc`))
+            await linkOrCopy(track.lyricsPath, path.join(playlistDir, `${destBase}.lrc`))
           }
 
           return { ok: true }
         } catch (err) {
+          if (err instanceof SpotifyRateLimitedError) throw err
           const message = err instanceof Error ? err.message : String(err)
           if (attempt === MAX_ATTEMPTS - 1) return { ok: false, error: message }
         }
@@ -225,7 +329,7 @@ export async function downloadPlaylist(
 
     async function worker(): Promise<void> {
       for (;;) {
-        if (circuitBroken || stopRequests.has(playlistId)) return
+        if (stopRequests.has(playlistId) || state.rateLimitedBy) return
 
         const track = tracks[cursor++]
         if (!track) return
@@ -233,15 +337,22 @@ export async function downloadPlaylist(
 
         onProgress({ title: track.title, artist: track.artistName, status: 'downloading', remaining })
 
-        const result = await attemptTrack(track)
+        let result: { ok: boolean; error?: string }
+        try {
+          result = await attemptTrack(track)
+        } catch (err) {
+          if (err instanceof SpotifyRateLimitedError) {
+            state.rateLimitedBy = err
+            return
+          }
+          throw err
+        }
 
         if (result.ok) {
           copied++
-          consecutiveFailures = 0
           onProgress({ title: track.title, artist: track.artistName, status: 'copied', remaining })
         } else {
           failed++
-          consecutiveFailures++
           lastFailures.get(playlistId)?.push({
             title: track.title,
             artist: track.artistName,
@@ -254,21 +365,18 @@ export async function downloadPlaylist(
             error: result.error,
             remaining,
           })
-          if (consecutiveFailures >= CONSECUTIVE_FAILURE_LIMIT) {
-            circuitBroken = true
-          }
         }
       }
     }
 
     await Promise.all(Array.from({ length: CONCURRENT_DOWNLOADS }, () => worker()))
 
-    const stopReason: PlaylistStopReason = circuitBroken
-      ? 'circuit-breaker'
+    const stopReason: PlaylistStopReason = state.rateLimitedBy
+      ? 'rate-limited'
       : stopRequests.has(playlistId)
         ? 'stopped'
         : 'done'
-    return { copied, failed, stopReason }
+    return { copied, failed, stopReason, retryAfterSeconds: state.rateLimitedBy?.retryAfterSeconds }
   } finally {
     activeDownloads.delete(playlistId)
     stopRequests.delete(playlistId)

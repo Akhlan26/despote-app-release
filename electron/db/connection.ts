@@ -1,16 +1,40 @@
 import Database from 'better-sqlite3-multiple-ciphers'
 import path from 'node:path'
-import { app } from 'electron'
+import fs from 'node:fs'
 import { getOrCreateEncryptionKey } from './encryptionKey'
 import { applySchema } from './schema'
+import { getProfileDbPath } from '../profiles/profileStore'
+import { getActiveProfile } from '../profiles/activeProfile'
 
+// Une seule instance ouverte à la fois — mais PAS forcément une seule par
+// process : changer de profil (cf. profiles:switchProfile dans main.ts) ferme
+// cette instance (closeDb) et laisse getDb() en rouvrir une nouvelle sur la
+// base du profil suivant, sans jamais redémarrer le process. D'où le besoin
+// de closeDb() ci-dessous, absent tant que le seul moyen de changer de
+// profil était de relancer toute l'app.
 let db: Database.Database | null = null
+
+// La clé est interpolée directement dans un PRAGMA (SQLite n'accepte pas de
+// paramètre lié pour un PRAGMA) : on valide donc son format en amont plutôt
+// que de faire confiance aveuglément à ce que renvoie le Credential Manager.
+// Ça ferme le seul scénario où un attaquant ayant déjà compromis le
+// Credential Manager de la session Windows (donc déjà un accès très
+// privilégié) pourrait injecter autre chose qu'une clé hex dans le PRAGMA.
+const HEX_KEY_PATTERN = /^[0-9a-f]{64}$/
+
+function assertValidKey(key: string): string {
+  if (!HEX_KEY_PATTERN.test(key)) {
+    throw new Error('Clé de chiffrement SQLCipher invalide (format hex 64 caractères attendu).')
+  }
+  return key
+}
 
 export function getDb(): Database.Database {
   if (db) return db
 
-  const dbPath = path.join(app.getPath('userData'), 'despote.db')
-  const key = getOrCreateEncryptionKey()
+  const dbPath = getProfileDbPath(getActiveProfile().id)
+  fs.mkdirSync(path.dirname(dbPath), { recursive: true })
+  const key = assertValidKey(getOrCreateEncryptionKey())
 
   const instance = new Database(dbPath)
   // Chiffrement au repos de tout le fichier (SQLCipher), pas seulement des
@@ -31,4 +55,17 @@ export function getDb(): Database.Database {
 
   db = instance
   return db
+}
+
+// Ferme proprement la base du profil actif avant de basculer vers un autre
+// profil (cf. profiles:switchProfile dans main.ts) — sans ça, le prochain
+// getDb() renverrait encore l'ancienne connexion (SQLite pointant vers la
+// base du MAUVAIS profil) au lieu d'en ouvrir une nouvelle sur la bonne.
+// Ne fait rien si aucune base n'est ouverte (ex. juste après le lancement,
+// avant qu'un premier profil n'ait été activé).
+export function closeDb(): void {
+  if (db) {
+    db.close()
+    db = null
+  }
 }
