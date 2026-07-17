@@ -28,7 +28,7 @@ function rotateIfNeeded(filePath: string): void {
   }
 }
 
-export function logError(type: 'uncaughtException' | 'unhandledRejection', error: unknown): void {
+export function logError(type: 'uncaughtException' | 'unhandledRejection' | 'handled', error: unknown): void {
   try {
     const filePath = getErrorLogPath()
     fs.mkdirSync(path.dirname(filePath), { recursive: true })

@@ -125,3 +125,17 @@ Les recommandations logicielles (libs, versions, patterns) évoluent vite ; ne j
 - Plan de développement séquencé par phase (MVP d'abord)
 - Code du MVP, phase par phase, avec instructions d'installation Windows claires
 - Identification explicite des points bloquants ou incertains (limites API Spotify, fiabilité du matching audio...) plutôt que de les esquiver
+
+## Méthode de dev — voir DESPOTE_PHASE1.md
+Le fichier DESPOTE_PHASE1.md (racine du repo) fait autorité pour la méthode :
+rituel des 5 failles en fin d'étape (§8), séquencement des phases, protocole
+de tests manuels (§7). CLAUDE.md documente l'état du code ; DESPOTE_PHASE1.md
+documente la méthode et l'historique des décisions. En cas de divergence
+constatée entre les deux, la signaler plutôt que trancher silencieusement.
+
+Dette resolue : electron/db/encryptionKey.ts, getOrCreateEncryptionKey() —
+try/catch (panne Credential Manager) codé, rituel des 5 failles passé
+(voir DESPOTE_PHASE1.md §5bis, "RÉSOLUE"). Reste ouvert, sciemment reporté :
+une clé récupérée avec succès mais fausse ne lève pas la même erreur dédiée
+(item 6 du rituel), et le test §7 #12 en conditions réelles non exécuté
+(tenté, abandonné — VaultSvc redémarre automatiquement sous Windows).
