@@ -38,7 +38,7 @@ function DownloadStatus({ trackCount, downloadedCount }: { trackCount: number; d
   }
   if (downloadedCount === trackCount) {
     return (
-      <span className="small-text" style={{ display: 'flex', alignItems: 'center', gap: '0.3em', color: 'var(--accent-yellow)' }}>
+      <span className="small-text" style={{ display: 'flex', alignItems: 'center', gap: '0.3em', fontWeight: 700 }}>
         <CheckCircle2 size={14} /> Téléchargée
       </span>
     )
@@ -75,8 +75,17 @@ function PlaylistCardMenu({
     function handleClickOutside(e: MouseEvent) {
       if (menuRef.current && !menuRef.current.contains(e.target as Node)) setOpen(false)
     }
+    // Échap : cf. le même ajout dans TrackMenu.tsx (même limite — items
+    // atteints par Tab, pas de fermeture clavier sans ça).
+    function handleKeyDown(e: KeyboardEvent) {
+      if (e.key === 'Escape') setOpen(false)
+    }
     document.addEventListener('mousedown', handleClickOutside)
-    return () => document.removeEventListener('mousedown', handleClickOutside)
+    document.addEventListener('keydown', handleKeyDown)
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside)
+      document.removeEventListener('keydown', handleKeyDown)
+    }
   }, [open])
 
   function act(action: () => void) {
@@ -168,7 +177,11 @@ export default function PlaylistsGrid({
   return (
     <>
       <div className="playlist-create-bar card">
+        <label htmlFor="playlist-create-name" className="sr-only">
+          Nom de la nouvelle playlist
+        </label>
         <input
+          id="playlist-create-name"
           type="text"
           placeholder="Nom de la nouvelle playlist"
           value={newPlaylistName}
@@ -199,7 +212,11 @@ export default function PlaylistsGrid({
               {isRenaming ? (
                 <>
                   <PlaylistCover playlistId={p.id} coverVersion={p.coverVersion} trackIds={coverTrackIds[p.id] ?? []} />
+                  <label htmlFor={`playlist-rename-${p.id}`} className="sr-only">
+                    Renommer la playlist
+                  </label>
                   <input
+                    id={`playlist-rename-${p.id}`}
                     type="text"
                     value={renameValue}
                     onChange={(e) => onRenameValueChange(e.target.value)}

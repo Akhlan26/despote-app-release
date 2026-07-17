@@ -7,7 +7,7 @@ import { getDb, closeDb } from './db/connection'
 import { login, logout, isConnected, resetAuthCache } from './auth/spotifyAuth'
 import {
   REDIRECT_URI,
-  getStoredSpotifyClientId,
+  getSpotifyClientId,
   setStoredSpotifyClientId,
   validateClientIdFormat,
 } from './auth/config'
@@ -76,7 +76,9 @@ import {
   removeProfilePicture,
   getProfilePictureFile,
 } from './profiles/profileStore'
-import { setActiveProfile, setSwitchingProfile } from './profiles/activeProfile'
+import { setActiveProfile, setSwitchingProfile, getActiveProfile, hasActiveProfile } from './profiles/activeProfile'
+import { resolveWithinRoot } from './lib/pathGuard'
+import { logError, getErrorLogPath } from './lib/errorLog'
 
 // webSecurity reste activé (cf. createWindow) : Chromium bloque donc le
 // chargement de file:// depuis une page dont l'origine n'est pas file:// —
@@ -95,16 +97,21 @@ protocol.registerSchemesAsPrivileged([
   },
 ])
 
-// Filet minimal, pas un système de logs : sans ce handler, une exception non
-// rattrapée dans le main process (ex. hors d'un ipcMain.handle) crashe tout
-// le process Electron en silence, sans aucune trace exploitable. console.error
-// seul (jamais écrit sur disque) — pas de risque de fuite de secret puisqu'il
-// n'y a par ailleurs aucun logger persistant dans l'app (voir CLAUDE.md).
+// Sans ce handler, une exception non rattrapée dans le main process (ex.
+// hors d'un ipcMain.handle) crashe tout le process Electron en silence, sans
+// aucune trace exploitable. console.error reste le filet immédiat (visible
+// en dev) ; logError (electron/lib/errorLog.ts) ajoute maintenant une trace
+// persistante sur disque (userData/logs/error-log.json) — un fichier local
+// simple, pas de service externe (pas de Sentry), lisible depuis Réglages →
+// "Voir les logs d'erreurs". Écriture synchrone et déjà protégée par son
+// propre try/catch : ne peut pas transformer un crash en un second crash.
 process.on('uncaughtException', (err) => {
   console.error('Exception non capturée dans le main process :', err)
+  logError('uncaughtException', err)
 })
 process.on('unhandledRejection', (reason) => {
   console.error('Rejet de promesse non géré dans le main process :', reason)
+  logError('unhandledRejection', reason)
 })
 
 const AUDIO_MIME_TYPES: Record<string, string> = {
@@ -141,6 +148,15 @@ let mainWindow: BrowserWindow | null = null
 // (vérifié en pratique : la sauvegarde périodique suffisait rarement à
 // capturer l'état juste avant une fermeture).
 let readyToClose = false
+// Filet de sécurité sur ce handshake : si le renderer ne répond jamais (plus
+// de listener 'app:beforeQuit' actif — ex. son profil actif vient d'être
+// supprimé pendant qu'il tournait encore, cf. profiles:delete, ce qui
+// démonte <App> sans jamais envoyer app:confirmQuit — ou crash du renderer),
+// la fenêtre ne doit jamais rester bloquée indéfiniment. Découvert en E2E
+// (tests/app.spec.ts) : sans ce filet, seul un taskkill externe débloquait
+// la fermeture.
+let closeHandshakeTimeout: ReturnType<typeof setTimeout> | null = null
+const CLOSE_HANDSHAKE_TIMEOUT_MS = 3000
 
 function createWindow(): void {
   mainWindow = new BrowserWindow({
@@ -149,6 +165,11 @@ function createWindow(): void {
     minWidth: 960,
     minHeight: 600,
     backgroundColor: '#121212',
+    // En packagé, Windows affiche déjà l'icône embarquée dans l'exe (cf.
+    // build.win.icon dans package.json) sans rien à préciser ici — utile
+    // seulement en dev, où l'app tourne via l'electron.exe générique
+    // (icône Electron par défaut) plutôt que l'exe packagé.
+    icon: VITE_DEV_SERVER_URL ? path.join(__dirname, '../build/icon.png') : undefined,
     webPreferences: {
       // Isolation obligatoire : le renderer ne partage jamais son contexte JS
       // avec le preload/main. Sans ça, une injection côté renderer (ex. via
@@ -183,6 +204,12 @@ function createWindow(): void {
     if (readyToClose) return
     event.preventDefault()
     mainWindow?.webContents.send('app:beforeQuit')
+
+    if (closeHandshakeTimeout) clearTimeout(closeHandshakeTimeout)
+    closeHandshakeTimeout = setTimeout(() => {
+      readyToClose = true
+      mainWindow?.close()
+    }, CLOSE_HANDSHAKE_TIMEOUT_MS)
   })
 
   mainWindow.on('closed', () => {
@@ -219,9 +246,22 @@ ipcMain.handle(
     setProfilePin(profileId, currentPin, newPin),
 )
 
-ipcMain.handle('profiles:delete', (_event, profileId: string, currentPin: string | null) =>
-  deleteProfile(profileId, currentPin),
-)
+// wasActive calculé AVANT deleteProfile() : la suppression retire l'entrée
+// de profiles.json mais ne touche jamais au pointeur en mémoire de
+// profiles/activeProfile.ts (le même comportement que profiles:switchProfile,
+// qui ne le vide pas non plus — c'est au renderer de réactiver un profil
+// ensuite). Le hook beforeFileRemoval ferme la DB avant que deleteProfile()
+// ne supprime le dossier du profil (cf. son commentaire dans
+// profileStore.ts) ; l'événement profiles:activeDeleted, envoyé une fois la
+// suppression terminée, fait sortir le renderer de <App> vers le sélecteur
+// de profil AVANT que la moindre fermeture de fenêtre ne soit demandée —
+// sans lui, <App> restait monté (timer de sauvegarde périodique compris)
+// pour un profil qui n'existe plus sur le disque.
+ipcMain.handle('profiles:delete', async (_event, profileId: string, currentPin: string | null) => {
+  const wasActive = hasActiveProfile() && getActiveProfile().id === profileId
+  await deleteProfile(profileId, currentPin, wasActive ? shutdownActiveProfileState : undefined)
+  if (wasActive) mainWindow?.webContents.send('profiles:activeDeleted')
+})
 
 // Photo de profil : même principe que 'library:setPlaylistCover' plus bas —
 // le sélecteur de fichier tourne dans le main process (dialog.showOpenDialog),
@@ -321,33 +361,37 @@ ipcMain.handle('profiles:activate', async (_event, profileId: string, pin: strin
   return { ok: true as const, id: profile.id, name: profile.name }
 })
 
-// Changer de profil SANS jamais redémarrer le process (contrairement à la
-// première version de cette fonction, qui appelait app.relaunch()/fermait la
-// fenêtre — ça provoquait un plantage constaté en pratique, et de toute
-// façon un redémarrage complet était un marteau-pilon pour le vrai problème :
-// l'état en mémoire du profil précédent — token Spotify en cache, file de
-// téléchargement, process spotDL actifs — qui ne doit jamais "fuiter" vers
-// le profil suivant). On réinitialise cet état directement à la place.
+// Arrête tout téléchargement en cours et ferme la connexion DB du profil
+// actif — préalable commun à profiles:switchProfile (changement volontaire,
+// SANS jamais redémarrer le process : une première version appelait
+// app.relaunch()/fermait la fenêtre, ça provoquait un plantage constaté en
+// pratique) ET à profiles:delete quand le profil supprimé est celui
+// actuellement actif (suppression déclenchée directement via IPC sans passer
+// par "Changer de profil" d'abord — cf. tests/app.spec.ts, où ça laissait le
+// renderer croire sa base encore valide). Dans les deux cas, l'état en
+// mémoire du profil précédent (token Spotify en cache, file de
+// téléchargement, process spotDL actifs) ne doit jamais "fuiter" vers la
+// suite — qu'il s'agisse du profil suivant ou de rien du tout.
 //
 // Ordre important : on arrête TOUT téléchargement en cours (queue + chaque
 // playlist active) et on ATTEND que ça soit vraiment fini (pas juste
-// "demandé") avant de fermer la connexion à la base du profil actuel — une
-// seule connexion getDb() partagée dans ce process (cf. db/connection.ts) ;
-// si un worker écrivait encore pendant qu'on bascule vers la base du
-// nouveau profil, l'écriture irait dans la MAUVAISE base. Le délai de 15s
-// est une limite de sécurité, pas une attente normale : killActiveSpotdlProcesses()
+// "demandé") avant de fermer la connexion — une seule connexion getDb()
+// partagée dans ce process (cf. db/connection.ts) ; si un worker écrivait
+// encore pendant la fermeture, l'écriture échouerait ou irait dans la
+// mauvaise base une fois un nouveau profil activé. Le délai de 15s est une
+// limite de sécurité, pas une attente normale : killActiveSpotdlProcesses()
 // devrait faire redescendre isDownloading()/isAnyPlaylistDownloading() à
 // false en quelques centaines de ms dans l'immense majorité des cas.
 //
 // setSwitchingProfile(true) posé AVANT requestStop() et retiré seulement à
 // la toute fin (finally) : ferme la fenêtre de course trouvée lors de
 // l'audit du 17/07/2026 — sans lui, un download:enqueueAndPrioritize
-// déclenché par un simple changement de titre en lecture pendant le switch
+// déclenché par un simple changement de titre en lecture pendant l'arrêt
 // pouvait relancer processQueue() (qui réinitialise stopRequested à son
 // démarrage), annulant l'arrêt déjà demandé et risquant une écriture sur la
 // connexion DB en train de se fermer. processQueue()/downloadPlaylist()
 // consultent ce drapeau et refusent de démarrer tant qu'il est actif.
-ipcMain.handle('profiles:switchProfile', async () => {
+async function shutdownActiveProfileState(): Promise<void> {
   setSwitchingProfile(true)
   try {
     requestStop()
@@ -363,11 +407,16 @@ ipcMain.handle('profiles:switchProfile', async () => {
     resetAuthCache()
     resetQueueState()
     resetPlaylistDownloadState()
-
-    return { ok: true }
   } finally {
     setSwitchingProfile(false)
   }
+}
+
+// Changer de profil SANS jamais redémarrer le process — cf. le commentaire
+// de shutdownActiveProfileState pour le raisonnement complet.
+ipcMain.handle('profiles:switchProfile', async () => {
+  await shutdownActiveProfileState()
+  return { ok: true }
 })
 
 // Canal IPC de test pour l'étape 1 : ouvre (ou crée) la base SQLCipher et
@@ -405,7 +454,16 @@ ipcMain.handle('auth:logout', () => {
 // refresh token (tokenStore.ts). Validation de format côté main process en
 // plus du renderer (auth:validateClientId) : le renderer ne doit jamais être
 // la seule ligne de défense, même pour une donnée non sensible comme celle-ci.
-ipcMain.handle('settings:getSpotifyClientId', () => ({ clientId: getStoredSpotifyClientId() }))
+//
+// getSpotifyClientId() (pas getStoredSpotifyClientId() seule) : ce canal sert
+// à la fois à préremplir l'écran 4 du wizard ET à décider si App.tsx doit
+// l'afficher au démarrage (wizardOpen = !clientId, cf. App.tsx). Sans le repli
+// `.env` que getSpotifyClientId() fait déjà pour le flow OAuth réel
+// (spotifyAuth.ts), un profil tout neuf voyait le wizard à CHAQUE lancement
+// même sur un poste de dev avec SPOTIFY_CLIENT_ID déjà dans .env — seule la
+// base était consultée. `|| null` préserve le contrat `string | null` du
+// canal (chaîne vide == rien de configuré, comme avant).
+ipcMain.handle('settings:getSpotifyClientId', () => ({ clientId: getSpotifyClientId() || null }))
 
 ipcMain.handle('settings:setSpotifyClientId', (_event, clientId: string) => {
   const result = validateClientIdFormat(String(clientId))
@@ -633,10 +691,29 @@ ipcMain.handle('download:openMusicFolder', async () => {
   if (error) throw new Error(error)
 })
 
+// Ouvre le journal d'erreurs (electron/lib/errorLog.ts) dans l'éditeur texte
+// par défaut de Windows — même mécanisme que download:openMusicFolder.
+// Crée un fichier vide s'il n'existe pas encore (aucune erreur enregistrée) :
+// évite un état "rien à afficher" à gérer séparément côté UI, shell.openPath
+// s'attend à un fichier réel.
+ipcMain.handle('app:openErrorLog', async () => {
+  const filePath = getErrorLogPath()
+  if (!fsSync.existsSync(filePath)) {
+    await fs.mkdir(path.dirname(filePath), { recursive: true })
+    await fs.writeFile(filePath, '', 'utf-8')
+  }
+  const error = await shell.openPath(filePath)
+  if (error) throw new Error(error)
+})
+
 // Réponse du renderer à 'app:beforeQuit' une fois la sauvegarde terminée
 // (l'appel setAppState lui-même a déjà abouti à ce moment, cf. commentaire
 // de readyToClose) : on peut fermer la fenêtre pour de vrai maintenant.
 ipcMain.on('app:confirmQuit', () => {
+  if (closeHandshakeTimeout) {
+    clearTimeout(closeHandshakeTimeout)
+    closeHandshakeTimeout = null
+  }
   readyToClose = true
   mainWindow?.close()
 })
@@ -743,21 +820,17 @@ app.whenReady().then(async () => {
         })
       }
 
-      const musicRoot = path.resolve(getMusicRoot())
-      // NTFS n'est pas sensible à la casse : fs.realpath() peut renvoyer une
-      // casse différente de celle construite par app.getPath('music') (casse
-      // "réelle" du disque vs celle du profil Windows). Comparer en
-      // minuscules uniquement sur Windows évite un faux rejet d'un fichier
-      // pourtant bien dans musicRoot — sans jamais élargir ce qui est
-      // accepté (l'ambiguïté ne joue que dans le sens "rejette à tort",
-      // jamais "accepte à tort").
-      const musicRootForCompare = process.platform === 'win32' ? musicRoot.toLowerCase() : musicRoot
-
+      // Même vérification (realpath + comparaison insensible à la casse sur
+      // Windows + préfixe avec séparateur) que library/tracks.ts et
+      // library/playlists.ts utilisent déjà via isWithinRoot — cf. son
+      // commentaire dans lib/pathGuard.ts pour le détail complet (dossier
+      // "Despote Hi-Fi Voisin", casse NTFS...). Un seul endroit à corriger si
+      // cette logique doit un jour changer, plutôt que deux copies à tenir
+      // en synchronisation.
       let requestedPath = decodeURIComponent(url.pathname)
       if (/^\/[a-zA-Z]:/.test(requestedPath)) requestedPath = requestedPath.slice(1)
-      const resolved = await fs.realpath(path.resolve(requestedPath))
-      const resolvedForCompare = process.platform === 'win32' ? resolved.toLowerCase() : resolved
-      if (resolvedForCompare !== musicRootForCompare && !resolvedForCompare.startsWith(musicRootForCompare + path.sep)) {
+      const resolved = await resolveWithinRoot(requestedPath, getMusicRoot())
+      if (!resolved) {
         return new Response('Interdit', { status: 403 })
       }
 

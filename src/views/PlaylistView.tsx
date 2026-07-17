@@ -3,7 +3,7 @@ import { CheckCircle2, Download, ImageOff, ImagePlus, Pause, Pencil, Trash2, XCi
 import { ProgressBar, Spinner } from '../components/Indicators'
 import PlaylistCover from '../components/PlaylistCover'
 import TrackTable from '../components/TrackTable'
-import type { LibraryTrack, PlaylistInfo } from '../lib/types'
+import type { LibraryTrack, PlaylistInfo, PlaylistOption } from '../lib/types'
 
 interface PlaylistProgressInfo {
   title: string
@@ -26,7 +26,7 @@ interface PlaylistViewProps {
   canManage: boolean
   tracks: LibraryTrack[]
   currentTrackId: number | null
-  playlists: PlaylistInfo[]
+  playlists: PlaylistOption[]
   onPlay: (trackId: number) => void
   onAddToQueue: (track: LibraryTrack) => void
   onAddToPlaylist: (playlistId: number, trackId: number) => void
@@ -129,7 +129,11 @@ export default function PlaylistView({
         <div style={{ flex: 1, minWidth: 0 }}>
           {isRenaming ? (
             <div style={{ display: 'flex', gap: '0.4em', alignItems: 'center' }}>
+              <label htmlFor="playlist-view-rename" className="sr-only">
+                Renommer la playlist
+              </label>
               <input
+                id="playlist-view-rename"
                 type="text"
                 value={renameValue}
                 onChange={(e) => onRenameValueChange(e.target.value)}

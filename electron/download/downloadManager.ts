@@ -283,6 +283,41 @@ export interface TrackToDownload {
   albumTitle: string | null
 }
 
+// Chemins audio finaux réservés dans CE process (workers concurrents de
+// downloadPlaylist, cf. CONCURRENT_DOWNLOADS dans playlistDownload.ts) : deux
+// titres avec des spotify_id différents peuvent produire exactement le même
+// artiste + album + titre (reprise/remaster réimporté sous un nouvel id,
+// single et compilation partageant les mêmes métadonnées...). file_path est
+// UNIQUE en base (schema.ts) — sans ce garde-fou, le second titre finalisé en
+// même temps que le premier écraserait D'ABORD silencieusement le fichier
+// audio du premier (moveFile fait un fs.rename, qui remplace la destination
+// sans avertissement), puis échouerait ENSUITE sur la contrainte UNIQUE en
+// base, laissant le premier titre pointer vers un fichier qui contient
+// désormais la mauvaise chanson. resolveFinalAudioPath (ci-dessous) vérifie
+// donc AVANT tout déplacement — ce Set couvre la concurrence intra-process,
+// la requête sur `tracks` couvre les titres déjà en bibliothèque depuis une
+// session précédente — et ajoute un suffixe " (2)", " (3)"... si besoin.
+const reservedAudioPaths = new Set<string>()
+
+function resolveFinalAudioPath(
+  db: Database.Database,
+  trackId: number,
+  finalDir: string,
+  fileBase: string,
+): string {
+  for (let n = 1; ; n++) {
+    const candidateBase = n === 1 ? fileBase : `${fileBase} (${n})`
+    const candidate = path.join(finalDir, `${candidateBase}.${AUDIO_FORMAT}`)
+    if (reservedAudioPaths.has(candidate)) continue
+    const takenByAnotherTrack = db
+      .prepare('SELECT 1 FROM tracks WHERE file_path = ? AND id != ?')
+      .get(candidate, trackId)
+    if (takenByAnotherTrack) continue
+    reservedAudioPaths.add(candidate)
+    return candidate
+  }
+}
+
 // Déplace le résultat spotDL (audio + paroles éventuelles) vers Artiste/
 // Album/Titre.mp3 et met à jour tracks.file_path/lyrics_path — extrait de
 // downloadTrackToLibrary (ci-dessous) pour être réutilisé tel quel par
@@ -301,29 +336,40 @@ async function finalizeTrackFiles(track: TrackToDownload, spotdlResult: SpotdlRe
   const finalDir = path.join(getMusicRoot(), artistDir, albumDir)
   await fs.mkdir(finalDir, { recursive: true })
 
-  const finalAudioPath = path.join(finalDir, `${fileBase}.${AUDIO_FORMAT}`)
-  await moveFile(audioPath, finalAudioPath)
+  const finalAudioPath = resolveFinalAudioPath(db, track.trackId, finalDir, fileBase)
+  try {
+    await moveFile(audioPath, finalAudioPath)
 
-  // Un échec du déplacement des paroles (verrou antivirus, EXDEV...) ne
-  // doit jamais faire échouer tout le titre — l'audio est déjà en place à
-  // ce stade. Même logique que le repli sans paroles de spotdlRunner.ts :
-  // les paroles sont un bonus, jamais une condition de réussite.
-  let finalLyricsPath: string | null = null
-  if (lyricsPath) {
-    const candidateLyricsPath = path.join(finalDir, `${fileBase}.lrc`)
-    try {
-      await moveFile(lyricsPath, candidateLyricsPath)
-      finalLyricsPath = candidateLyricsPath
-    } catch {
-      finalLyricsPath = null
+    // Un échec du déplacement des paroles (verrou antivirus, EXDEV...) ne
+    // doit jamais faire échouer tout le titre — l'audio est déjà en place à
+    // ce stade. Même logique que le repli sans paroles de spotdlRunner.ts :
+    // les paroles sont un bonus, jamais une condition de réussite.
+    let finalLyricsPath: string | null = null
+    if (lyricsPath) {
+      // Même base que finalAudioPath (suffixe de désambiguïsation compris,
+      // cf. resolveFinalAudioPath) pour que les deux fichiers restent
+      // appariés — path.extname reste correct même si AUDIO_FORMAT change.
+      const candidateLyricsPath =
+        finalAudioPath.slice(0, -path.extname(finalAudioPath).length) + '.lrc'
+      try {
+        await moveFile(lyricsPath, candidateLyricsPath)
+        finalLyricsPath = candidateLyricsPath
+      } catch {
+        finalLyricsPath = null
+      }
     }
-  }
 
-  db.prepare('UPDATE tracks SET file_path = ?, lyrics_path = ? WHERE id = ?').run(
-    finalAudioPath,
-    finalLyricsPath,
-    track.trackId,
-  )
+    db.prepare('UPDATE tracks SET file_path = ?, lyrics_path = ? WHERE id = ?').run(
+      finalAudioPath,
+      finalLyricsPath,
+      track.trackId,
+    )
+  } finally {
+    // Libère la réservation qu'il y ait eu succès (la ligne DB fait
+    // désormais foi pour les prochains appels) ou échec (un retry doit
+    // pouvoir retenter le même chemin plutôt que de s'incrémenter pour rien).
+    reservedAudioPaths.delete(finalAudioPath)
+  }
 }
 
 // Cœur du téléchargement D'UN SEUL TITRE, réutilisé par downloadSingleTrack

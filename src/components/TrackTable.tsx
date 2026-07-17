@@ -2,14 +2,14 @@ import { memo, useLayoutEffect, useRef, useState } from 'react'
 import { useVirtualizer } from '@tanstack/react-virtual'
 import { Check, Play } from 'lucide-react'
 import { formatDuration } from '../lib/format'
-import type { LibraryTrack, PlaylistInfo } from '../lib/types'
+import type { LibraryTrack, PlaylistOption } from '../lib/types'
 import TrackMenu from './TrackMenu'
 import TrackCover from './TrackCover'
 
 interface TrackTableProps {
   tracks: LibraryTrack[]
   currentTrackId: number | null
-  playlists: PlaylistInfo[]
+  playlists: PlaylistOption[]
   onPlay: (trackId: number) => void
   onAddToQueue: (track: LibraryTrack) => void
   onAddToPlaylist: (playlistId: number, trackId: number) => void
@@ -137,7 +137,11 @@ function TrackTable({
               <td>{t.artist}</td>
               <td>{t.album ?? '—'}</td>
               <td style={{ textAlign: 'right' }}>{formatDuration(t.duration)}</td>
-              <td style={{ textAlign: 'center' }}>{t.downloaded && <Check size={14} color="var(--accent-yellow)" />}</td>
+              {/* Pas de couleur codée en dur : hérite de currentColor, donc
+                  var(--ink) sur une ligne active (cf. .track-table tr.active
+                  td) plutôt qu'une teinte fixe qui deviendrait illisible sur
+                  le fond accent de la ligne en cours de lecture. */}
+              <td style={{ textAlign: 'center' }}>{t.downloaded && <Check size={14} />}</td>
               <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
                 {t.downloaded && (
                   <button onClick={() => onPlay(t.id)} title="Lire">

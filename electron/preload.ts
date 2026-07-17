@@ -15,7 +15,10 @@ interface ProfileSummaryDTO {
 // exposée ici doit correspondre à un canal `ipcMain.handle` précis et
 // n'accepter/retourner que des données sérialisables — jamais d'objet Node
 // (fs, child_process...) ni de référence directe.
-contextBridge.exposeInMainWorld('despote', {
+// const nommée pour que `typeof despoteApi` capture le type exact de l'API —
+// src/vite-env.d.ts importe ce type (DespoteAPI) au lieu de le retyper à la
+// main, ce qui laissait jusque-là les deux copies diverger silencieusement.
+const despoteApi = {
   getVersion: (): Promise<string> => ipcRenderer.invoke('app:getVersion'),
 
   // Sélecteur de profil (usage partagé sur une même session Windows) :
@@ -44,6 +47,15 @@ contextBridge.exposeInMainWorld('despote', {
   ): Promise<{ ok: true; id: string; name: string } | { ok: false; lockedForSeconds?: number }> =>
     ipcRenderer.invoke('profiles:activate', profileId, pin),
   switchProfile: (): Promise<{ ok: true }> => ipcRenderer.invoke('profiles:switchProfile'),
+  // Émis par le main process quand le profil actif vient d'être supprimé
+  // (profiles:delete) SANS passer par switchProfile d'abord — le renderer
+  // doit revenir au sélecteur de profil, <App> ne pouvant plus rien faire
+  // d'utile pour un profil qui n'existe plus sur le disque.
+  onActiveProfileDeleted: (callback: () => void): (() => void) => {
+    const listener = () => callback()
+    ipcRenderer.on('profiles:activeDeleted', listener)
+    return () => ipcRenderer.removeListener('profiles:activeDeleted', listener)
+  },
 
   dbHealth: (): Promise<{ encrypted: boolean; tables: string[]; trackCount: number }> =>
     ipcRenderer.invoke('db:health'),
@@ -99,6 +111,7 @@ contextBridge.exposeInMainWorld('despote', {
     return () => ipcRenderer.removeListener('download:finished', listener)
   },
   openMusicFolder: (): Promise<void> => ipcRenderer.invoke('download:openMusicFolder'),
+  openErrorLog: (): Promise<void> => ipcRenderer.invoke('app:openErrorLog'),
 
   retryFailedDownloads: (): Promise<{ retried: number }> => ipcRenderer.invoke('download:retryFailed'),
   listFailedDownloads: (): Promise<{ title: string; artist: string; error: string }[]> =>
@@ -213,4 +226,8 @@ contextBridge.exposeInMainWorld('despote', {
     return () => ipcRenderer.removeListener('app:beforeQuit', listener)
   },
   confirmQuit: (): void => ipcRenderer.send('app:confirmQuit'),
-})
+}
+
+contextBridge.exposeInMainWorld('despote', despoteApi)
+
+export type DespoteAPI = typeof despoteApi

@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
 import { Download, ListPlus, MoreVertical, Plus, Trash2 } from 'lucide-react'
-import type { LibraryTrack, PlaylistInfo } from '../lib/types'
+import type { LibraryTrack, PlaylistOption } from '../lib/types'
 
 interface TrackMenuProps {
   track: LibraryTrack
-  playlists: PlaylistInfo[]
+  playlists: PlaylistOption[]
   onAddToQueue: (track: LibraryTrack) => void
   onAddToPlaylist: (playlistId: number, trackId: number) => void
   // Présent uniquement quand on parcourt une playlist précise (pas la
@@ -40,8 +40,19 @@ export default function TrackMenu({
     function handleClickOutside(e: MouseEvent) {
       if (menuRef.current && !menuRef.current.contains(e.target as Node)) setOpen(false)
     }
+    // Échap : seule façon de fermer le menu au clavier (les items sont des
+    // <button> normaux atteints par Tab, pas de navigation flèches façon
+    // menu ARIA complet — sans Échap, un utilisateur clavier n'a aucun moyen
+    // de le refermer sans la souris).
+    function handleKeyDown(e: KeyboardEvent) {
+      if (e.key === 'Escape') setOpen(false)
+    }
     document.addEventListener('mousedown', handleClickOutside)
-    return () => document.removeEventListener('mousedown', handleClickOutside)
+    document.addEventListener('keydown', handleKeyDown)
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside)
+      document.removeEventListener('keydown', handleKeyDown)
+    }
   }, [open])
 
   return (

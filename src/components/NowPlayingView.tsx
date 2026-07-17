@@ -105,12 +105,7 @@ export default function NowPlayingView({
             <span className="small-text">{formatDuration(duration)}</span>
           </div>
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '0.6em', marginTop: '0.75rem' }}>
-            <button
-              onClick={onToggleShuffle}
-              title="Lecture aléatoire"
-              aria-pressed={shuffle}
-              style={{ color: shuffle ? 'var(--accent-blue)' : undefined }}
-            >
+            <button onClick={onToggleShuffle} title="Lecture aléatoire" aria-pressed={shuffle}>
               <Shuffle size={18} />
             </button>
             <button onClick={onPrevious} disabled={!hasPrevious} title="Précédent">

@@ -408,7 +408,24 @@ export async function getProfilePictureFile(
 // qu'en changer le code : ce serait sinon la façon la plus simple de
 // contourner la protection d'un profil (le supprimer entièrement plutôt que
 // d'y entrer).
-export async function deleteProfile(profileId: string, currentPin: string | null): Promise<void> {
+//
+// beforeFileRemoval : hook optionnel appelé juste avant de toucher au disque
+// (dbDir), une fois le code déjà vérifié — main.ts (seul appelant) l'utilise
+// pour fermer la connexion SQLite du profil s'il est actif, AVANT de
+// supprimer son dossier. Sans ça, sur Windows, un despote.db (ou ses
+// fichiers -wal/-shm) encore ouvert par CE process fait échouer fs.rm avec
+// EBUSY — trouvé en E2E (tests/app.spec.ts) quand la suppression du profil
+// actif était déclenchée directement via IPC, sans passer par "Changer de
+// profil" (qui ferme déjà la base lui-même). Passé en callback plutôt
+// qu'importé ici : ce module ne connaît ni db/connection.ts (import
+// circulaire : connection.ts importe déjà profileStore.ts pour le chemin de
+// la base) ni le reste de l'orchestration (téléchargements en cours...),
+// qui reste dans main.ts avec profiles:switchProfile.
+export async function deleteProfile(
+  profileId: string,
+  currentPin: string | null,
+  beforeFileRemoval?: () => void | Promise<void>,
+): Promise<void> {
   if (profileId === LEGACY_PROFILE_ID) {
     throw new Error('Le profil principal (migré depuis une installation existante) ne peut pas être supprimé ici.')
   }
@@ -431,6 +448,8 @@ export async function deleteProfile(profileId: string, currentPin: string | null
   } catch {
     // Pas d'entrée à supprimer (profil jamais vraiment initialisé) : rien à faire.
   }
+
+  await beforeFileRemoval?.()
 
   const dbDir = path.dirname(getProfileDbPath(profileId))
   await fs.rm(dbDir, { recursive: true, force: true })

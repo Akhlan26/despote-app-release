@@ -1,0 +1,20 @@
+<svg width="100%" height="100%" viewBox="0 0 512 512" xmlns="http://www.w3.org/2000/svg" style="display:block">
+  <!-- Icône brutaliste : bloc de couleur pleine, cadre noir épais, aucun
+       arrondi, aucun dégradé. Ombre portée "dure" (duplicata décalé, pas de
+       flou) derrière une note de musique géométrique (notehead + hampe +
+       drapeau), contours noirs épais façon sérigraphie. -->
+  <rect x="0" y="0" width="512" height="512" fill="#DD614C"/>
+  <rect x="14" y="14" width="484" height="484" fill="none" stroke="#111827" stroke-width="28"/>
+
+  <g transform="translate(26,26)">
+    <ellipse cx="190" cy="360" rx="72" ry="54" transform="rotate(-18 190 360)" fill="#111827"/>
+    <rect x="250" y="118" width="36" height="250" fill="#111827"/>
+    <path d="M286 118 L 404 86 L 404 168 L 286 202 Z" fill="#111827"/>
+  </g>
+
+  <g stroke="#111827" stroke-width="18" stroke-linejoin="miter" stroke-linecap="butt">
+    <ellipse cx="190" cy="360" rx="72" ry="54" transform="rotate(-18 190 360)" fill="#DAA144"/>
+    <rect x="250" y="118" width="36" height="250" fill="#DAA144"/>
+    <path d="M286 118 L 404 86 L 404 168 L 286 202 Z" fill="#16A34A"/>
+  </g>
+</svg>

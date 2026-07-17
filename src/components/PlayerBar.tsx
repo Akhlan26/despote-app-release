@@ -133,7 +133,6 @@ export default function PlayerBar({
             onClick={onToggleShuffle}
             title="Lecture aléatoire"
             aria-pressed={shuffle}
-            style={{ color: shuffle ? 'var(--accent-blue)' : undefined }}
           >
             <Shuffle size={16} />
           </button>
@@ -177,7 +176,6 @@ export default function PlayerBar({
             disabled={lyrics.length === 0}
             title="Paroles"
             aria-pressed={showLyrics}
-            style={{ color: showLyrics ? 'var(--accent-blue)' : undefined }}
           >
             <Mic2 size={16} />
           </button>
@@ -213,8 +211,10 @@ export default function PlayerBar({
               style={{
                 margin: '0.2em 0',
                 fontSize: '0.85rem',
-                color: i === activeLyric ? 'var(--accent-blue)' : 'var(--text-secondary)',
-                fontWeight: i === activeLyric ? 600 : 400,
+                color: i === activeLyric ? 'var(--text)' : 'var(--text-secondary)',
+                fontWeight: i === activeLyric ? 700 : 400,
+                borderLeft: `var(--border-width) solid ${i === activeLyric ? 'var(--accent)' : 'transparent'}`,
+                paddingLeft: '0.5em',
               }}
             >
               {line.text || '♪'}

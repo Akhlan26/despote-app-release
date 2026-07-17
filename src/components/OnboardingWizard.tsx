@@ -81,7 +81,7 @@ export default function OnboardingWizard({ onComplete, onCancel }: OnboardingWiz
 
   return (
     <div className="onboarding-overlay">
-      <div className="onboarding-card card">
+      <div className="onboarding-card card" role="dialog" aria-modal="true" aria-label="Assistant de connexion Spotify">
         {onCancel && (
           <button className="onboarding-cancel" onClick={onCancel}>
             Annuler
@@ -137,7 +137,10 @@ export default function OnboardingWizard({ onComplete, onCancel }: OnboardingWiz
               Dans le formulaire Spotify, trouvez le champ « Redirect URI ». Copiez l'adresse
               ci-dessous, collez-la dans ce champ, cliquez sur « Add », puis enregistrez (Save).
             </p>
-            <input type="text" value={redirectUri} readOnly style={{ width: '100%' }} />
+            <label htmlFor="onboarding-redirect-uri" className="field-label">
+              Adresse de redirection
+            </label>
+            <input id="onboarding-redirect-uri" type="text" value={redirectUri} readOnly style={{ width: '100%' }} />
             <p>
               <button onClick={handleCopyRedirectUri}>{copied ? 'Copié !' : 'Copier'}</button>{' '}
               <button className="btn-primary" onClick={() => setScreen(4)}>

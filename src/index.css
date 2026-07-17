@@ -15,14 +15,33 @@
      Apparence, cf. useTheme.ts — le défaut "rose" ci-dessous est repris par
      [data-accent="pink"], les autres teintes sont définies plus bas. */
   --accent: #ff3e9e;
-  /* Jaune/bleu restent fixes quel que soit l'accent choisi : ce sont des
-     couleurs sémantiques (jaune = terminé/téléchargé, bleu = état
-     secondaire/toggle), pas des couleurs de marque — les garder distinctes
-     de --accent évite toute collision visuelle avec l'accent choisi. */
-  --accent-yellow: #ffe347;
-  --accent-blue: #29abe2;
   --danger: #ff5a36;
   --ink: #0a0a0a;
+
+  /* Un seul accent maximum (cf. CLAUDE.md, redesign brutaliste) : les anciens
+     --accent-yellow/--accent-blue "sémantiques" (terminé/lien/toggle) sont
+     retirés — vérifié en pratique qu'aucun des 4 accents sélectionnables
+     n'atteint 4.5:1 comme COULEUR DE TEXTE sur fond clair (2.3–4.1:1 selon
+     la teinte), donc un ancien remplacement 1:1 par --accent aurait
+     silencieusement cassé le mode clair pour certains choix. Les usages qui
+     avaient besoin d'un signal restent distingués par la forme/le poids
+     (icône, taille, soulignement), jamais par une teinte supplémentaire —
+     cf. .track-table tr.active, .lyrics-line.active et la règle
+     button[aria-pressed] plus bas.
+
+     --accent lui-même reste réservé aux FONDS (jamais texte nu sur --bg) :
+     --accent vs --ink est ≥4.5:1 pour les 4 teintes (4.80 au pire, violet),
+     ce qui n'est PAS vrai de --accent vs --bg-elevated clair (jusqu'à
+     2.3:1) — c'est cette règle, pas la teinte elle-même, qui garde l'app
+     accessible quel que soit l'accent choisi. */
+
+  /* Anneau de focus clavier (:focus-visible plus bas) : jaune fixe en sombre
+     (contraste ~14:1 sur --bg-elevated), mais ce même jaune sur fond clair
+     tombe à ~1.3:1 — invisible, d'où l'override dédié en mode clair
+     ci-dessous (--border, ~21:1). Valeur codée en dur (pas une "couleur de
+     marque" réutilisée ailleurs) : le focus doit rester visible quel que
+     soit l'accent choisi dans Réglages, jamais dérivé de --accent. */
+  --focus: #ffe347;
 
   --border-width: 2px;
   --radius: 0px;
@@ -51,6 +70,15 @@
   --text: #0a0a0a;
   --text-secondary: #6b6459;
   --shadow-rgb: 10, 10, 10;
+  /* --border double comme anneau de focus ici : ~21:1 contre --bg-elevated,
+     contre ~1.3:1 pour le jaune fixe du focus sombre (cf. son commentaire
+     dans :root). */
+  --focus: var(--border);
+  /* --danger d'origine (#ff5a36) tombe à ~2.7:1 sur --bg clair — sous les
+     4.5:1 requis pour du texte (erreurs d'auth/import/téléchargement,
+     .error-text). Rouge plus sombre à luminosité équivalente : ~5.4:1 sur
+     --bg, ~6.1:1 sur --bg-elevated. */
+  --danger: #b3341a;
 }
 
 :root[data-accent='green'] {
@@ -119,8 +147,29 @@ button:disabled {
 button:focus-visible,
 select:focus-visible,
 input:focus-visible {
-  outline: var(--border-width) solid var(--accent-yellow);
+  outline: var(--border-width) solid var(--focus);
   outline-offset: 2px;
+}
+
+/* Bouton bascule (aria-pressed) sans .btn-primary dédié — lecture aléatoire,
+   afficher les paroles... Même traitement "rempli" que .btn-primary/
+   .sidebar-item.active à l'état actif plutôt qu'un simple changement de
+   couleur d'icône : l'accent reste toujours en FOND (jamais en texte nu),
+   seule façon de garantir un contraste AA quel que soit l'accent choisi (cf.
+   le commentaire de --accent dans :root). :not(.btn-primary) évite le
+   conflit avec les onglets qui portent déjà .btn-primary ET aria-pressed —
+   spécificité posée volontairement au-dessus de .player-bar-icon-btn:hover
+   (cf. PlayerBar.tsx), sans quoi le survol d'un bouton pressé retombait sur
+   le style "fantôme" par défaut. */
+button[aria-pressed='true']:not(.btn-primary) {
+  background: var(--accent);
+  color: var(--ink);
+  border-color: var(--border);
+}
+
+button[aria-pressed='true']:not(.btn-primary):hover:not(:disabled) {
+  background: var(--accent);
+  color: var(--ink);
 }
 
 /* Curseurs (seek + volume) : le rendu natif du navigateur détonnait au
@@ -174,8 +223,13 @@ input[type='range']:disabled {
   cursor: default;
 }
 
+/* Texte souligné plutôt qu'une couleur dédiée : aucun des accents
+   sélectionnables n'atteint 4.5:1 comme texte sur fond clair (cf. le
+   commentaire de --accent dans :root) — le soulignement identifie un lien
+   sans dépendre de la teinte. */
 a {
-  color: var(--accent-blue);
+  color: inherit;
+  text-decoration: underline;
 }
 
 /* Action primaire : fond couleur pleine + texte encre — réservé aux verbes
@@ -544,13 +598,13 @@ a {
 }
 
 .track-table tbody tr.active {
-  background: var(--accent-yellow);
+  background: var(--accent);
   color: var(--ink);
 }
 
 .track-table tbody tr.active td {
   color: var(--ink);
-  border-bottom-color: var(--accent-yellow);
+  border-bottom-color: var(--accent);
 }
 
 .track-table td {
@@ -575,6 +629,30 @@ a {
   font-family: var(--font-mono);
   font-size: 0.78rem;
   color: var(--text-secondary);
+}
+
+.field-label {
+  display: block;
+  margin-bottom: 0.3em;
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+  color: var(--text-secondary);
+}
+
+/* Label accessible mais retiré visuellement : pour les champs dont la mise
+   en page (barre inline, renommage compact) ne laisse pas de place pour un
+   libellé visible sans la casser — le placeholder reste visible comme
+   indice, ce label porte le nom accessible réel du champ. */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
 }
 
 .scroll-box {
@@ -1102,21 +1180,28 @@ a {
 
 .lyrics-line {
   margin: 0.7em 0;
+  padding-left: 0.6em;
+  border-left: var(--border-width) solid transparent;
   font-size: 1.1rem;
   font-weight: 700;
   line-height: 1.4;
   color: var(--text-secondary);
   cursor: pointer;
-  transition: color 0.15s ease;
+  transition: color 0.15s ease, border-color 0.15s ease;
 }
 
 .lyrics-line:hover {
   color: var(--text);
 }
 
+/* Marqueur de bord plutôt qu'une teinte dédiée (cf. le commentaire de
+   --accent dans :root) : taille + poids + une barre pleine accent, jamais
+   l'accent comme couleur de texte nue. */
 .lyrics-line.active {
-  color: var(--accent-blue);
+  color: var(--text);
   font-size: 1.3rem;
+  font-weight: 800;
+  border-left-color: var(--accent);
 }
 
 /* Transitions de vue (API View Transitions native, sans dépendance) : fondu

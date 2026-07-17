@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ListMusic } from 'lucide-react'
 import OnboardingWizard from './components/OnboardingWizard'
 import Sidebar, { type ViewMode } from './components/Sidebar'
@@ -14,7 +14,7 @@ import { useTheme } from './hooks/useTheme'
 import { useYoutubeCookiesBrowser } from './hooks/useYoutubeCookiesBrowser'
 import { shuffleArray } from './lib/shuffle'
 import { withViewTransition } from './lib/viewTransition'
-import type { LibraryTrack, PlaylistInfo } from './lib/types'
+import type { LibraryTrack, PlaylistInfo, PlaylistOption } from './lib/types'
 
 interface PlaybackContext {
   type: 'library' | 'playlist'
@@ -622,6 +622,15 @@ export default function App({ activeProfile, onSwitchProfile }: AppProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
+  // Le profil actif vient d'être supprimé sans passer par "Changer de
+  // profil" (cf. profiles:delete dans main.ts, découvert en E2E) : le main
+  // process a déjà fermé la DB et nettoyé son état, il ne reste qu'à
+  // démonter <App> — pas besoin de rappeler window.despote.switchProfile(),
+  // qui referait juste un travail déjà fait.
+  useEffect(() => {
+    return window.despote.onActiveProfileDeleted(() => onSwitchProfile())
+  }, [onSwitchProfile])
+
   function handleOpenOnboardingWizard() {
     setWizardCancelable(true)
     setWizardOpen(true)
@@ -692,6 +701,10 @@ export default function App({ activeProfile, onSwitchProfile }: AppProps) {
     await window.despote.openMusicFolder()
   }
 
+  async function handleOpenErrorLog() {
+    await window.despote.openErrorLog()
+  }
+
   async function handleRetryFailed() {
     await window.despote.retryFailedDownloads()
     refreshDownloadStatus()
@@ -749,32 +762,31 @@ export default function App({ activeProfile, onSwitchProfile }: AppProps) {
     refreshPlaylists()
   }
 
+  // performTrackListsRefresh() vide playlistTrackCacheRef ENTIER (pas
+  // seulement l'entrée de playlistId) avant de refetch la vue actuelle —
+  // nécessaire ici : ajouter/retirer un titre à une playlist qu'on n'est PAS
+  // en train de regarder laissait jusque-là son entrée de cache intacte,
+  // jamais invalidée. Rouvrir cette playlist plus tard resservait donc la
+  // liste d'avant l'action (titre manquant, ou titre retiré qui réapparaît)
+  // jusqu'au prochain événement de téléchargement qui vide ce cache par
+  // effet de bord. Même correctif que handleDeleteTrack ci-dessous, pour la
+  // même raison — cf. le commentaire de performTrackListsRefresh.
   const handleAddTrackToPlaylist = useCallback(
     async (playlistId: number, trackId: number) => {
       await window.despote.addTrackToPlaylist(playlistId, trackId)
       refreshPlaylists()
-      if (viewMode === 'playlist' && viewPlaylistId === playlistId) {
-        window.despote.getPlaylistTrackList(playlistId).then((tracks) => {
-          setPlaylistViewTracks(tracks)
-          mergeTracksIntoCache(tracks)
-        })
-      }
+      performTrackListsRefresh()
     },
-    [viewMode, viewPlaylistId, refreshPlaylists, mergeTracksIntoCache],
+    [refreshPlaylists, performTrackListsRefresh],
   )
 
   const handleRemoveTrackFromPlaylist = useCallback(
     async (playlistId: number, trackId: number) => {
       await window.despote.removeTrackFromPlaylist(playlistId, trackId)
       refreshPlaylists()
-      if (viewMode === 'playlist' && viewPlaylistId === playlistId) {
-        window.despote.getPlaylistTrackList(playlistId).then((tracks) => {
-          setPlaylistViewTracks(tracks)
-          mergeTracksIntoCache(tracks)
-        })
-      }
+      performTrackListsRefresh()
     },
-    [viewMode, viewPlaylistId, refreshPlaylists, mergeTracksIntoCache],
+    [refreshPlaylists, performTrackListsRefresh],
   )
 
   const addToQueue = useCallback((track: LibraryTrack) => {
@@ -838,6 +850,20 @@ export default function App({ activeProfile, onSwitchProfile }: AppProps) {
 
   const activePlaylistInfo = playlists.find((p) => p.id === viewPlaylistId) ?? null
 
+  // TrackTable est mémoïsé (memo) pour survivre aux ~4 rendus/seconde de la
+  // lecture — mais lui passer `playlists` tel quel casserait ce memo à
+  // chaque refreshPlaylists() (renommage, pochette, titre ajouté à une
+  // playlist...), même quand la liste id+nom affichée par le menu "Ajouter à
+  // une playlist" n'a pas changé. La clé dérivée ci-dessous ne fait
+  // recalculer playlistOptions (et donc changer sa référence) que si cette
+  // liste id+nom a réellement changé, jamais sur un simple changement de
+  // compteur/pochette.
+  const playlistOptionsKey = playlists.map((p) => `${p.id}:${p.name}`).join('|')
+  const playlistOptions: PlaylistOption[] = useMemo(
+    () => playlists.map((p) => ({ id: p.id, name: p.name })),
+    [playlistOptionsKey],
+  )
+
   const handlePlayFromLibrary = useCallback(
     (trackId: number) => playFromList(libraryTracks, trackId, { type: 'library', playlistId: null }),
     [libraryTracks, playFromList],
@@ -896,27 +922,12 @@ export default function App({ activeProfile, onSwitchProfile }: AppProps) {
   const handleDeleteTrack = useCallback(
     (trackId: number) => {
       window.despote.deleteTrack(trackId).then(() => {
-        refreshLibraryTracks(librarySearch, librarySortBy, librarySortDir)
         refreshPlaylists()
-        if (viewMode === 'playlist' && viewPlaylistId !== null) {
-          window.despote.getPlaylistTrackList(viewPlaylistId).then((tracks) => {
-            setPlaylistViewTracks(tracks)
-            mergeTracksIntoCache(tracks)
-          })
-        }
+        performTrackListsRefresh()
         setQueue((q) => q.filter((t) => t.id !== trackId))
       })
     },
-    [
-      librarySearch,
-      librarySortBy,
-      librarySortDir,
-      refreshLibraryTracks,
-      refreshPlaylists,
-      viewMode,
-      viewPlaylistId,
-      mergeTracksIntoCache,
-    ],
+    [refreshPlaylists, performTrackListsRefresh],
   )
 
   if (wizardOpen === null) {
@@ -976,7 +987,11 @@ export default function App({ activeProfile, onSwitchProfile }: AppProps) {
             {viewMode === 'library' && (
               <>
                 <h2>Tous les titres</h2>
+                <label htmlFor="library-search" className="sr-only">
+                  Rechercher un titre, artiste ou album
+                </label>
                 <input
+                  id="library-search"
                   type="text"
                   placeholder="Rechercher un titre, artiste ou album..."
                   value={librarySearch}
@@ -998,7 +1013,7 @@ export default function App({ activeProfile, onSwitchProfile }: AppProps) {
                 <TrackTable
                   tracks={libraryTracks}
                   currentTrackId={currentTrackId}
-                  playlists={playlists}
+                  playlists={playlistOptions}
                   onPlay={handlePlayFromLibrary}
                   onAddToQueue={addToQueue}
                   onAddToPlaylist={handleAddTrackToPlaylist}
@@ -1014,7 +1029,7 @@ export default function App({ activeProfile, onSwitchProfile }: AppProps) {
                 canManage={viewPlaylistId !== 0}
                 tracks={playlistViewTracks}
                 currentTrackId={currentTrackId}
-                playlists={playlists}
+                playlists={playlistOptions}
                 onPlay={handlePlayFromPlaylist}
                 onAddToQueue={addToQueue}
                 onAddToPlaylist={handleAddTrackToPlaylist}
@@ -1104,6 +1119,7 @@ export default function App({ activeProfile, onSwitchProfile }: AppProps) {
                 onStartDownloads={handleStartDownloads}
                 onStopDownloads={handleStopDownloads}
                 onOpenMusicFolder={handleOpenMusicFolder}
+                onOpenErrorLog={handleOpenErrorLog}
                 onRetryFailed={handleRetryFailed}
               />
             )}

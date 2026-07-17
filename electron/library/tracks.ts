@@ -43,7 +43,11 @@ export interface GetTracksOptions {
 // bibliothèque "Tous les titres".
 export function getTracks(options: GetTracksOptions = {}): LibraryTrack[] {
   const db = getDb()
-  const column = SORT_COLUMNS[options.sortBy ?? 'added_at']
+  // sortBy vient d'un canal IPC directement appelable : vérifié à l'exécution
+  // contre SORT_COLUMNS (pas seulement le typage TS) pour ne jamais produire
+  // un "ORDER BY undefined".
+  const sortBy = options.sortBy && options.sortBy in SORT_COLUMNS ? options.sortBy : 'added_at'
+  const column = SORT_COLUMNS[sortBy]
   const direction = options.sortDir === 'asc' ? 'ASC' : 'DESC'
   const search = (options.search ?? '').trim()
 

@@ -70,6 +70,7 @@ interface SettingsViewProps {
   onStartDownloads: () => void
   onStopDownloads: () => void
   onOpenMusicFolder: () => void
+  onOpenErrorLog: () => void
   onRetryFailed: () => void
 }
 
@@ -110,6 +111,7 @@ export default function SettingsView(props: SettingsViewProps) {
     onStartDownloads,
     onStopDownloads,
     onOpenMusicFolder,
+    onOpenErrorLog,
     onRetryFailed,
   } = props
 
@@ -177,6 +179,7 @@ export default function SettingsView(props: SettingsViewProps) {
           {dbHealth && dbHealth !== 'error' && ` — base chiffrée : ${dbHealth.encrypted ? 'oui' : 'non'} — ${dbHealth.trackCount} titres en base`}
           {dbHealth === 'error' && ' — erreur d\'ouverture de la base'}
         </p>
+        <button onClick={onOpenErrorLog}>Voir les logs d'erreurs</button>
 
         <p>Spotify : {connected ? 'connecté' : 'non connecté'}</p>
         {connected ? (

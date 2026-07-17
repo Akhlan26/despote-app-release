@@ -97,7 +97,7 @@ export default function ProfilePicker({ onActivated }: ProfilePickerProps) {
 
   return (
     <div className="profile-picker-overlay">
-      <div className="profile-picker-card card">
+      <div className="profile-picker-card card" role="dialog" aria-modal="true" aria-label="Sélection de profil">
         {screen.name === 'grid' && (
           <GridScreen
             profiles={profiles}
@@ -290,7 +290,11 @@ function PinScreen({
         <ProfileAvatar id={profile.id} name={profile.name} pictureVersion={profile.pictureVersion} />
         <h2>{profile.name}</h2>
         <p className="small-text">Ce profil est protégé par un code.</p>
+        <label htmlFor="profile-pin-code" className="field-label">
+          Code
+        </label>
         <input
+          id="profile-pin-code"
           type="password"
           inputMode="numeric"
           placeholder="Code"
@@ -367,8 +371,17 @@ function CreateScreen({
         <ArrowLeft size={14} /> Retour
       </button>
       <h2>Nouveau profil</h2>
-      <p className="small-text">Nom affiché</p>
-      <input type="text" value={name} onChange={(e) => setName(e.target.value)} autoFocus style={{ width: '100%' }} />
+      <label htmlFor="create-profile-name" className="field-label">
+        Nom affiché
+      </label>
+      <input
+        id="create-profile-name"
+        type="text"
+        value={name}
+        onChange={(e) => setName(e.target.value)}
+        autoFocus
+        style={{ width: '100%' }}
+      />
 
       <p className="small-text" style={{ marginTop: '1em' }}>
         <label style={{ display: 'flex', alignItems: 'center', gap: '0.4em', cursor: 'pointer' }}>
@@ -379,21 +392,29 @@ function CreateScreen({
 
       {wantsPin && (
         <>
+          <label htmlFor="create-profile-pin" className="field-label" style={{ marginTop: '0.5em' }}>
+            Code
+          </label>
           <input
+            id="create-profile-pin"
             type="password"
             inputMode="numeric"
             placeholder="Code (4 caractères minimum)"
             value={pin}
             onChange={(e) => setPin(e.target.value)}
-            style={{ width: '100%', marginTop: '0.5em' }}
+            style={{ width: '100%' }}
           />
+          <label htmlFor="create-profile-pin-confirm" className="field-label" style={{ marginTop: '0.5em' }}>
+            Confirmer le code
+          </label>
           <input
+            id="create-profile-pin-confirm"
             type="password"
             inputMode="numeric"
             placeholder="Confirmer le code"
             value={pinConfirm}
             onChange={(e) => setPinConfirm(e.target.value)}
-            style={{ width: '100%', marginTop: '0.5em' }}
+            style={{ width: '100%' }}
           />
         </>
       )}
@@ -536,9 +557,11 @@ function ManageScreen({
         </div>
       </div>
 
-      <p className="small-text">Renommer</p>
+      <label htmlFor="manage-profile-name" className="field-label">
+        Renommer
+      </label>
       <div style={{ display: 'flex', gap: '0.5em' }}>
-        <input type="text" value={name} onChange={(e) => setName(e.target.value)} style={{ flex: 1 }} />
+        <input id="manage-profile-name" type="text" value={name} onChange={(e) => setName(e.target.value)} style={{ flex: 1 }} />
         <button onClick={saveName} disabled={busy || !name.trim() || name.trim() === profile.name}>
           Enregistrer
         </button>
@@ -547,7 +570,11 @@ function ManageScreen({
       <p className="small-text" style={{ marginTop: '1em', display: 'flex', alignItems: 'center', gap: '0.4em' }}>
         <KeyRound size={14} /> {profile.hasPin ? 'Changer le code' : 'Ajouter un code'}
       </p>
+      <label htmlFor="manage-profile-pin" className="field-label">
+        {profile.hasPin ? 'Nouveau code' : 'Code'}
+      </label>
       <input
+        id="manage-profile-pin"
         type="password"
         inputMode="numeric"
         placeholder={profile.hasPin ? 'Nouveau code (laisser vide pour retirer)' : 'Nouveau code'}
@@ -555,14 +582,18 @@ function ManageScreen({
         onChange={(e) => setPin(e.target.value)}
         style={{ width: '100%' }}
       />
+      <label htmlFor="manage-profile-pin-confirm" className="field-label" style={{ marginTop: '0.5em' }}>
+        Confirmer
+      </label>
       <input
+        id="manage-profile-pin-confirm"
         type="password"
         inputMode="numeric"
         placeholder="Confirmer"
         value={pinConfirm}
         onChange={(e) => setPinConfirm(e.target.value)}
         disabled={pin.length === 0}
-        style={{ width: '100%', marginTop: '0.5em' }}
+        style={{ width: '100%' }}
       />
       <button onClick={savePin} disabled={busy} style={{ marginTop: '0.5em' }}>
         {pin.length === 0 && profile.hasPin ? 'Retirer le code' : 'Enregistrer le code'}
