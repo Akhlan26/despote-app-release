@@ -14,6 +14,17 @@ interface ProfilePickerProps {
   onActivated: (profile: { id: string; name: string }) => void
 }
 
+// Deux échecs distincts, tous deux survenant APRÈS un code correct, à
+// l'ouverture de la base — jamais confondus avec "Code incorrect" :
+//   - 'encryption-key-unavailable' : accès au trousseau Windows impossible
+//     (cf. electron/db/encryptionKey.ts::EncryptionKeyUnavailableError) —
+//     souvent transitoire, "Réessayer" a du sens.
+//   - 'database-key-or-corruption' : clé lue avec succès mais qui n'ouvre pas
+//     cette base, OU fichier .db endommagé (indistinguables, cf.
+//     electron/db/connection.ts::DatabaseKeyOrCorruptionError) — "Réessayer"
+//     ne résout que le cas transitoire, le message reste honnête là-dessus.
+type ActivationErrorReason = 'encryption-key-unavailable' | 'database-key-or-corruption'
+
 // 'pin' sert deux intentions : déverrouiller pour ACTIVER le profil, ou
 // déverrouiller pour le GÉRER (renommer, changer le code, supprimer).
 // Indispensable de bien distinguer les deux — sans "intent", n'importe qui
@@ -32,6 +43,12 @@ type Screen =
   // (console DevTools...), donc c'est cette revérification côté main qui
   // protège réellement, pas le simple fait d'être arrivé sur cet écran.
   | { name: 'manage'; profile: ProfileSummary; verifiedPin: string | null }
+  // Le code (si présent) était CORRECT — l'échec survient après, à
+  // l'ouverture de la base (cf. ActivationErrorReason ci-dessus). Distinct
+  // de 'pin' : jamais "Code incorrect" affiché à tort. `pin` est reconduit
+  // tel quel pour que "Réessayer" n'oblige pas à le retaper ; `reason`
+  // choisit le message affiché.
+  | { name: 'activation-error'; profile: ProfileSummary; pin: string | null; reason: ActivationErrorReason }
 
 // Sélecteur affiché avant tout le reste de l'app (cf. AppRoot.tsx) : usage
 // partagé d'une même session Windows entre plusieurs personnes, chacune avec
@@ -65,20 +82,30 @@ export default function ProfilePicker({ onActivated }: ProfilePickerProps) {
   // pour qu'il soit revérifié CÔTÉ MAIN PROCESS (cf. le commentaire de
   // 'profiles:activate' dans main.ts) : ne jamais activer sur la seule foi
   // qu'un écran de code a été traversé côté renderer.
-  async function activate(profileId: string, pin: string | null): Promise<{ ok: boolean; lockedForSeconds?: number }> {
+  async function activate(
+    profileId: string,
+    pin: string | null,
+  ): Promise<{ ok: boolean; lockedForSeconds?: number; reason?: ActivationErrorReason }> {
     const result = await window.despote.activateProfile(profileId, pin)
     if (result.ok) {
       onActivated({ id: result.id, name: result.name })
       return { ok: true }
     }
-    return { ok: false, lockedForSeconds: result.lockedForSeconds }
+    return { ok: false, lockedForSeconds: result.lockedForSeconds, reason: result.reason }
   }
 
-  function handleSelect(profile: ProfileSummary) {
+  // async (contrairement à avant) : un profil sans code passait jusque-là
+  // par activate() sans jamais attendre ni vérifier le résultat — un échec
+  // du trousseau Windows (cf. Screen['activation-error']) ne faisait
+  // strictement rien de visible, le clic sur la tuile semblait ignoré.
+  async function handleSelect(profile: ProfileSummary) {
     if (profile.hasPin) {
       setScreen({ name: 'pin', profile, intent: 'activate' })
-    } else {
-      activate(profile.id, null)
+      return
+    }
+    const result = await activate(profile.id, null)
+    if (!result.ok && result.reason) {
+      setScreen({ name: 'activation-error', profile, pin: null, reason: result.reason })
     }
   }
 
@@ -126,12 +153,28 @@ export default function ProfilePicker({ onActivated }: ProfilePickerProps) {
               // 'activate' n'a rien de plus à faire ici : onActivated() a
               // déjà été déclenché à l'intérieur de activate() ci-dessus.
             }}
+            onActivationError={(pin, reason) =>
+              setScreen({ name: 'activation-error', profile: screen.profile, pin, reason })
+            }
           />
         )}
         {screen.name === 'create' && (
           <CreateScreen
             onBack={() => setScreen({ name: 'grid' })}
-            onCreated={(profile, pin) => activate(profile.id, pin)}
+            onCreated={async (profile, pin) => {
+              const result = await activate(profile.id, pin)
+              if (!result.ok && result.reason) {
+                setScreen({ name: 'activation-error', profile, pin, reason: result.reason })
+              }
+            }}
+          />
+        )}
+        {screen.name === 'activation-error' && (
+          <ActivationErrorScreen
+            profile={screen.profile}
+            reason={screen.reason}
+            onBack={() => setScreen({ name: 'grid' })}
+            onRetry={() => activate(screen.profile.id, screen.pin)}
           />
         )}
         {screen.name === 'manage' && (
@@ -241,6 +284,7 @@ function PinScreen({
   onBack,
   onSubmit,
   onSuccess,
+  onActivationError,
 }: {
   profile: ProfileSummary
   onBack: () => void
@@ -249,11 +293,16 @@ function PinScreen({
   // deux points d'appel dans ProfilePicker. PinScreen ne fait que collecter
   // le code et afficher le résultat, il ne décide jamais lui-même de ce que
   // "code correct" déclenche.
-  onSubmit: (pin: string) => Promise<{ ok: boolean; lockedForSeconds?: number }>
+  onSubmit: (pin: string) => Promise<{ ok: boolean; lockedForSeconds?: number; reason?: ActivationErrorReason }>
   // Reçoit le code qui vient d'être vérifié (pas juste "ok") : nécessaire
   // pour le transmettre plus loin comme preuve côté main process (cf. le
   // commentaire de Screen['manage'].verifiedPin).
   onSuccess: (pin: string) => void
+  // Le code ÉTAIT correct (la vérification a réussi côté main) — l'échec
+  // vient d'ailleurs (ouverture de la base, cf. ActivationErrorReason).
+  // Jamais atteint pour intent==='manage' (unlockProfile ne touche jamais à
+  // la base), seulement pour 'activate'.
+  onActivationError: (pin: string, reason: ActivationErrorReason) => void
 }) {
   const [pin, setPin] = useState('')
   const [error, setError] = useState<string | null>(null)
@@ -267,6 +316,10 @@ function PinScreen({
       const result = await onSubmit(pin)
       if (result.ok) {
         onSuccess(pin)
+        return
+      }
+      if (result.reason) {
+        onActivationError(pin, result.reason)
         return
       }
       if (result.lockedForSeconds) {
@@ -313,6 +366,79 @@ function PinScreen({
           Déverrouiller
         </button>
         {error && <p className="error-text">{error}</p>}
+      </div>
+    </>
+  )
+}
+
+// Écran dédié (distinct de "Code incorrect") pour un échec survenant à
+// l'ouverture de la base après un code correct — cf. Screen['activation-error']
+// et ActivationErrorReason. "Réessayer" rappelle activate() avec le même
+// profil/code, sans repasser par tout le flow (retaper le code notamment).
+// Le message dépend de `reason` : le cas trousseau est souvent transitoire,
+// le cas clé/corruption ne l'est pas forcément — le texte reste honnête sur
+// l'ambiguïté (la clé ne correspond pas OU le fichier est endommagé, les deux
+// étant indistinguables côté lib, cf. connection.ts::DatabaseKeyOrCorruptionError).
+function ActivationErrorScreen({
+  profile,
+  reason,
+  onBack,
+  onRetry,
+}: {
+  profile: ProfileSummary
+  reason: ActivationErrorReason
+  onBack: () => void
+  onRetry: () => Promise<{ ok: boolean }>
+}) {
+  const [retrying, setRetrying] = useState(false)
+  const [stillFailing, setStillFailing] = useState(false)
+
+  async function handleRetry() {
+    setRetrying(true)
+    setStillFailing(false)
+    try {
+      const result = await onRetry()
+      if (!result.ok) setStillFailing(true)
+      // Si ok : onActivated() a déjà été déclenché à l'intérieur de
+      // activate() — rien de plus à faire ici, AppRoot démonte ce composant.
+    } finally {
+      setRetrying(false)
+    }
+  }
+
+  return (
+    <>
+      <button className="profile-picker-back" onClick={onBack}>
+        <ArrowLeft size={14} /> Retour
+      </button>
+      <div className="profile-picker-centered">
+        <ProfileAvatar id={profile.id} name={profile.name} pictureVersion={profile.pictureVersion} />
+        <h2>{profile.name}</h2>
+        {reason === 'encryption-key-unavailable' ? (
+          <>
+            <p className="error-text">
+              Impossible d'accéder au trousseau Windows (Gestionnaire d'identifiants) pour ouvrir ce profil.
+            </p>
+            <p className="small-text">
+              Ça peut être temporaire (service tout juste redémarré, session qui vient de s'ouvrir) — réessaie. Si ça
+              persiste, vérifie que le service « Gestionnaire d'identifiants Windows » est actif (services.msc).
+            </p>
+          </>
+        ) : (
+          <>
+            <p className="error-text">Impossible d'ouvrir la base de ce profil.</p>
+            <p className="small-text">
+              La clé stockée dans le Gestionnaire d'identifiants Windows pour ce profil ne correspond pas à cette base
+              — ou le fichier est endommagé. Réessayer ne résoudra le problème que si c'est un souci temporaire de
+              trousseau ; si l'erreur persiste, la base ou la clé de ce profil sont probablement irrécupérables sans
+              sauvegarde.
+            </p>
+          </>
+        )}
+        <button className="btn-primary" onClick={handleRetry} disabled={retrying}>
+          {retrying ? 'Nouvelle tentative...' : 'Réessayer'}
+        </button>
+        {stillFailing && <p className="error-text">Toujours indisponible.</p>}
       </div>
     </>
   )

@@ -5,6 +5,32 @@ import { getOrCreateEncryptionKey } from './encryptionKey'
 import { applySchema } from './schema'
 import { getProfileDbPath } from '../profiles/profileStore'
 import { getActiveProfile } from '../profiles/activeProfile'
+import { logError } from '../lib/errorLog'
+
+// Ouverture de la base rejetée par SQLite avec SQLITE_NOTADB. Deux causes
+// possibles, INDISTINGUABLES au niveau better-sqlite3 (vérifié
+// empiriquement : clé fausse ET fichier réellement corrompu produisent le
+// même `SqliteError { code: 'SQLITE_NOTADB', message: 'file is not a
+// database' }`) :
+//   1. la clé lue avec succès dans le trousseau ne correspond pas à CETTE
+//      base (entrée Credential Manager corrompue, désync entre profils) —
+//      SQLCipher déchiffre en octets illisibles qui échouent le contrôle
+//      d'en-tête, exactement comme un fichier non-SQLite ;
+//   2. le fichier .db est réellement endommagé.
+// On ne peut donc PAS affirmer laquelle — le message utilisateur
+// (ProfilePicker.tsx) reste honnête sur l'ambiguïté plutôt que de pointer une
+// seule cause. Distinct d'EncryptionKeyUnavailableError, qui couvre l'échec
+// d'ACCÈS au trousseau (getPassword/setPassword lève), pas une clé lue avec
+// succès mais fausse.
+export class DatabaseKeyOrCorruptionError extends Error {
+  constructor(cause: unknown) {
+    super(
+      "Impossible d'ouvrir la base de ce profil : la clé du trousseau ne correspond pas à cette base, ou le fichier est endommagé.",
+      { cause },
+    )
+    this.name = 'DatabaseKeyOrCorruptionError'
+  }
+}
 
 // Une seule instance ouverte à la fois — mais PAS forcément une seule par
 // process : changer de profil (cf. profiles:switchProfile dans main.ts) ferme
@@ -48,8 +74,21 @@ export function getDb(): Database.Database {
 
   // Si la clé est incorrecte (ex. Credential Manager corrompu/vidé alors que
   // le fichier .db existe déjà), SQLCipher échoue ici plutôt que de renvoyer
-  // silencieusement des données illisibles plus tard.
-  instance.exec('SELECT count(*) FROM sqlite_master')
+  // silencieusement des données illisibles plus tard. On ferme l'instance
+  // avant de relancer : sans ça, un handle SQLite ouvert (donc un verrou
+  // fichier sous Windows) fuiterait à chaque échec, et le "Réessayer" de
+  // l'UI rouvrirait une nouvelle connexion par-dessus le verrou orphelin.
+  try {
+    instance.exec('SELECT count(*) FROM sqlite_master')
+  } catch (err) {
+    instance.close()
+    if (err instanceof Error && (err as { code?: string }).code === 'SQLITE_NOTADB') {
+      const wrapped = new DatabaseKeyOrCorruptionError(err)
+      logError('handled', wrapped)
+      throw wrapped
+    }
+    throw err
+  }
 
   applySchema(instance)
 

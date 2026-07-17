@@ -44,8 +44,14 @@ const despoteApi = {
   activateProfile: (
     profileId: string,
     pin: string | null,
-  ): Promise<{ ok: true; id: string; name: string } | { ok: false; lockedForSeconds?: number }> =>
-    ipcRenderer.invoke('profiles:activate', profileId, pin),
+  ): Promise<
+    | { ok: true; id: string; name: string }
+    | {
+        ok: false
+        lockedForSeconds?: number
+        reason?: 'encryption-key-unavailable' | 'database-key-or-corruption'
+      }
+  > => ipcRenderer.invoke('profiles:activate', profileId, pin),
   switchProfile: (): Promise<{ ok: true }> => ipcRenderer.invoke('profiles:switchProfile'),
   // Émis par le main process quand le profil actif vient d'être supprimé
   // (profiles:delete) SANS passer par switchProfile d'abord — le renderer

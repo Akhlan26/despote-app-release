@@ -3,7 +3,7 @@ import path from 'node:path'
 import fsSync from 'node:fs'
 import { Readable } from 'node:stream'
 import fs from 'node:fs/promises'
-import { getDb, closeDb } from './db/connection'
+import { getDb, closeDb, DatabaseKeyOrCorruptionError } from './db/connection'
 import { login, logout, isConnected, resetAuthCache } from './auth/spotifyAuth'
 import {
   REDIRECT_URI,
@@ -79,6 +79,7 @@ import {
 import { setActiveProfile, setSwitchingProfile, getActiveProfile, hasActiveProfile } from './profiles/activeProfile'
 import { resolveWithinRoot } from './lib/pathGuard'
 import { logError, getErrorLogPath } from './lib/errorLog'
+import { EncryptionKeyUnavailableError } from './db/encryptionKey'
 
 // webSecurity reste activé (cf. createWindow) : Chromium bloque donc le
 // chargement de file:// depuis une page dont l'origine n'est pas file:// —
@@ -344,7 +345,13 @@ ipcMain.handle('profiles:unlock', (_event, profileId: string, pin: string) => ve
 // mauvais code : un throw traversant l'IPC ne conserve fiablement que le
 // message côté renderer (Electron ne sérialise pas les propriétés
 // personnalisées d'une Error), ce qui aurait perdu lockedForSeconds — lever
-// une exception reste réservé aux vraies erreurs (profil introuvable).
+// une exception reste réservé aux vraies erreurs (profil introuvable). Même
+// raisonnement pour `reason: 'encryption-key-unavailable'` : resetStaleDownloads()
+// ouvre la base pour la première fois pour ce profil (getDb() ->
+// getOrCreateEncryptionKey(), cf. electron/db/encryptionKey.ts) — un échec
+// du trousseau Windows à ce stade doit remonter comme un résultat distinct
+// de "code incorrect", pour que le renderer propose "Réessayer" plutôt que
+// de rejeter silencieusement la promesse (cf. DESPOTE_PHASE1.md §5bis).
 ipcMain.handle('profiles:activate', async (_event, profileId: string, pin: string | null) => {
   const profile = await getProfile(profileId)
   if (!profile) throw new Error('Profil introuvable.')
@@ -357,7 +364,19 @@ ipcMain.handle('profiles:activate', async (_event, profileId: string, pin: strin
 
   setActiveProfile({ id: profile.id, name: profile.name })
   await setLastActiveProfile(profile.id)
-  await resetStaleDownloads()
+
+  try {
+    await resetStaleDownloads()
+  } catch (err) {
+    if (err instanceof EncryptionKeyUnavailableError) {
+      return { ok: false as const, reason: 'encryption-key-unavailable' as const }
+    }
+    if (err instanceof DatabaseKeyOrCorruptionError) {
+      return { ok: false as const, reason: 'database-key-or-corruption' as const }
+    }
+    throw err
+  }
+
   return { ok: true as const, id: profile.id, name: profile.name }
 })
 
