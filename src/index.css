@@ -621,6 +621,12 @@ a {
   margin-bottom: 1rem;
 }
 
+.empty-library-card {
+  max-width: 28rem;
+  margin: 3rem auto 0;
+  text-align: center;
+}
+
 .error-text {
   color: var(--danger);
 }

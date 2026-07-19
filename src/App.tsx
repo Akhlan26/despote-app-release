@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ListMusic } from 'lucide-react'
 import OnboardingWizard from './components/OnboardingWizard'
+import { Spinner } from './components/Indicators'
 import Sidebar, { type ViewMode } from './components/Sidebar'
 import TrackTable from './components/TrackTable'
 import PlayerBar from './components/PlayerBar'
@@ -63,6 +64,10 @@ export default function App({ activeProfile, onSwitchProfile }: AppProps) {
     totalTracksInLibrary: number
   } | null>(null)
   const [importError, setImportError] = useState<string | null>(null)
+  // Affiché juste après un import déclenché depuis l'état vide de la
+  // bibliothèque (pas depuis Réglages → réimporter, pour ne pas relancer ce
+  // choix à chaque réimport d'un utilisateur déjà installé).
+  const [postImportChoiceOpen, setPostImportChoiceOpen] = useState(false)
 
   const [downloadStatus, setDownloadStatus] = useState<{
     pending: number
@@ -148,6 +153,11 @@ export default function App({ activeProfile, onSwitchProfile }: AppProps) {
   }, [])
 
   const [libraryTracks, setLibraryTracks] = useState<LibraryTrack[]>([])
+  // Distingue "pas encore chargé" de "chargé et vide" — sans ça, l'état vide
+  // initial de libraryTracks (avant la résolution de getTracks() au montage)
+  // ferait flasher le CTA d'import à un utilisateur connecté qui a déjà une
+  // bibliothèque bien remplie, le temps que le vrai chargement arrive.
+  const [libraryLoaded, setLibraryLoaded] = useState(false)
   // Toutes les pistes jamais chargées (bibliothèque, playlists parcourues) :
   // permet de résoudre le titre en cours / la file / le contexte de lecture
   // sans dépendre de la liste actuellement affichée (qui peut être filtrée
@@ -433,6 +443,7 @@ export default function App({ activeProfile, onSwitchProfile }: AppProps) {
     // résoudre les ids persistés en vrais titres (titre/artiste/jaquette).
     window.despote.getTracks({ search: '', sortBy: 'added_at', sortDir: 'desc' }).then((tracks) => {
       setLibraryTracks(tracks)
+      setLibraryLoaded(true)
       mergeTracksIntoCache(tracks)
 
       window.despote.getAppState(APP_STATE_KEY).then((raw) => {
@@ -667,7 +678,7 @@ export default function App({ activeProfile, onSwitchProfile }: AppProps) {
     setConnected(status.connected)
   }
 
-  async function handleImport() {
+  async function handleImport(promptDownloadChoice = false) {
     setImportError(null)
     setImporting(true)
     try {
@@ -675,11 +686,31 @@ export default function App({ activeProfile, onSwitchProfile }: AppProps) {
       setImportResult(result)
       refreshPlaylists()
       refreshLibraryTracks(librarySearch, librarySortBy, librarySortDir)
+      if (promptDownloadChoice && result.totalTracksInLibrary > 0) setPostImportChoiceOpen(true)
     } catch (err) {
       setImportError(err instanceof Error ? err.message : String(err))
     } finally {
       setImporting(false)
     }
+  }
+
+  async function handleDownloadAllFromChoice() {
+    setPostImportChoiceOpen(false)
+    try {
+      await handleEnqueue()
+      await handleStartDownloads()
+    } finally {
+      // Toujours atterrir sur Réglages, même en cas d'échec IPC : c'est là
+      // que l'état du téléchargement (et ses erreurs) reste visible, plutôt
+      // que de laisser l'utilisateur sur la bibliothèque vide sans modal ni
+      // message.
+      goToView('settings')
+    }
+  }
+
+  function handleChoosePlaylistsFromChoice() {
+    setPostImportChoiceOpen(false)
+    goToView('playlists-grid')
   }
 
   async function handleEnqueue() {
@@ -964,8 +995,29 @@ export default function App({ activeProfile, onSwitchProfile }: AppProps) {
     )
   }
 
+  const showEmptyLibraryCta = libraryLoaded && connected && libraryTracks.length === 0 && librarySearch === ''
+
   return (
     <div className={`app-shell${sidebarCollapsed ? ' sidebar-collapsed' : ''}`}>
+      {postImportChoiceOpen && (
+        <div className="onboarding-overlay">
+          <div className="onboarding-card card">
+            <h2>Bibliothèque importée</h2>
+            <p>
+              {importResult?.totalTracksInLibrary ?? 0} titre
+              {(importResult?.totalTracksInLibrary ?? 0) > 1 ? 's' : ''} dans votre bibliothèque. Téléchargez-les
+              pour les écouter hors ligne.
+            </p>
+            <div className="settings-row">
+              <button className="btn-primary" onClick={handleDownloadAllFromChoice}>
+                Tout télécharger
+              </button>
+              <button onClick={handleChoosePlaylistsFromChoice}>Choisir des playlists</button>
+            </div>
+          </div>
+        </div>
+      )}
+
       <Sidebar
         viewMode={viewMode}
         viewPlaylistId={viewPlaylistId}
@@ -1000,7 +1052,24 @@ export default function App({ activeProfile, onSwitchProfile }: AppProps) {
           />
         ) : (
           <>
-            {viewMode === 'library' && (
+            {viewMode === 'library' && showEmptyLibraryCta && (
+              <div className="card empty-library-card">
+                <h2>Bienvenue dans Déspote Hi-Fi</h2>
+                <p>Commencez par importer vos playlists et titres likés depuis Spotify.</p>
+                <button className="btn-primary" onClick={() => handleImport(true)} disabled={importing}>
+                  {importing ? (
+                    <>
+                      <Spinner /> Import en cours (peut prendre plusieurs minutes)...
+                    </>
+                  ) : (
+                    'Importer depuis Spotify'
+                  )}
+                </button>
+                {importError && <p className="error-text">Erreur : {importError}</p>}
+              </div>
+            )}
+
+            {viewMode === 'library' && !showEmptyLibraryCta && (
               <>
                 <h2>Tous les titres</h2>
                 <label htmlFor="library-search" className="sr-only">

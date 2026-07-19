@@ -98,6 +98,11 @@ export default function OnboardingWizard({ onComplete, onCancel }: OnboardingWiz
               clé d'accès Spotify — ça ne prend que quelques minutes et vous ne le referez plus
               jamais.
             </p>
+            <p className="small-text">
+              Usage strictement privé, sans garantie. Le téléchargement des musiques passe par des
+              sources tierces (YouTube) : une zone grise légale assumée pour un usage personnel —
+              ne partagez jamais les fichiers obtenus. En continuant, vous acceptez ces conditions.
+            </p>
             <button className="btn-primary" onClick={() => setScreen(2)}>
               Commencer
             </button>

@@ -52,6 +52,11 @@ Corollaire pour le module 03 : "autre compte cloud" = **un second compte de la m
 - Export de playlists en `.m3u8` (interop autoradio/autres lecteurs — fichiers perso sur appareils perso, hors périmètre partage).
 - Table `play_history` locale (le prompt v1.0 mentionnait "historique", le schéma réel n'en a pas — utile pour stats d'écoute, zéro réseau).
 - Vérification d'intégrité des fichiers (checksum au download, re-vérif au scan).
+- **Version portable** (retour d'un ami testeur, 19/07/2026). `electron-builder` supporte `target: ["nsis", "portable"]` nativement côté `package.json` — pas de dépendance à ajouter, quasi gratuit. Pas fait le 19/07 faute de demande explicite ce jour-là, à faire dès que prioritaire.
+- **Système de mise à jour** (retour ami testeur, 19/07/2026). `electron-updater` + flux GitHub Releases est le chemin standard avec `electron-builder`. Décision préalable nécessaire : où sont hébergées les releases (repo public, ou privé + token) — pas tranché.
+- **Certificat de signature de code** (retour ami testeur, 19/07/2026). L'avertissement SmartScreen "éditeur inconnu" est documenté côté contournement (`GUIDE_INSTALLATION.md`, décidé le 19/07) plutôt que résolu par certificat. Si ça devient gênant à l'usage : certificat OV (~100-300€/an, réputation à bâtir) ou EV (~300-600€/an, résout immédiatement) — cher pour un partage entre amis, à retrancher si le besoin grandit.
+- **CGU complètes** (retour ami testeur, 19/07/2026). Le 19/07, choix fait d'un avertissement léger dans l'écran d'accueil de l'assistant de connexion plutôt que de vraies CGU — suffisant pour un cercle ≤25 comptes. À revoir seulement si la distribution s'élargit.
+- **Version en ligne** (retour ami testeur, 19/07/2026, non actée). Contredit plusieurs invariants actuels (SQLCipher local, keyring natif par machine, "zéro partage entre bibliothèques", app desktop dans son ensemble — cf. `CLAUDE.md`). Comme pour §D : si ça revient sur la table, la question à trancher d'abord n'est pas technique, c'est *le projet change-t-il de nature ?* — à discuter en clair, pas à coder en douce.
 
 ## §F — Règle de vie de ces docs
 
