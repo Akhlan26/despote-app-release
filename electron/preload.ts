@@ -1,6 +1,7 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import type { AppStateKey } from './library/appState'
 import type { TrackSortBy, SortDir } from './library/tracks'
+import type { DedupCandidate } from './library/dedup'
 
 interface ProfileSummaryDTO {
   id: string
@@ -212,6 +213,16 @@ const despoteApi = {
     ipcRenderer.invoke('library:setPlaylistCover', playlistId),
   removePlaylistCover: (playlistId: number): Promise<void> =>
     ipcRenderer.invoke('library:removePlaylistCover', playlistId),
+
+  // Module 01 — dédoublonnage. findDuplicates ne fait que détecter (lecture
+  // seule) ; mergeDuplicate et dismissDuplicate sont les deux seules actions,
+  // toujours déclenchées explicitement par l'utilisateur. Aucun chemin de
+  // fichier ne transite ici, seulement des id et un enum fermé.
+  findDuplicates: (): Promise<DedupCandidate[]> => ipcRenderer.invoke('dedup:find'),
+  dismissDuplicate: (idA: number, idB: number): Promise<void> =>
+    ipcRenderer.invoke('dedup:dismiss', idA, idB),
+  mergeDuplicate: (keepId: number, dropId: number, fileAction: 'trash' | 'keep'): Promise<void> =>
+    ipcRenderer.invoke('dedup:merge', keepId, dropId, fileAction),
 
   enqueueAndPrioritize: (trackIds: number[]): Promise<{ enqueued: number }> =>
     ipcRenderer.invoke('download:enqueueAndPrioritize', trackIds),

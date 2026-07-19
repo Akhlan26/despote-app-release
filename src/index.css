@@ -1225,3 +1225,167 @@ a {
     transform: rotate(360deg);
   }
 }
+
+/* Module 01 — liste de revue des doublons (DuplicatesView.tsx). Toutes les
+   paires empilées pour une gestion rapide ; chaque paire montre ses deux
+   titres côte à côte, le côté déjà téléchargé étant mis en évidence. */
+.dedup-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  margin: 0.5rem 0 1rem;
+}
+
+.dedup-toolbar-spacer {
+  flex: 1 1 1rem;
+}
+
+.dedup-list {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+
+.dedup-row {
+  border: var(--border-width) solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  background: var(--bg-elevated);
+  padding: 0.8rem;
+}
+
+.dedup-row.busy {
+  opacity: 0.5;
+  pointer-events: none;
+}
+
+.dedup-row-head {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  margin-bottom: 0.6rem;
+}
+
+/* Pastille de classement de la paire. Sans .likely = "À vérifier" (neutre) ;
+   .likely = "Doublon très probable" (accent, comme .btn-primary). */
+.dedup-badge {
+  padding: 0.15em 0.5em;
+  border: var(--border-width) solid var(--border);
+  background: var(--bg-elevated);
+  color: var(--text);
+  font-weight: 800;
+  text-transform: uppercase;
+  font-size: 0.72rem;
+  letter-spacing: 0.03em;
+}
+
+.dedup-badge.likely {
+  background: var(--accent);
+  color: var(--ink);
+}
+
+.dedup-pair {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.8rem;
+  margin-bottom: 0.8rem;
+}
+
+@media (max-width: 720px) {
+  .dedup-pair {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* Un côté (un titre candidat). Toute la tuile est cliquable = "garder cette
+   version" : curseur main + survol accentué comme un bouton. Le côté déjà
+   téléchargé reçoit un liseré d'accent : l'œil repère lequel garder. */
+.dedup-side {
+  border: var(--border-width) solid var(--border-dim);
+  border-radius: var(--radius);
+  padding: 0.6rem;
+  cursor: pointer;
+  transition: transform 0.16s cubic-bezier(0.2, 0, 0, 1), box-shadow 0.16s cubic-bezier(0.2, 0, 0, 1),
+    border-color 0.16s ease;
+}
+
+.dedup-side:hover {
+  border-color: var(--accent);
+  transform: translate(-2px, -2px);
+  box-shadow: var(--shadow-accent);
+}
+
+.dedup-side:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.dedup-side.downloaded {
+  border-left: 4px solid var(--accent);
+}
+
+/* Indice de découvrabilité : la tuile entière est le bouton "garder". Discret
+   au repos, passe à l'accent au survol de la tuile. */
+.dedup-keep-hint {
+  margin-top: 0.5rem;
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: var(--text-secondary);
+}
+
+.dedup-side:hover .dedup-keep-hint {
+  color: var(--accent);
+}
+
+/* Bouton retour en tête d'une vue (Doublons, playlist…). */
+.view-back {
+  margin-bottom: 0.75rem;
+}
+
+.dedup-side-title {
+  font-weight: 700;
+  margin-bottom: 0.2rem;
+  word-break: break-word;
+}
+
+.dedup-side-meta {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin-top: 0.3rem;
+}
+
+/* Statut de téléchargement, très explicite : présent = accent + coche,
+   absent = grisé. */
+.dedup-dl {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25em;
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  padding: 0.1em 0.4em;
+  border: 2px solid;
+}
+
+.dedup-dl.yes {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+
+.dedup-dl.no {
+  color: var(--text-secondary);
+  border-color: var(--border-dim);
+}
+
+.dedup-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+}

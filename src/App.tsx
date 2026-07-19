@@ -7,6 +7,7 @@ import PlayerBar from './components/PlayerBar'
 import NowPlayingView from './components/NowPlayingView'
 import QueuePanel from './components/QueuePanel'
 import PlaylistsGrid from './components/PlaylistsGrid'
+import DuplicatesView from './components/DuplicatesView'
 import SettingsView from './views/SettingsView'
 import PlaylistView from './views/PlaylistView'
 import { usePlayback, type ResumeState } from './hooks/usePlayback'
@@ -930,6 +931,21 @@ export default function App({ activeProfile, onSwitchProfile }: AppProps) {
     [refreshPlaylists, performTrackListsRefresh],
   )
 
+  // Un doublon vient d'être fusionné : le titre absorbé (droppedId) a été
+  // supprimé en base — mêmes conséquences côté renderer qu'une suppression de
+  // titre (rafraîchir listes/compteurs, le retirer de la file de lecture).
+  const handleMerged = useCallback(
+    (droppedId: number) => {
+      refreshPlaylists()
+      performTrackListsRefresh()
+      // mergeTracks a retiré le job du titre absorbé de download_queue : le
+      // compteur "En attente" (Réglages) doit refléter ce retrait sans attendre.
+      refreshDownloadStatus()
+      setQueue((q) => q.filter((t) => t.id !== droppedId))
+    },
+    [refreshPlaylists, performTrackListsRefresh, refreshDownloadStatus],
+  )
+
   if (wizardOpen === null) {
     // Bref instant entre le montage et la réponse IPC settings:getSpotifyClientId
     // — rien à afficher plutôt qu'un flash de l'app normale ou du wizard.
@@ -1027,6 +1043,7 @@ export default function App({ activeProfile, onSwitchProfile }: AppProps) {
               <PlaylistView
                 playlistInfo={activePlaylistInfo}
                 canManage={viewPlaylistId !== 0}
+                onBack={viewPlaylistId !== 0 ? () => goToView('playlists-grid') : undefined}
                 tracks={playlistViewTracks}
                 currentTrackId={currentTrackId}
                 playlists={playlistOptions}
@@ -1086,12 +1103,23 @@ export default function App({ activeProfile, onSwitchProfile }: AppProps) {
               </>
             )}
 
+            {viewMode === 'duplicates' && (
+              <DuplicatesView
+                onMerged={handleMerged}
+                onBack={() => goToView('settings')}
+                volume={playback.volume}
+                onDuckMainPlayer={playback.duck}
+                onUnduckMainPlayer={playback.unduck}
+              />
+            )}
+
             {viewMode === 'settings' && (
               <SettingsView
                 electronVersion={electronVersion}
                 dbHealth={dbHealth}
                 activeProfileName={activeProfile.name}
                 onSwitchProfile={handleSwitchProfile}
+                onOpenDuplicates={() => goToView('duplicates')}
                 themeMode={theme.mode}
                 themeAccent={theme.accent}
                 onThemeModeChange={theme.setMode}

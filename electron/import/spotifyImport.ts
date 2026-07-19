@@ -52,7 +52,19 @@ function upsertAlbum(db: Database.Database, artistId: number, title: string): nu
 // batch est marqué déprécié par Spotify et renvoie 403 en pratique — voir
 // CLAUDE.md ("Points bloquants connus"). Les autres colonnes restent
 // premier-écrit-gagne (jamais écrasées par un réimport).
-function upsertTrack(db: Database.Database, track: SpotifyTrack, addedAt: string): number {
+// Ce spotify_id a-t-il été fusionné (absorbé) lors d'un dédoublonnage ? Si oui,
+// l'import ne doit PAS le recréer, sinon le doublon que l'utilisateur a
+// délibérément fusionné réapparaîtrait à chaque mise à jour Spotify (cf.
+// merged_spotify_ids, schema.ts, alimentée par mergeTracks).
+function isMergedAway(db: Database.Database, spotifyId: string): boolean {
+  return db.prepare('SELECT 1 FROM merged_spotify_ids WHERE spotify_id = ?').get(spotifyId) !== undefined
+}
+
+// Renvoie l'id du titre, ou null si ce spotify_id a été fusionné (doublon
+// absorbé) — dans ce cas l'appelant ne l'ajoute ni aux likés ni à une playlist.
+function upsertTrack(db: Database.Database, track: SpotifyTrack, addedAt: string): number | null {
+  if (isMergedAway(db, track.id)) return null
+
   const artistName = track.artists[0]?.name ?? 'Artiste inconnu'
   const artistId = upsertArtist(db, artistName)
   const albumId = upsertAlbum(db, artistId, track.album.name)
@@ -119,6 +131,7 @@ export async function importFromSpotify(): Promise<ImportSummary> {
   const applyImport = db.transaction(() => {
     for (const entry of likedEntries) {
       const trackId = upsertTrack(db, entry.track, entry.addedAt)
+      if (trackId === null) continue // doublon fusionné : ne pas recréer
       db.prepare(
         `INSERT INTO liked_tracks (track_id, added_at) VALUES (?, ?)
          ON CONFLICT(track_id) DO UPDATE SET added_at = excluded.added_at`,
@@ -129,6 +142,7 @@ export async function importFromSpotify(): Promise<ImportSummary> {
       const playlistRowId = upsertPlaylist(db, playlist)
       entries.forEach((entry, index) => {
         const trackId = upsertTrack(db, entry.track, entry.addedAt)
+        if (trackId === null) return // doublon fusionné : ne pas recréer
         db.prepare(
           `INSERT INTO playlist_tracks (playlist_id, track_id, position)
            VALUES (?, ?, ?)

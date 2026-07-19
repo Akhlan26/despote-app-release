@@ -1,6 +1,8 @@
 import { Heart, LayoutGrid, Music, PanelLeftClose, PanelLeftOpen, Settings } from 'lucide-react'
 
-export type ViewMode = 'library' | 'playlist' | 'playlists-grid' | 'settings'
+// 'duplicates' : vue de gestion des doublons, atteinte depuis Réglages (pas
+// d'entrée de sidebar dédiée), mais reste un viewMode à part entière côté App.
+export type ViewMode = 'library' | 'playlist' | 'playlists-grid' | 'duplicates' | 'settings'
 
 interface SidebarProps {
   viewMode: ViewMode
@@ -67,7 +69,7 @@ export default function Sidebar({
 
       <div className="sidebar-section" style={{ marginTop: 'auto' }}>
         <button
-          className={`sidebar-item${viewMode === 'settings' ? ' active' : ''}`}
+          className={`sidebar-item${viewMode === 'settings' || viewMode === 'duplicates' ? ' active' : ''}`}
           onClick={onSelectSettings}
           title="Réglages"
         >

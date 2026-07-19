@@ -1,5 +1,6 @@
 import fs from 'node:fs/promises'
 import path from 'node:path'
+import { shell } from 'electron'
 import { parseFile } from 'music-metadata'
 import { getDb } from '../db/connection'
 import { LIKED_SONGS_ID } from '../download/playlistDownload'
@@ -231,6 +232,101 @@ export async function deleteTrack(trackId: number): Promise<void> {
 
   for (const ext of Object.keys(COVER_EXT_CONTENT_TYPE)) {
     await fs.rm(path.join(coverCacheDir(), `${trackId}${ext}`), { force: true })
+  }
+}
+
+// Fusionne deux titres jugés doublons (module 01). `keepId` survit, `dropId`
+// est absorbé puis supprimé. TOUT le remaniement en base tient dans UNE
+// transaction (db.transaction) : un crash au milieu laisse soit la fusion
+// complète, soit rien — jamais un playlist_tracks à moitié réassigné (test §5 #4).
+//
+// La corbeille du fichier (shell.trashItem, réversible) se fait APRÈS la
+// transaction et jamais fs.unlink : même ordre et même garde isWithinRoot que
+// deleteTrack ci-dessus — au pire un fichier orphelin reste sur le disque,
+// jamais une erreur fs qui annulerait une fusion déjà validée en base.
+//
+// `fileAction` est un enum fermé ('trash' | 'keep'), pas un chemin : le
+// renderer ne choisit jamais QUEL fichier est mis à la corbeille, seulement
+// SI celui de dropId l'est (cf. doc §3 — aucune surface de suppression
+// arbitraire ouverte par l'IPC).
+export async function mergeTracks(keepId: number, dropId: number, fileAction: 'trash' | 'keep'): Promise<void> {
+  if (keepId === dropId) throw new Error('Un titre ne peut pas être fusionné avec lui-même.')
+  const db = getDb()
+
+  // Lu AVANT la transaction : après le DELETE, la ligne (et donc file_path)
+  // n'existe plus pour décider quoi mettre à la corbeille.
+  const drop = db
+    .prepare('SELECT file_path AS filePath, spotify_id AS spotifyId FROM tracks WHERE id = ?')
+    .get(dropId) as { filePath: string | null; spotifyId: string | null } | undefined
+  if (!drop) return // déjà fusionné/supprimé — rien à faire (idempotent)
+  if (!db.prepare('SELECT 1 FROM tracks WHERE id = ?').get(keepId)) {
+    throw new Error('Le titre à conserver est introuvable.')
+  }
+
+  db.transaction(() => {
+    // playlist_tracks : réassigner dropId → keepId. Conflit PK possible si les
+    // deux sont dans la même playlist → on garde une seule ligne (celle de
+    // keepId) à la position la plus basse, on supprime celle de dropId.
+    const dropPlaylists = db
+      .prepare('SELECT playlist_id AS pid, position AS pos FROM playlist_tracks WHERE track_id = ?')
+      .all(dropId) as { pid: number; pos: number }[]
+    for (const { pid, pos } of dropPlaylists) {
+      const keepRow = db
+        .prepare('SELECT position AS pos FROM playlist_tracks WHERE playlist_id = ? AND track_id = ?')
+        .get(pid, keepId) as { pos: number } | undefined
+      if (keepRow) {
+        if (pos < keepRow.pos) {
+          db.prepare('UPDATE playlist_tracks SET position = ? WHERE playlist_id = ? AND track_id = ?').run(
+            pos,
+            pid,
+            keepId,
+          )
+        }
+        db.prepare('DELETE FROM playlist_tracks WHERE playlist_id = ? AND track_id = ?').run(pid, dropId)
+      } else {
+        db.prepare('UPDATE playlist_tracks SET track_id = ? WHERE playlist_id = ? AND track_id = ?').run(
+          keepId,
+          pid,
+          dropId,
+        )
+      }
+    }
+
+    // liked_tracks : si dropId est liké et pas keepId, transférer le like (en
+    // conservant la date d'ajout d'origine). Si keepId est déjà liké, la ligne
+    // de dropId part avec le DELETE final (ON DELETE CASCADE).
+    const dropLiked = db.prepare('SELECT 1 FROM liked_tracks WHERE track_id = ?').get(dropId)
+    if (dropLiked && !db.prepare('SELECT 1 FROM liked_tracks WHERE track_id = ?').get(keepId)) {
+      db.prepare('UPDATE liked_tracks SET track_id = ? WHERE track_id = ?').run(keepId, dropId)
+    }
+
+    // Enrichissement NULL-only : keepId récupère les métadonnées que dropId a
+    // et que lui n'a pas — jamais l'inverse, l'utilisateur a choisi keepId.
+    db.prepare(
+      `UPDATE tracks SET
+         lyrics_path = COALESCE(lyrics_path, (SELECT lyrics_path FROM tracks WHERE id = @drop)),
+         spotify_metadata_json = COALESCE(spotify_metadata_json, (SELECT spotify_metadata_json FROM tracks WHERE id = @drop))
+       WHERE id = @keep`,
+    ).run({ keep: keepId, drop: dropId })
+
+    // Même nettoyage download_queue que deleteTrack (pas de FK sur
+    // spotify_track_id) avant de retirer la ligne : un job de téléchargement
+    // encore en attente pour le titre absorbé n'a plus lieu d'être.
+    if (drop.spotifyId) {
+      db.prepare('DELETE FROM download_queue WHERE spotify_track_id = ?').run(drop.spotifyId)
+      // Pierre tombale : sans ça, relancer "Importer playlists + titres likés"
+      // recréerait ce doublon (upsertTrack insère par spotify_id). L'import
+      // saute désormais ce spotify_id (cf. isMergedAway, spotifyImport.ts).
+      db.prepare('INSERT OR IGNORE INTO merged_spotify_ids (spotify_id) VALUES (?)').run(drop.spotifyId)
+    }
+    db.prepare('DELETE FROM tracks WHERE id = ?').run(dropId)
+  })()
+
+  if (fileAction === 'trash' && drop.filePath && (await isWithinRoot(drop.filePath, getMusicRoot()))) {
+    // trashItem plutôt que fs.rm : récupérable depuis la corbeille Windows
+    // (test §5 #5), la seule opération vraiment destructrice (le DELETE) ayant
+    // déjà été précédée d'une validation humaine dans l'UI.
+    await shell.trashItem(drop.filePath)
   }
 }
 

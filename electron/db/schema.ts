@@ -87,6 +87,32 @@ export function applySchema(db: Database.Database): void {
       key TEXT PRIMARY KEY,
       value TEXT NOT NULL
     );
+
+    -- Paires de titres que l'utilisateur a explicitement marquées "pas un
+    -- doublon" (module 01) : mémorisées pour ne jamais re-proposer la même
+    -- paire à chaque analyse. Une paire fusionnée disparaît d'elle-même (le
+    -- titre absorbé n'existe plus), mais un REFUS doit survivre — d'où cette
+    -- table plutôt qu'un état volatile. CHECK (track_a < track_b) : paire
+    -- ordonnée, une seule ligne par paire quel que soit le sens de détection.
+    -- ON DELETE CASCADE : si l'un des deux titres est supprimé par ailleurs,
+    -- le refus n'a plus d'objet et part avec lui.
+    CREATE TABLE IF NOT EXISTS dedup_dismissals (
+      track_a INTEGER NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,
+      track_b INTEGER NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,
+      dismissed_at TEXT NOT NULL DEFAULT (datetime('now')),
+      PRIMARY KEY (track_a, track_b),
+      CHECK (track_a < track_b)
+    );
+
+    -- spotify_id d'un titre absorbé par une fusion de doublons (module 01). Le
+    -- titre lui-même est supprimé de la table tracks, donc un ré-import Spotify
+    -- le recréerait tel quel (upsertTrack l'insère par spotify_id) et ferait
+    -- réapparaître le doublon. Cette table sert de pierre tombale : l'import
+    -- saute tout spotify_id qui y figure. Pas de FK (le titre n'existe plus).
+    CREATE TABLE IF NOT EXISTS merged_spotify_ids (
+      spotify_id TEXT PRIMARY KEY,
+      merged_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
   `)
 
   // Cache du détail complet Spotify (disc_number, ISRC, pochette, date de

@@ -45,9 +45,11 @@ import {
   getTrackCoverFile,
   getPlaylistTrackList,
   deleteTrack,
+  mergeTracks,
   type TrackSortBy,
   type SortDir,
 } from './library/tracks'
+import { findDuplicates, dismissPair } from './library/dedup'
 import {
   createPlaylist,
   renamePlaylist,
@@ -572,6 +574,33 @@ ipcMain.handle('library:setPlaylistCover', async (_event, playlistId: number) =>
 })
 
 ipcMain.handle('library:removePlaylistCover', (_event, playlistId: number) => removePlaylistCover(playlistId))
+
+// Module 01 — dédoublonnage. Ces canaux n'échangent que des id numériques et
+// un enum fermé ('trash' | 'keep') : le renderer ne fournit jamais de chemin de
+// fichier ni de requête libre (cf. doc §3). Validation à l'exécution (assertId)
+// et pas seulement au typage TS — le renderer sandboxé pourrait invoquer ces
+// canaux avec n'importe quoi ; un id non entier est rejeté avant d'atteindre le
+// moteur ou une transaction de fusion (irréversible).
+const assertId = (v: unknown, label: string): number => {
+  if (typeof v !== 'number' || !Number.isInteger(v) || v < 0) throw new Error(`${label} invalide : ${String(v)}`)
+  return v
+}
+
+// Lecture seule : détecte les paires candidates, refus déjà retirés. Ne
+// fusionne rien (la décision reste humaine, doc §1).
+ipcMain.handle('dedup:find', () => findDuplicates())
+
+// "Pas un doublon" : mémorise le refus pour que la paire ne réapparaisse plus.
+ipcMain.handle('dedup:dismiss', (_event, idA: unknown, idB: unknown) =>
+  dismissPair(assertId(idA, 'idA'), assertId(idB, 'idB')),
+)
+
+// Fusion validée par l'utilisateur. fileAction contraint à l'enum fermé : toute
+// valeur autre que 'trash' est traitée comme 'keep' (aucune suppression de
+// fichier), défaut sûr en cas d'entrée inattendue.
+ipcMain.handle('dedup:merge', (_event, keepId: unknown, dropId: unknown, fileAction: unknown) =>
+  mergeTracks(assertId(keepId, 'keepId'), assertId(dropId, 'dropId'), fileAction === 'trash' ? 'trash' : 'keep'),
+)
 
 // Étape 10 : reprise de la dernière lecture au lancement + préférences
 // d'apparence (thème). Valeur toujours sérialisée en JSON côté renderer — le

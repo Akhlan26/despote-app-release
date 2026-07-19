@@ -1,4 +1,4 @@
-import { Check, CheckCircle2, XCircle } from 'lucide-react'
+import { Check, CheckCircle2, CopyCheck, XCircle } from 'lucide-react'
 import { ProgressBar, Spinner } from '../components/Indicators'
 import { THEME_ACCENTS, type ThemeAccent, type ThemeMode } from '../hooks/useTheme'
 import { COOKIE_BROWSERS } from '../hooks/useYoutubeCookiesBrowser'
@@ -36,6 +36,8 @@ interface SettingsViewProps {
 
   youtubeCookiesBrowser: string | null
   onYoutubeCookiesBrowserChange: (browser: string | null) => void
+
+  onOpenDuplicates: () => void
 
   connected: boolean
   authError: string | null
@@ -84,6 +86,7 @@ export default function SettingsView(props: SettingsViewProps) {
     dbHealth,
     activeProfileName,
     onSwitchProfile,
+    onOpenDuplicates,
     themeMode,
     themeAccent,
     onThemeModeChange,
@@ -214,6 +217,17 @@ export default function SettingsView(props: SettingsViewProps) {
             {importError && <p className="error-text">Erreur : {importError}</p>}
           </>
         )}
+      </div>
+
+      <h2>Doublons</h2>
+      <div className="card">
+        <p className="small-text">
+          Détecte les titres probablement identiques dans votre bibliothèque (par similarité titre / artiste /
+          durée) et vous laisse les fusionner un par un — jamais automatiquement.
+        </p>
+        <button onClick={onOpenDuplicates}>
+          <CopyCheck size={14} /> Gérer les doublons
+        </button>
       </div>
 
       <h2>Téléchargement de la bibliothèque</h2>

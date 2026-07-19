@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { CheckCircle2, Download, ImageOff, ImagePlus, Pause, Pencil, Trash2, XCircle } from 'lucide-react'
+import { ArrowLeft, CheckCircle2, Download, ImageOff, ImagePlus, Pause, Pencil, Trash2, XCircle } from 'lucide-react'
 import { ProgressBar, Spinner } from '../components/Indicators'
 import PlaylistCover from '../components/PlaylistCover'
 import TrackTable from '../components/TrackTable'
@@ -24,6 +24,9 @@ interface PlaylistViewProps {
   // false pour "Titres likés" (id 0) : pas une vraie playlist en base, donc
   // ni renommable ni supprimable — seul le téléchargement s'applique.
   canManage: boolean
+  // Retour vers la grille des playlists. Absent pour "Titres likés" (id 0),
+  // atteint depuis la sidebar, pas depuis la grille.
+  onBack?: () => void
   tracks: LibraryTrack[]
   currentTrackId: number | null
   playlists: PlaylistOption[]
@@ -63,6 +66,7 @@ interface PlaylistViewProps {
 export default function PlaylistView({
   playlistInfo,
   canManage,
+  onBack,
   tracks,
   currentTrackId,
   playlists,
@@ -119,6 +123,11 @@ export default function PlaylistView({
 
   return (
     <>
+      {onBack && (
+        <button className="view-back" onClick={onBack}>
+          <ArrowLeft size={16} /> Playlists
+        </button>
+      )}
       <div className="playlist-view-header">
         {canManage && (
           <div className="playlist-view-cover">
