@@ -55,6 +55,9 @@
     "directories": {
       "output": "release"
     },
+    "releaseInfo": {
+      "releaseNotesFile": "release/notes-v0.1.1.md"
+    },
     "files": [
       "dist/**/*",
       "dist-electron/**/*"
