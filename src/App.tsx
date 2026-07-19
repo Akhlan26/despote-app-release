@@ -17,6 +17,7 @@ import { useYoutubeCookiesBrowser } from './hooks/useYoutubeCookiesBrowser'
 import { shuffleArray } from './lib/shuffle'
 import { withViewTransition } from './lib/viewTransition'
 import type { LibraryTrack, PlaylistInfo, PlaylistOption } from './lib/types'
+import type { UpdateStatus } from '../electron/preload'
 
 interface PlaybackContext {
   type: 'library' | 'playlist'
@@ -51,6 +52,7 @@ export default function App({ activeProfile, onSwitchProfile }: AppProps) {
   const [wizardCancelable, setWizardCancelable] = useState(false)
 
   const [electronVersion, setElectronVersion] = useState<string | null>(null)
+  const [updateStatus, setUpdateStatus] = useState<UpdateStatus | null>(null)
   const [dbHealth, setDbHealth] = useState<
     { encrypted: boolean; tables: string[]; trackCount: number } | 'error' | null
   >(null)
@@ -643,6 +645,21 @@ export default function App({ activeProfile, onSwitchProfile }: AppProps) {
     return window.despote.onActiveProfileDeleted(() => onSwitchProfile())
   }, [onSwitchProfile])
 
+  // Le main process lance déjà une vérification au démarrage (cf. main.ts) ;
+  // cet écouteur reçoit aussi bien ce premier résultat que ceux déclenchés
+  // par le bouton manuel "Vérifier les mises à jour" dans Réglages.
+  useEffect(() => {
+    return window.despote.onUpdateStatus(setUpdateStatus)
+  }, [])
+
+  async function handleCheckForUpdates() {
+    await window.despote.checkForUpdates()
+  }
+
+  function handleInstallUpdate() {
+    window.despote.installUpdate()
+  }
+
   function handleOpenOnboardingWizard() {
     setWizardCancelable(true)
     setWizardOpen(true)
@@ -1185,6 +1202,9 @@ export default function App({ activeProfile, onSwitchProfile }: AppProps) {
             {viewMode === 'settings' && (
               <SettingsView
                 electronVersion={electronVersion}
+                updateStatus={updateStatus}
+                onCheckForUpdates={handleCheckForUpdates}
+                onInstallUpdate={handleInstallUpdate}
                 dbHealth={dbHealth}
                 activeProfileName={activeProfile.name}
                 onSwitchProfile={handleSwitchProfile}

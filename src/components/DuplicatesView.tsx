@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { ArrowLeft, Check, Pause, Play, Trash2 } from 'lucide-react'
 import { formatDuration } from '../lib/format'
 import { toFileUrl } from '../hooks/usePlayback'
@@ -59,14 +59,20 @@ export default function DuplicatesView({
   // doit le reprendre en s'arrêtant) — false si rien ne jouait à ce moment-là.
   const duckedRef = useRef(false)
 
-  const stopPreview = useCallback(() => {
+  // Fonction volontairement PAS mémoïsée (useCallback) : elle n'est jamais
+  // passée à un enfant memo, seulement appelée en interne. La mémoïser avait
+  // provoqué un vrai bug (cf. Journal du module) — sa dépendance à
+  // onUnduckMainPlayer (recréé à chaque rendu de usePlayback, ~4x/s pendant
+  // la lecture) rendait analyze() instable, ce qui relançait l'effet de
+  // montage en boucle.
+  function stopPreview() {
     previewRef.current?.pause()
     setPreviewingId(null)
     if (duckedRef.current) {
       duckedRef.current = false
       onUnduckMainPlayer()
     }
-  }, [onUnduckMainPlayer])
+  }
 
   // Si l'utilisateur quitte cette vue (bouton Retour) pendant qu'une
   // pré-écoute joue, le lecteur principal doit quand même reprendre — sans ce
@@ -80,7 +86,9 @@ export default function DuplicatesView({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
-  const analyze = useCallback(() => {
+  // Même raison : pas de useCallback, appelée uniquement en interne (bouton
+  // "Relancer l'analyse" et l'effet de montage juste en dessous).
+  function analyze() {
     stopPreview()
     setAnalyzing(true)
     setError(null)
@@ -89,13 +97,16 @@ export default function DuplicatesView({
       .then((found) => setPairs(found))
       .catch((e: unknown) => setError(e instanceof Error ? e.message : String(e)))
       .finally(() => setAnalyzing(false))
-  }, [stopPreview])
+  }
 
-  // Analyse au premier affichage de la vue, comme les autres vues chargent
-  // leurs données au montage.
+  // Analyse au premier affichage de la vue UNIQUEMENT (comme les autres vues
+  // chargent leurs données au montage) : deps [] intentionnel, pas [analyze] —
+  // analyze n'est plus mémoïsée (cf. commentaire ci-dessus), la relier ici
+  // relancerait l'analyse en boucle à chaque re-rendu du parent.
   useEffect(() => {
     analyze()
-  }, [analyze])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
 
   // Pré-écoute d'un côté : un seul <audio> local, coupé à 30 s. Reclic sur le
   // même titre = pause. Distinct du lecteur principal (App), mais le duck ne
@@ -115,7 +126,9 @@ export default function DuplicatesView({
     audio.src = toFileUrl(side.filePath)
     audio.currentTime = 0
     audio.volume = volume // même niveau que le lecteur principal, pas à fond
-    void audio.play()
+    // .catch : si le fichier a disparu depuis le dernier scan, ne pas laisser
+    // previewingId figé sur "Pause" alors que rien ne joue (cf. audit qualité).
+    audio.play().catch(() => setPreviewingId(null))
     setPreviewingId(side.id)
   }
 
@@ -174,15 +187,25 @@ export default function DuplicatesView({
           </span>
         )}
         <span className="dedup-toolbar-spacer" />
-        <span className="field-label" style={{ margin: 0 }}>
+        <span className="dedup-toolbar-label" id="dedup-fileaction-label">
           Fichier non conservé
         </span>
-        <button aria-pressed={fileAction === 'trash'} onClick={() => setFileAction('trash')} title="Récupérable depuis la corbeille Windows">
-          <Trash2 size={14} /> Corbeille
-        </button>
-        <button aria-pressed={fileAction === 'keep'} onClick={() => setFileAction('keep')} title="Le fichier reste sur le disque">
-          Conserver
-        </button>
+        <div className="segmented" role="group" aria-labelledby="dedup-fileaction-label">
+          <button
+            aria-pressed={fileAction === 'trash'}
+            onClick={() => setFileAction('trash')}
+            title="Récupérable depuis la corbeille Windows"
+          >
+            <Trash2 size={14} /> Corbeille
+          </button>
+          <button
+            aria-pressed={fileAction === 'keep'}
+            onClick={() => setFileAction('keep')}
+            title="Le fichier reste sur le disque"
+          >
+            Conserver
+          </button>
+        </div>
       </div>
 
       {error && <p className="error-text">{error}</p>}
@@ -196,34 +219,37 @@ export default function DuplicatesView({
       )}
 
       <div className="dedup-list">
-        {pairs?.map((p) => (
+        {pairs?.map((p, index) => (
           <div key={pairKey(p)} className={`dedup-row${busyKey === pairKey(p) ? ' busy' : ''}`}>
-            <div className="dedup-row-head">
-              <span className={`dedup-badge${p.band === 'likely' ? ' likely' : ''}`}>
-                {p.band === 'likely' ? 'Doublon très probable' : 'À vérifier'}
-              </span>
-              <span className="small-text">Similarité {Math.round(p.score * 100)} %</span>
-            </div>
+            <div className="dedup-row-index">{String(index + 1).padStart(2, '0')}</div>
+            <div className="dedup-row-body">
+              <div className="dedup-row-head">
+                <span className={`dedup-badge${p.band === 'likely' ? ' likely' : ''}`}>
+                  {p.band === 'likely' ? 'Doublon très probable' : 'À vérifier'}
+                </span>
+                <span className="small-text">Similarité {Math.round(p.score * 100)} %</span>
+              </div>
 
-            <div className="dedup-pair">
-              <DedupSideView
-                side={p.a}
-                previewing={previewingId === p.a.id}
-                onTogglePreview={() => togglePreview(p.a)}
-                onKeep={() => handleMerge(p, p.a, p.b)}
-              />
-              <DedupSideView
-                side={p.b}
-                previewing={previewingId === p.b.id}
-                onTogglePreview={() => togglePreview(p.b)}
-                onKeep={() => handleMerge(p, p.b, p.a)}
-              />
-            </div>
+              <div className="dedup-pair">
+                <DedupSideView
+                  side={p.a}
+                  previewing={previewingId === p.a.id}
+                  onTogglePreview={() => togglePreview(p.a)}
+                  onKeep={() => handleMerge(p, p.a, p.b)}
+                />
+                <DedupSideView
+                  side={p.b}
+                  previewing={previewingId === p.b.id}
+                  onTogglePreview={() => togglePreview(p.b)}
+                  onKeep={() => handleMerge(p, p.b, p.a)}
+                />
+              </div>
 
-            <div className="dedup-actions">
-              <button disabled={busyKey !== null} onClick={() => handleDismiss(p)}>
-                Ce n’est pas un doublon
-              </button>
+              <div className="dedup-actions">
+                <button disabled={busyKey !== null} onClick={() => handleDismiss(p)}>
+                  Ce n’est pas un doublon
+                </button>
+              </div>
             </div>
           </div>
         ))}

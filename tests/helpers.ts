@@ -30,11 +30,25 @@ export interface LaunchedApp {
 // l'état du poste : '' garantit le wizard (onboarding.spec.ts), une valeur
 // non vide le saute (app.spec.ts). Omis, hérite tel quel de l'environnement
 // ambiant + .env.
-export async function launchApp(dirName: string, spotifyClientId?: string): Promise<LaunchedApp> {
+export async function launchApp(
+  dirName: string,
+  spotifyClientId?: string,
+  extraEnv?: Record<string, string>,
+): Promise<LaunchedApp> {
   const userDataDir = makeUserDataDir(dirName)
   const env: Record<string, string> = { ...(process.env as Record<string, string>) }
   delete env.VITE_DEV_SERVER_URL
+  // Hérité du shell de l'agent sandbox (jamais voulu pour une vraie fenêtre
+  // Electron) : combiné aux --inspect=0/--remote-debugging-port=0 que
+  // Playwright injecte toujours devant nos propres args (electron.js de
+  // playwright-core, non configurable), ça fait échouer electron.launch()
+  // avec "bad option: --remote-debugging-port=0" — confondu pendant des mois
+  // avec une incompatibilité Electron 30+/Playwright (cf. microsoft/playwright
+  // #39008, #39922 : même symptôme, cause réelle = cette variable qui traîne
+  // dans l'environnement de lancement, pas une régression Electron/Chromium).
+  delete env.ELECTRON_RUN_AS_NODE
   if (spotifyClientId !== undefined) env.SPOTIFY_CLIENT_ID = spotifyClientId
+  Object.assign(env, extraEnv)
 
   const app = await electron.launch({
     executablePath: electronPath,

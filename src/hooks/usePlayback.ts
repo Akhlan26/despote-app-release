@@ -59,8 +59,14 @@ export function usePlayback(currentTrack: PlayableTrack | null, resumeState: Res
     const startTime = performance.now()
     let frame: number | null = null
     const step = (now: number) => {
-      const t = Math.min(1, (now - startTime) / FADE_MS)
-      audio.volume = start + (target - start) * t
+      // Borné des deux côtés : le timestamp fourni par requestAnimationFrame
+      // peut être légèrement ANTÉRIEUR au performance.now() capturé ci-dessus
+      // (écart connu entre horloge de frame et performance.now(), vu en
+      // pratique sur la toute première frame) — sans le Math.max(0, ...), un
+      // t négatif produit un volume hors [0, 1], que HTMLMediaElement.volume
+      // rejette avec une IndexSizeError qui tue le fondu en plein vol.
+      const t = Math.max(0, Math.min(1, (now - startTime) / FADE_MS))
+      audio.volume = Math.max(0, Math.min(1, start + (target - start) * t))
       if (t < 1) {
         frame = requestAnimationFrame(step)
       } else {

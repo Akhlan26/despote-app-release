@@ -1232,19 +1232,72 @@ a {
   }
 }
 
-/* Module 01 — liste de revue des doublons (DuplicatesView.tsx). Toutes les
-   paires empilées pour une gestion rapide ; chaque paire montre ses deux
-   titres côte à côte, le côté déjà téléchargé étant mis en évidence. */
+/* ---------------------------------------------------------------------
+   Contrôle segmenté générique — deux (ou plus) choix mutuellement
+   exclusifs dans un seul bloc à bordure commune, le segment actif REMPLI
+   (accent + ink). Remplace des boutons aria-pressed isolés dont l'état actif
+   se distinguait mal (Corbeille/Conserver dans Doublons, Sombre/Clair dans
+   Réglages) — un vrai composant plutôt que deux boutons qui se ressemblent.
+   --------------------------------------------------------------------- */
+.segmented {
+  display: inline-flex;
+  border: var(--border-width) solid var(--border);
+  box-shadow: var(--shadow);
+}
+
+.segmented button {
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+  background: var(--bg-elevated);
+}
+
+.segmented button:not(:last-child) {
+  border-right: var(--border-width) solid var(--border);
+}
+
+.segmented button:hover:not(:disabled) {
+  transform: none;
+  box-shadow: none;
+  background: var(--bg-hover);
+}
+
+.segmented button[aria-pressed='true'] {
+  background: var(--accent);
+  color: var(--ink);
+  font-weight: 800;
+}
+
+.segmented button[aria-pressed='true']:hover:not(:disabled) {
+  background: var(--accent);
+}
+
+/* ---------------------------------------------------------------------
+   Module 01 — liste de revue des doublons (DuplicatesView.tsx). Toutes les
+   paires empilées, numérotées, pour une gestion rapide ; chaque paire montre
+   ses deux titres côte à côte, le côté déjà téléchargé mis en évidence.
+   --------------------------------------------------------------------- */
 .dedup-toolbar {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 0.5rem;
-  margin: 0.5rem 0 1rem;
+  gap: 0.85rem;
+  margin: 0.75rem 0 1.25rem;
+  padding: 0.7rem 0.9rem;
+  border: var(--border-width) solid var(--border-dim);
 }
 
 .dedup-toolbar-spacer {
   flex: 1 1 1rem;
+}
+
+.dedup-toolbar-label {
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-secondary);
 }
 
 .dedup-list {
@@ -1254,11 +1307,13 @@ a {
 }
 
 .dedup-row {
+  display: flex;
+  gap: 0.9rem;
   border: var(--border-width) solid var(--border);
   border-radius: var(--radius);
   box-shadow: var(--shadow);
   background: var(--bg-elevated);
-  padding: 0.8rem;
+  padding: 0.9rem;
 }
 
 .dedup-row.busy {
@@ -1266,17 +1321,37 @@ a {
   pointer-events: none;
 }
 
+/* Numéro de la paire dans la liste — repère de scan rapide, comme un index
+   de dossier plutôt qu'une puce décorative. */
+.dedup-row-index {
+  flex: none;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  width: 2.2em;
+  padding-top: 0.15em;
+  font-family: var(--font-mono);
+  font-size: 0.95rem;
+  font-weight: 800;
+  color: var(--text-secondary);
+}
+
+.dedup-row-body {
+  flex: 1;
+  min-width: 0;
+}
+
 .dedup-row-head {
   display: flex;
   align-items: center;
   gap: 0.75rem;
-  margin-bottom: 0.6rem;
+  margin-bottom: 0.7rem;
 }
 
-/* Pastille de classement de la paire. Sans .likely = "À vérifier" (neutre) ;
-   .likely = "Doublon très probable" (accent, comme .btn-primary). */
+/* Pastille de classement de la paire. Sans .likely = "À vérifier" (contour
+   marqué, neutre) ; .likely = "Doublon très probable" (bloc plein accent). */
 .dedup-badge {
-  padding: 0.15em 0.5em;
+  padding: 0.2em 0.55em;
   border: var(--border-width) solid var(--border);
   background: var(--bg-elevated);
   color: var(--text);
@@ -1306,11 +1381,12 @@ a {
 
 /* Un côté (un titre candidat). Toute la tuile est cliquable = "garder cette
    version" : curseur main + survol accentué comme un bouton. Le côté déjà
-   téléchargé reçoit un liseré d'accent : l'œil repère lequel garder. */
+   téléchargé reçoit un liseré d'accent épais : l'œil repère lequel garder
+   avant même de lire le texte. */
 .dedup-side {
   border: var(--border-width) solid var(--border-dim);
   border-radius: var(--radius);
-  padding: 0.6rem;
+  padding: 0.7rem;
   cursor: pointer;
   transition: transform 0.16s cubic-bezier(0.2, 0, 0, 1), box-shadow 0.16s cubic-bezier(0.2, 0, 0, 1),
     border-color 0.16s ease;
@@ -1318,32 +1394,38 @@ a {
 
 .dedup-side:hover {
   border-color: var(--accent);
-  transform: translate(-2px, -2px);
+  transform: translate(-3px, -3px);
   box-shadow: var(--shadow-accent);
 }
 
 .dedup-side:focus-visible {
-  outline: 3px solid var(--focus);
+  outline: var(--border-width) solid var(--focus);
   outline-offset: 2px;
 }
 
 .dedup-side.downloaded {
-  border-left: 4px solid var(--accent);
+  border-left: 6px solid var(--accent);
 }
 
-/* Indice de découvrabilité : la tuile entière est le bouton "garder". Discret
-   au repos, passe à l'accent au survol de la tuile. */
+/* Étiquette d'action toujours visible (pas seulement au survol) : l'affordance
+   "double-clic pour garder" ne doit pas dépendre de la souris pour être
+   découverte. Bloc bordé façon tampon plutôt que texte discret. */
 .dedup-keep-hint {
-  margin-top: 0.5rem;
+  display: inline-block;
+  margin-top: 0.6rem;
+  padding: 0.15em 0.45em;
+  border: var(--border-width) solid var(--border-dim);
   font-family: var(--font-mono);
-  font-size: 0.72rem;
+  font-size: 0.68rem;
   font-weight: 800;
   text-transform: uppercase;
   letter-spacing: 0.03em;
   color: var(--text-secondary);
 }
 
-.dedup-side:hover .dedup-keep-hint {
+.dedup-side:hover .dedup-keep-hint,
+.dedup-side:focus-visible .dedup-keep-hint {
+  border-color: var(--accent);
   color: var(--accent);
 }
 
@@ -1377,7 +1459,7 @@ a {
   text-transform: uppercase;
   letter-spacing: 0.03em;
   padding: 0.1em 0.4em;
-  border: 2px solid;
+  border: var(--border-width) solid;
 }
 
 .dedup-dl.yes {
@@ -1394,4 +1476,78 @@ a {
   display: flex;
   flex-wrap: wrap;
   gap: 0.6rem;
+  margin-top: 0.8rem;
+  padding-top: 0.8rem;
+  border-top: var(--border-width) solid var(--border-dim);
+}
+
+/* ---------------------------------------------------------------------
+   Réglages (SettingsView.tsx) — sections numérotées façon index de dossier,
+   au lieu de simples <h2> : cohérent avec .dedup-row-index ci-dessus et
+   .sidebar-section-title, remplace les styles inline dispersés du composant.
+   --------------------------------------------------------------------- */
+.settings-section {
+  margin-bottom: 1.75rem;
+}
+
+.settings-section-header {
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
+  margin: 0 0 0.75rem;
+  padding-bottom: 0.5rem;
+  border-bottom: var(--border-width) solid var(--border);
+}
+
+.settings-section-index {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.9em;
+  height: 1.9em;
+  background: var(--accent);
+  color: var(--ink);
+  font-family: var(--font-mono);
+  font-weight: 800;
+  font-size: 0.85rem;
+  border: var(--border-width) solid var(--border);
+}
+
+.settings-section-header h2 {
+  margin: 0;
+}
+
+.settings-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.5em;
+}
+
+.settings-row + .settings-row {
+  margin-top: 0.7em;
+}
+
+.settings-row + p,
+.settings-row + ul {
+  margin-top: 0.7em;
+}
+
+/* Nuancier d'accent (Réglages > Apparence) : chaque pastille est un bouton
+   carré plein de sa couleur — l'état sélectionné doit rester lisible SANS
+   dépendre de --accent (qui change justement de valeur ici), d'où un
+   contour marqué plutôt qu'un fond additionnel. */
+.settings-swatch {
+  width: 2.2rem;
+  height: 2.2rem;
+  padding: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: var(--border-width) solid var(--border);
+}
+
+.settings-swatch[aria-pressed='true'] {
+  outline: var(--border-width) solid var(--text);
+  outline-offset: 2px;
 }

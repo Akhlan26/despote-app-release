@@ -3,6 +3,14 @@ import type { AppStateKey } from './library/appState'
 import type { TrackSortBy, SortDir } from './library/tracks'
 import type { DedupCandidate } from './library/dedup'
 
+export type UpdateStatus =
+  | { state: 'checking' }
+  | { state: 'available'; version: string }
+  | { state: 'not-available' }
+  | { state: 'downloading'; percent: number }
+  | { state: 'downloaded'; version: string }
+  | { state: 'error'; message: string }
+
 interface ProfileSummaryDTO {
   id: string
   name: string
@@ -224,6 +232,21 @@ const despoteApi = {
   mergeDuplicate: (keepId: number, dropId: number, fileAction: 'trash' | 'keep'): Promise<void> =>
     ipcRenderer.invoke('dedup:merge', keepId, dropId, fileAction),
 
+  // Seed E2E (tests/dedup.spec.ts) — voir la garde côté main.ts
+  // (!app.isPackaged && DESPOTE_E2E_SEED=1). Pas besoin de regarder cette
+  // garde ici : sans handler enregistré côté main (donc en dehors de ce mode
+  // de test explicite), ces invoke() rejettent simplement, sans effet.
+  __e2eSeedTrack: (input: {
+    title: string
+    artist: string
+    duration: number | null
+    spotifyId?: string | null
+    downloaded?: boolean
+    queuePending?: boolean
+  }): Promise<{ trackId: number; filePath: string | null }> => ipcRenderer.invoke('test:seedTrack', input),
+  __e2eSeedPlaylist: (name: string, trackIds: number[]): Promise<number> =>
+    ipcRenderer.invoke('test:seedPlaylist', name, trackIds),
+
   enqueueAndPrioritize: (trackIds: number[]): Promise<{ enqueued: number }> =>
     ipcRenderer.invoke('download:enqueueAndPrioritize', trackIds),
   downloadTrack: (trackId: number): Promise<{ success: boolean; error?: string }> =>
@@ -243,6 +266,17 @@ const despoteApi = {
     return () => ipcRenderer.removeListener('app:beforeQuit', listener)
   },
   confirmQuit: (): void => ipcRenderer.send('app:confirmQuit'),
+
+  // Mise à jour auto (electron-updater, cf. main.ts) : le renderer ne fait
+  // jamais de requête réseau lui-même, il déclenche/observe seulement ce que
+  // le main process fait déjà tout seul au lancement.
+  checkForUpdates: (): Promise<void> => ipcRenderer.invoke('update:check'),
+  installUpdate: (): void => ipcRenderer.send('update:install'),
+  onUpdateStatus: (callback: (status: UpdateStatus) => void): (() => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, status: unknown) => callback(status as UpdateStatus)
+    ipcRenderer.on('update:status', listener)
+    return () => ipcRenderer.removeListener('update:status', listener)
+  },
 }
 
 contextBridge.exposeInMainWorld('despote', despoteApi)

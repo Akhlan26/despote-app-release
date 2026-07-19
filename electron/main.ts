@@ -3,6 +3,7 @@ import path from 'node:path'
 import fsSync from 'node:fs'
 import { Readable } from 'node:stream'
 import fs from 'node:fs/promises'
+import { autoUpdater } from 'electron-updater'
 import { getDb, closeDb, DatabaseKeyOrCorruptionError } from './db/connection'
 import { login, logout, isConnected, resetAuthCache } from './auth/spotifyAuth'
 import {
@@ -50,6 +51,7 @@ import {
   type SortDir,
 } from './library/tracks'
 import { findDuplicates, dismissPair } from './library/dedup'
+import { seedTrack, seedPlaylistWithTracks } from './testSeed'
 import {
   createPlaylist,
   renamePlaylist,
@@ -602,6 +604,21 @@ ipcMain.handle('dedup:merge', (_event, keepId: unknown, dropId: unknown, fileAct
   mergeTracks(assertId(keepId, 'keepId'), assertId(dropId, 'dropId'), fileAction === 'trash' ? 'trash' : 'keep'),
 )
 
+// Canaux de seed E2E (Playwright, tests/dedup.spec.ts) : créent des titres/
+// playlists synthétiques pour tester dédoublonnage/fusion sans vrai import
+// Spotify (OAuth indisponible en test). Double garde : app.isPackaged est
+// TOUJOURS true dans un build livré à un ami (electron-builder), donc cette
+// branche n'existe pas dans un exécutable réel ; DESPOTE_E2E_SEED doit en
+// plus être positionné explicitement, donc un `npm run dev` normal n'expose
+// jamais ce canal non plus — il faut le vouloir des deux côtés à la fois.
+// Entrées validées dans testSeed.ts (jamais de SQL libre acceptée du renderer).
+if (!app.isPackaged && process.env.DESPOTE_E2E_SEED === '1') {
+  ipcMain.handle('test:seedTrack', (_event, input: unknown) => seedTrack(input))
+  ipcMain.handle('test:seedPlaylist', (_event, name: unknown, trackIds: unknown) =>
+    seedPlaylistWithTracks(name, trackIds),
+  )
+}
+
 // Étape 10 : reprise de la dernière lecture au lancement + préférences
 // d'apparence (thème). Valeur toujours sérialisée en JSON côté renderer — le
 // main process ne connaît pas la forme exacte de l'état persisté, juste une
@@ -752,6 +769,56 @@ ipcMain.handle('app:openErrorLog', async () => {
   }
   const error = await shell.openPath(filePath)
   if (error) throw new Error(error)
+})
+
+// Mise à jour automatique (electron-updater) : vérifie despote-app-release,
+// un second repo GitHub PUBLIC qui ne contient QUE les .exe compilés +
+// leur fichier de contrôle d'intégrité (latest.yml, SHA512) — jamais le code
+// source, qui reste dans despote-app (privé). Aucun jeton n'est nécessaire ni
+// embarqué côté client : un repo public se lit sans authentification (cf.
+// scripts/release et le README de despote-app-release pour la publication).
+//
+// electron-updater vérifie le SHA512 de l'installeur téléchargé contre celui
+// annoncé dans latest.yml avant de l'accepter — protège contre un fichier
+// corrompu ou modifié en transit. Ça ne remplace PAS une signature Authenticode
+// (l'exe reste non signé, cf. DESPOTE_PHASE1.md §7, SmartScreen assumé) : ça
+// garantit l'intégrité du téléchargement, pas l'identité de l'éditeur.
+//
+// Jamais actif hors build packagé : en dev il n'existe pas de app-update.yml
+// (généré par electron-builder uniquement dans le build final), autoUpdater
+// lèverait une erreur non pertinente à chaque lancement de `npm run dev`.
+function sendUpdateStatus(status: unknown): void {
+  mainWindow?.webContents.send('update:status', status)
+}
+
+if (app.isPackaged) {
+  autoUpdater.autoDownload = true
+  autoUpdater.autoInstallOnAppQuit = true
+
+  autoUpdater.on('checking-for-update', () => sendUpdateStatus({ state: 'checking' }))
+  autoUpdater.on('update-available', (info) => sendUpdateStatus({ state: 'available', version: info.version }))
+  autoUpdater.on('update-not-available', () => sendUpdateStatus({ state: 'not-available' }))
+  autoUpdater.on('download-progress', (progress) =>
+    sendUpdateStatus({ state: 'downloading', percent: Math.round(progress.percent) }),
+  )
+  autoUpdater.on('update-downloaded', (info) => sendUpdateStatus({ state: 'downloaded', version: info.version }))
+  autoUpdater.on('error', (err) => {
+    logError('handled', err)
+    sendUpdateStatus({ state: 'error', message: err.message })
+  })
+}
+
+ipcMain.handle('update:check', async () => {
+  if (!app.isPackaged) return
+  await autoUpdater.checkForUpdates()
+})
+
+// quitAndInstall() appelle app.quit() en interne : le handshake 'close' plus
+// haut (sauvegarde de l'état de lecture) se déclenche donc normalement avant
+// le vrai redémarrage, comme pour toute fermeture classique.
+ipcMain.on('update:install', () => {
+  if (!app.isPackaged) return
+  autoUpdater.quitAndInstall()
 })
 
 // Réponse du renderer à 'app:beforeQuit' une fois la sauvegarde terminée
@@ -921,6 +988,12 @@ app.whenReady().then(async () => {
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow()
   })
+
+  // Vérification silencieuse au lancement (en plus du bouton manuel dans
+  // Réglages) : erreur réseau possible (pas de connexion, repo pas encore
+  // créé) — c'est justement à ça que sert l'écouteur 'error' plus haut,
+  // jamais une exception qui remonterait jusqu'à uncaughtException.
+  if (app.isPackaged) autoUpdater.checkForUpdates().catch(() => {})
 })
 
 app.on('window-all-closed', () => {
