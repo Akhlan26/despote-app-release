@@ -10,6 +10,8 @@ import { moveFile } from './atomicMove'
 import { SpotifyRateLimitedError } from '../spotify/api'
 import { getActiveProfile, isSwitchingProfile } from '../profiles/activeProfile'
 import { LEGACY_PROFILE_ID } from '../profiles/profileStore'
+import { classifyDownloadError } from './downloadErrors'
+import { logError } from '../lib/errorLog'
 
 // Exportée : réutilisée telle quelle par playlistDownload.ts, pour que le
 // téléchargement de playlist ait la même résilience (retries) que la queue
@@ -466,16 +468,18 @@ export async function downloadSingleTrack(
     onProgress({ trackId: track.trackId, title: track.title, artist: track.artistName, status: 'completed', remaining: 0 })
     return { success: true }
   } catch (err) {
-    const message = err instanceof Error ? err.message : String(err)
+    const raw = err instanceof Error ? err.message : String(err)
+    const classified = classifyDownloadError(raw)
+    logError('handled', new Error(`[download:${classified.code}] ${track.artistName} — ${track.title} :: ${raw}`))
     onProgress({
       trackId: track.trackId,
       title: track.title,
       artist: track.artistName,
       status: 'failed',
-      error: message,
+      error: classified.message,
       remaining: 0,
     })
-    return { success: false, error: message }
+    return { success: false, error: classified.message }
   }
 }
 
@@ -559,24 +563,31 @@ export interface ProcessQueueResult {
 function markBatchTrackFailed(
   db: Database.Database,
   track: QueuedTrack,
-  message: string,
+  rawMessage: string,
   onProgress: (progress: DownloadProgress) => void,
   remaining: number,
 ): void {
   const attempts = track.attempts + 1
   const status = attempts >= MAX_ATTEMPTS ? 'failed' : 'pending'
+  const classified = classifyDownloadError(rawMessage)
   db.prepare('UPDATE download_queue SET status = ?, attempts = ?, last_error = ? WHERE id = ?').run(
     status,
     attempts,
-    message,
+    classified.message,
     track.queueId,
   )
+  // Seulement à l'échec définitif (attempts épuisés) : sinon chaque tentative
+  // retentée (status 'pending') spammerait le journal pour un titre qui finit
+  // par réussir au essai suivant.
+  if (status === 'failed') {
+    logError('handled', new Error(`[download:${classified.code}] ${track.artistName} — ${track.title} :: ${rawMessage}`))
+  }
   onProgress({
     trackId: track.trackId,
     title: track.title,
     artist: track.artistName,
     status: 'failed',
-    error: message,
+    error: classified.message,
     remaining,
   })
 }
@@ -624,12 +635,13 @@ async function downloadBatch(
 
   const stagingDir = path.join(getStagingRoot(), `batch-${randomUUID()}`)
   let results: Map<string, SpotdlResult>
+  let batchStderr = ''
   try {
-    results = await runSpotdlBatch(
+    ;({ results, stderr: batchStderr } = await runSpotdlBatch(
       batch.map((t) => t.spotifyId),
       stagingDir,
       QUEUE_BATCH_THREADS,
-    )
+    ))
   } catch (err) {
     await fs.rm(stagingDir, { recursive: true, force: true }).catch(() => {})
 
@@ -656,7 +668,10 @@ async function downloadBatch(
     const result = results.get(track.spotifyId)
 
     if (!result) {
-      markBatchTrackFailed(db, track, "spotDL n'a produit aucun fichier audio pour ce titre.", onProgress, remaining)
+      const raw = batchStderr.trim()
+        ? `spotDL n'a produit aucun fichier audio pour ce titre. Détail du lot : ${batchStderr.slice(-500)}`
+        : "spotDL n'a produit aucun fichier audio pour ce titre."
+      markBatchTrackFailed(db, track, raw, onProgress, remaining)
       continue
     }
 

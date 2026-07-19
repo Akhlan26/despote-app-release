@@ -472,11 +472,22 @@ export async function runSpotdl(spotifyId: string, stagingDir: string): Promise<
 // 0 malgré l'échec partiel) — chaque titre manquant après coup est traité
 // comme un échec individuel par l'appelant, exactement comme aujourd'hui
 // pour un titre téléchargé seul.
+export interface SpotdlBatchResult {
+  results: Map<string, SpotdlResult>
+  // stderr concaténé des deux passes, brut (non attribué à une piste
+  // précise — spotDL traite tout le lot dans un seul process, ses logs de
+  // plusieurs titres s'entremêlent). Sert à classifier "pourquoi" pour les
+  // titres manquants (cf. classifyDownloadError, downloadManager.ts) : mieux
+  // qu'aucun contexte, mais approximatif sur un lot où plusieurs titres
+  // manquants auraient des causes différentes (QUEUE_BATCH_SIZE=4, rare).
+  stderr: string
+}
+
 export async function runSpotdlBatch(
   spotifyIds: string[],
   stagingDir: string,
   threads: number,
-): Promise<Map<string, SpotdlResult>> {
+): Promise<SpotdlBatchResult> {
   await ensureFfmpegReady()
   await fs.mkdir(stagingDir, { recursive: true })
 
@@ -495,14 +506,20 @@ export async function runSpotdlBatch(
     return results
   }
 
-  async function runPass(ids: string[], withLyrics: boolean): Promise<void> {
+  async function runPass(ids: string[], withLyrics: boolean): Promise<string> {
     const songs = await Promise.all(ids.map((id) => buildSongFile(id)))
     const songFilePath = path.join(stagingDir, `batch-${withLyrics ? 'lyrics' : 'no-lyrics'}.spotdl`)
     await fs.writeFile(songFilePath, JSON.stringify(songs))
-    await spawnSpotdl(songFilePath, path.join(stagingDir, '{track-id}.{output-ext}'), withLyrics, threads)
+    const { stdout, stderr } = await spawnSpotdl(
+      songFilePath,
+      path.join(stagingDir, '{track-id}.{output-ext}'),
+      withLyrics,
+      threads,
+    )
+    return stderr || stdout
   }
 
-  await runPass(spotifyIds, true)
+  let stderr = await runPass(spotifyIds, true)
   const results = await collectResults(spotifyIds)
 
   // Même filet que runSpotdl (titre unique) ci-dessus : un fournisseur de
@@ -512,10 +529,10 @@ export async function runSpotdlBatch(
   // jamais tout le lot.
   const missingIds = spotifyIds.filter((id) => !results.has(id))
   if (missingIds.length > 0) {
-    await runPass(missingIds, false)
+    stderr += await runPass(missingIds, false)
     const retryResults = await collectResults(missingIds)
     for (const [id, result] of retryResults) results.set(id, result)
   }
 
-  return results
+  return { results, stderr }
 }

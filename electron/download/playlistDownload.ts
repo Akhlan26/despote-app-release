@@ -13,6 +13,8 @@ import {
 import { SpotifyRateLimitedError } from '../spotify/api'
 import { LIKED_SONGS_ID, getPlaylistCoverVersion } from '../library/playlists'
 import { isSwitchingProfile } from '../profiles/activeProfile'
+import { classifyDownloadError } from './downloadErrors'
+import { logError } from '../lib/errorLog'
 
 // Réexporté : les autres modules (main.ts, library/tracks.ts) continuent de
 // l'importer depuis ce fichier, comme avant — seule sa définition a bougé
@@ -320,8 +322,15 @@ async function runPlaylistDownload(
           return { ok: true }
         } catch (err) {
           if (err instanceof SpotifyRateLimitedError) throw err
-          const message = err instanceof Error ? err.message : String(err)
-          if (attempt === MAX_ATTEMPTS - 1) return { ok: false, error: message }
+          const raw = err instanceof Error ? err.message : String(err)
+          if (attempt === MAX_ATTEMPTS - 1) {
+            const classified = classifyDownloadError(raw)
+            logError(
+              'handled',
+              new Error(`[download:${classified.code}] ${track.artistName} — ${track.title} :: ${raw}`),
+            )
+            return { ok: false, error: classified.message }
+          }
         }
       }
       return { ok: false, error: 'Échec inconnu.' }
