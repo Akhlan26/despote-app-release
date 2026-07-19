@@ -28,13 +28,17 @@ export default defineConfig({
         entry: 'electron/main.ts',
         vite: {
           build: {
-            // Vite hash le nom de chaque bundle à chaque build sans jamais
-            // nettoyer les anciens par défaut ici — après des dizaines de
-            // rebuilds (dev quotidien), dist-electron/ accumule des centaines
-            // de bundles orphelins (vérifié en pratique). emptyOutDir vide le
-            // dossier avant chaque build, ce qui est sûr : dist-electron/ ne
-            // contient que des artefacts générés, jamais de source.
-            emptyOutDir: true,
+            // PAS de emptyOutDir ici : main et preload sont deux builds Vite
+            // indépendants qui écrivent dans le même dist-electron/. En dev
+            // (rebuild incrémental à chaque sauvegarde), modifier main.ts
+            // seul ne redéclenche QUE le build main — un emptyOutDir ici
+            // viderait aussi preload.js sans le reconstruire, laissant
+            // window.despote undefined jusqu'au prochain edit de preload.ts
+            // (vérifié en pratique : plantage total au démarrage). Le
+            // nettoyage des bundles orphelins (accumulés sur des dizaines de
+            // rebuilds) se fait une fois au lancement de `npm run dev` via le
+            // script "predev", pas à chaque rebuild individuel.
+            //
             // Depuis Vite 8, le bundler par défaut est Rolldown : la clé de
             // config effective devient `rolldownOptions` (`rollupOptions` est
             // silencieusement ignorée — vérifié en pratique, le build

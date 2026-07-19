@@ -6,6 +6,7 @@
   "main": "dist-electron/main.js",
   "scripts": {
     "postinstall": "electron-rebuild -f -w better-sqlite3-multiple-ciphers",
+    "predev": "node -e \"require('fs').rmSync('dist-electron',{recursive:true,force:true})\"",
     "dev": "vite",
     "build": "tsc -b && vite build",
     "typecheck": "tsc -b --noEmit",
