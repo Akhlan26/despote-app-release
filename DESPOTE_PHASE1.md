@@ -232,9 +232,33 @@ Cette fonction ne protège pas qu'un token — elle génère/récupère la **cl�
 
 ## §5.3bis — Wizard BYOC (Bring Your Own Client ID)
 
-Repris tel quel de CLAUDE.md car déjà rédigé avec le niveau de détail attendu (5 écrans, déclenchement, justification sécurité) — inutile de le reformuler, juste de le rattacher ici pour que ce doc reste la référence unique. Voir CLAUDE.md §"Assistant premier lancement" pour le détail écran par écran.
+Détail complet ci-dessous — **déplacé depuis CLAUDE.md le 19/07/2026** pour que ce doc reste la référence unique (CLAUDE.md n'en garde qu'un pointeur conditionnel).
 
-**Le point de sécurité central, reformulé pour ce doc :** le `redirect_uri` (`127.0.0.1:42813/callback`) est une constante de code, jamais un champ éditable par l'utilisateur du wizard. Spotify refuse toute requête d'autorisation dont le `redirect_uri` ne correspond pas exactement à celui enregistré pour le Client ID donné — donc coller le Client ID de quelqu'un d'autre casse simplement la connexion avec une erreur explicite, sans risque de compromission.
+Passer une copie de l'app à un ami suppose que chacun crée sa propre app Spotify Developer — sinon tout le monde partage le même Client ID et se heurte à la limite de 25 comptes en mode Development (cf. §1.6, §6.9). Un ami non technique ne peut pas éditer un `.env` à la main : ce wizard le guide dans le dashboard Spotify et récupère son Client ID depuis l'UI de l'app, sans jamais lui demander de toucher à un fichier.
+
+**Pourquoi le Client ID n'est pas un secret.** Pour un client PKCE public (RFC 7636), Spotify part du principe qu'une app desktop ne peut garder aucun secret confidentiel — le Client ID est conçu pour être visible (il apparaît en clair dans l'URL d'autorisation envoyée au navigateur). Ce qui protège le flow : (1) le `code_verifier` PKCE généré aléatoirement à chaque connexion, jamais transmis ailleurs qu'en HTTPS direct vers Spotify, (2) le serveur de callback qui n'écoute que sur `127.0.0.1` (jamais accessible depuis le réseau), (3) le contrôle du `state` anti-CSRF. Le Client ID peut donc être stocké en clair, sans `safeStorage`, sans affaiblir la sécurité du flow.
+
+**Stockage.** Réutilise la table `app_state` (`electron/db/schema.ts`) plutôt que créer une table — c'est son rôle (état clé/valeur générique). Clé : `spotify_client_id`. `electron/auth/config.ts::getSpotifyClientId()` lit cette valeur en priorité, avec repli sur `process.env.SPOTIFY_CLIENT_ID` (garde la config `.env` de dev fonctionnelle, sans régression).
+
+**Déclenchement.** Au démarrage, si `app_state.spotify_client_id` est vide/absent : wizard plein écran, bloquant (pas de "configurer plus tard", pour ne pas laisser un ami non technique dans un état intermédiaire confus). Accessible aussi à tout moment depuis Paramètres → "Modifier ma clé Spotify" (Client ID révoqué, ou ami qui change de compte Spotify).
+
+**Écran 1 — Bienvenue.** Titre "Bienvenue dans Déspote Hi-Fi". Texte : chaque personne qui utilise l'app doit créer sa propre clé d'accès Spotify (quelques minutes, une seule fois). Bouton "Commencer" (seule action de l'écran).
+
+**Écran 2 — Créer l'app Spotify.** Titre "Créez votre clé d'accès". Instructions pas-à-pas : ouvrir le site des développeurs Spotify, se connecter avec son compte habituel, "Create app", nom et description quelconques, cocher "Web API", ne pas fermer la fenêtre (l'adresse à coller est à l'écran suivant). Bouton principal "Ouvrir le site Spotify" → ouvre `developer.spotify.com/dashboard` dans le navigateur système via `shell.openExternal` (IPC main process — **jamais un fetch direct**). Bouton secondaire "Suivant".
+
+**Écran 3 — Adresse de redirection.** Titre "Collez cette adresse dans Spotify". L'utilisateur copie la valeur affichée, la colle dans le champ "Redirect URI" du formulaire Spotify, "Add", puis "Save". Champ **lecture seule** affichant la vraie valeur de `REDIRECT_URI` (`electron/auth/config.ts`, actuellement `http://127.0.0.1:42813/callback`) — **jamais recopiée en dur dans le composant React**, lue via IPC pour rester la source unique de vérité. Bouton "Copier" (`navigator.clipboard.writeText`, donnée non sensible — pas besoin d'IPC). Bouton "Suivant".
+
+**Écran 4 — Coller le Client ID.** Titre "Récupérez votre Client ID". Une fois l'app créée et enregistrée, ouvrir ses Settings, copier le "Client ID" affiché en haut, le coller ici. Champ texte + bouton "Valider" → appelle `auth:validateClientId` (**vérification de format uniquement** — longueur, caractères autorisés — aucun appel réseau Spotify à ce stade) avant d'activer le bouton de l'écran 5. Message d'erreur si format invalide : "Ça ne ressemble pas à un Client ID Spotify valide — vérifiez que vous avez bien tout copié."
+
+**Écran 5 — Connexion.** Titre "Tout est prêt". Bouton "Se connecter à Spotify" (désactivé tant que l'écran 4 n'a pas validé un Client ID) → sauvegarde le Client ID en base puis lance le flow OAuth existant (`login()` de `spotifyAuth.ts`), strictement inchangé.
+
+**Ce qui ne change pas.** Le flow PKCE lui-même (verifier/challenge/state, serveur loopback, gestion d'erreur, rotation du refresh token) reste identique — seule la source du Client ID change (lecture DB avec repli `.env`).
+
+**Un Client ID qui n'appartient pas à l'utilisateur, ou construit pour rediriger vers un faux serveur — scénario couvert explicitement :**
+- Le `redirect_uri` n'est **jamais** un champ éditable par la personne qui suit le wizard : c'est une constante du code (`REDIRECT_URI`), jamais une valeur saisie ou dérivée du Client ID collé.
+- Spotify refuse côté serveur toute requête d'autorisation dont le `redirect_uri` ne correspond pas exactement à un URI enregistré pour CE Client ID précis. Si quelqu'un colle le Client ID d'une app qu'il ne possède pas (qui n'a jamais enregistré `127.0.0.1:42813/callback`), Spotify affiche "INVALID_CLIENT: Invalid redirect URI" avant même l'écran de connexion — aucun code d'autorisation émis, rien de compromis.
+- Le serveur de callback n'écoute que sur `127.0.0.1` (jamais `0.0.0.0`) : inaccessible depuis le réseau, donc aucun risque qu'un tiers distant intercepte le code d'autorisation même en cas de Client ID partagé par erreur.
+- Conséquence : coller un Client ID qui n'est pas le sien ne permet à personne d'usurper l'identité Spotify de l'utilisateur ni de lui voler quoi que ce soit — au pire ça casse la connexion avec un message d'erreur Spotify explicite. La validation de format de l'écran 4 sert à détecter les fautes de copier-coller, pas des attaques : rien à durcir côté validation pour ce cas précis.
 
 ---
 
@@ -323,6 +347,62 @@ spotdl download --help                       # vérifier les flags avant d'accus
 npm view @napi-rs/keyring deprecated         # hygiène dépendances, cf. CLAUDE.md
 npm run security-check                       # audit + outdated, à chaque session
 ```
+
+---
+
+## §10 — Workflow outils d'audit (Claude Code) — quand lancer quoi
+
+Couche d'orchestration au-dessus de §3 (modèle de menace), §7 (tests manuels) et §8 (rituel des 5 failles). Principe : **les audits sont des gates ponctuelles, jamais une routine sur chaque micro-changement** — relancer un audit repo-wide sur du code quasi inchangé est le principal gaspillage de tokens. Un seul outil ciblé par intention ; scope toujours réduit à un module, jamais "tout le repo" par défaut.
+
+Les prompts prêts-à-coller de chaque gate sont externalisés en **slash commands** (`.claude/commands/`) : `/security-gate`, `/code-review-gate`, `/e2e-electron`, `/cloture-module`. Ce §10 ne garde que la logique d'orchestration (quand lancer quoi), pas les prompts eux-mêmes.
+
+> Statut des outils : `/security-review` est natif Claude Code. `code-review`, `ponytail`, `ui-ux-pro-max`, `frontend-design`, `brutalism`, `webapp-testing` sont des plugins/skills communautaires — vérifier qu'ils sont installés et à jour avant de s'appuyer dessus.
+
+**Rôle et déclencheur**
+
+| Outil | Rôle | Déclencheur |
+|---|---|---|
+| `/security-review` | Pass sécurité ciblé : secrets, auth, IPC, validation input, surfaces renderer/main, deps, config | sécurité, OAuth, token, SQLCipher, contextIsolation, preload, IPC, BYOC/Client ID, storage |
+| `code-review` | Audit qualité global : structure, robustesse, perf, maintenabilité, tests | qualité, bonnes pratiques, avant merge |
+| `ponytail` | Anti over-engineering : code mort, wrappers/abstractions inutiles, deps remplaçables | simplifier, bloat, trop compliqué |
+| `ui-ux-pro-max` | Audit UI/UX : accessibilité, contrastes, palettes, typo, hiérarchie, états composants | audit design, accessibilité |
+| `frontend-design` | Amélioration / refonte visuelle | refonte, redesign, améliorer l'UI |
+| `brutalism` | Direction brutaliste stricte (optionnel) | brutalism explicite |
+| `webapp-testing` | Tests E2E **mode Electron obligatoire** : `_electron.launch()`, main process, fenêtres, IPC. Jamais logique URL navigateur | tester les flows, E2E, avant release |
+
+**Décision par type de changement**
+
+| Changement | À lancer |
+|---|---|
+| Petit fix (1 bouton, 1 typo) | Rien, ou test ciblé du flow touché |
+| Feature moyenne (multi-fichiers) | `code-review` ciblé + `webapp-testing` sur le flow |
+| Touche auth / OAuth / tokens / IPC / preload / storage / BYOC | **`/security-review` d'abord**, puis `code-review` si besoin |
+| L'UI a bougé (plusieurs écrans, flow critique) | `ui-ux-pro-max` → `frontend-design` si refonte demandée |
+| Le code "gonfle" après plusieurs itérations | `ponytail` seul |
+| Avant un build envoyé aux testeurs | Séquence release (ci-dessous) |
+
+**Cadence (anti-gaspillage tokens)**
+- `/security-review` : à chaque gros changement sécurité + avant chaque build partagé à un ami
+- `code-review` : 1× par feature majeure / avant merge
+- `ponytail` : toutes les 2–4 grosses features, à la demande
+- `webapp-testing` : à chaque lot de changements fonctionnels réels
+- `ui-ux-pro-max` : à chaque vrai batch UI, ou avant bêta
+- `frontend-design` / `brutalism` : à la demande uniquement
+
+**Séquences**
+- Point sensible qui bouge : `/security-review` → fix → `webapp-testing` sur le flow touché
+- Feature terminée : `code-review` (si multi-fichiers) → `webapp-testing` (flow modifié)
+- Design : `ui-ux-pro-max` (audit) → `frontend-design` (si refonte)
+- Avant release / build testeurs : `/security-review` → `code-review` → `webapp-testing` complet → `ui-ux-pro-max` (si l'UI a bougé)
+- **Clôture de module Phase 2** : `/cloture-module` (audit ciblé → rituel des 5 failles §8 → tests manuels 🧪 du doc du module)
+
+**Articulation avec la méthode.** Ces skills ne remplacent pas le rituel des 5 failles (§8) ni les tests manuels (§7) — ils les *préparent*. Ordre en fin d'étape / de module : outil ciblé → correction → rituel des 5 failles → tests manuels concernés. La question "liste-moi 5 façons de casser ou faire fuiter des données" reste le **gate humain final, non délégable** à un skill.
+
+**Anti-patterns**
+- Lancer security + code-review + ponytail + ui + tests sur un simple bouton.
+- Relancer un audit repo-wide plusieurs fois par jour sans gros changement.
+- Enchaîner `ponytail` puis `code-review` par défaut (ils se chevauchent sur code mort/structure).
+- Laisser `webapp-testing` partir en logique "site web" : il raterait main process + IPC.
 
 ---
 
