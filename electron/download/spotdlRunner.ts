@@ -233,6 +233,13 @@ async function spawnSpotdl(
     '--format', AUDIO_FORMAT,
     ...(withLyrics ? ['--lyrics', 'musixmatch', 'genius', 'synced', '--generate-lrc'] : []),
     '--overwrite', 'skip',
+    // youtube-music d'abord (meilleure qualité de match : vrais artistes/
+    // albums indexés), youtube en repli — sans ce second provider, un titre
+    // absent du catalogue YouTube Music (fréquent pour les artistes peu
+    // connus) remonte "introuvable" alors qu'une vidéo existe bien sur
+    // YouTube classique (repéré via error-log.json : "The Noface" trouvable
+    // à la main sur YouTube, LookupError côté spotDL faute de ce fallback).
+    '--audio', 'youtube-music', 'youtube',
     '--headless',
     '--log-level', 'ERROR',
     ...(threads ? ['--threads', String(threads)] : []),
