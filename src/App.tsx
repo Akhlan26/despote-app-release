@@ -1288,41 +1288,47 @@ export default function App({ activeProfile, onSwitchProfile }: AppProps) {
             )}
 
             {viewMode === 'library' && showGetStartedCta && (
-              <>
-                <div className="card empty-library-card">
-                  <h2>Bienvenue dans Déspote Hi-Fi</h2>
-                  <p>
-                    Connectez Spotify pour importer votre bibliothèque, ou ajoutez vos propres fichiers (dossier,
-                    NAS, SFTP) ci-dessous.
-                  </p>
-                  <button className="btn-primary" onClick={handleLogin} disabled={loggingIn}>
-                    {loggingIn ? (
-                      <>
-                        <Spinner /> Connexion en cours (voir le navigateur)...
-                      </>
-                    ) : (
-                      'Se connecter à Spotify'
-                    )}
-                  </button>
-                  {authError && <p className="error-text">Erreur : {authError}</p>}
+              <div className="get-started">
+                <h2>Aucun titre pour l'instant</h2>
+                <p className="small-text">Connectez Spotify ou ajoutez vos propres fichiers pour commencer.</p>
+                {/* Même grille de choix que l'écran 1 du wizard (OnboardingWizard.tsx)
+                    — poids visuel égal entre les deux options, pas de bouton principal
+                    + lien annexe. SourcesSection est le même composant que Réglages →
+                    Sources (§08, SettingsView.tsx), réutilisé tel quel plutôt que
+                    dupliqué : ajouter sa première source se fait sans quitter cette
+                    page. */}
+                <div className="choice-grid">
+                  <div className="card">
+                    <h3>Spotify</h3>
+                    <p className="small-text">Importe automatiquement playlists et titres likés.</p>
+                    <button className="btn-primary" onClick={handleLogin} disabled={loggingIn}>
+                      {loggingIn ? (
+                        <>
+                          <Spinner /> Connexion en cours (voir le navigateur)...
+                        </>
+                      ) : (
+                        'Se connecter à Spotify'
+                      )}
+                    </button>
+                    {authError && <p className="error-text">Erreur : {authError}</p>}
+                  </div>
+                  <div>
+                    <h3>Mes fichiers</h3>
+                    <SourcesSection
+                      sources={sources}
+                      onChooseFolder={window.despote.chooseSourceFolder}
+                      onTestSftp={window.despote.testSftpSource}
+                      onCreate={handleCreateSource}
+                      onDelete={handleDeleteSource}
+                      onScan={handleScanSource}
+                      scanningSourceId={scanningSourceId}
+                      scanProgress={sourceScanProgress}
+                      scanResult={sourceScanResult}
+                      scanError={sourceScanError}
+                    />
+                  </div>
                 </div>
-                {/* Même composant que Réglages → Sources (§08, SettingsView.tsx) —
-                    réutilisé tel quel plutôt que dupliqué, pour que quelqu'un qui
-                    choisit "sans Spotify" ajoute sa première source sans quitter
-                    cette page (cf. showGetStartedCta ci-dessus). */}
-                <SourcesSection
-                  sources={sources}
-                  onChooseFolder={window.despote.chooseSourceFolder}
-                  onTestSftp={window.despote.testSftpSource}
-                  onCreate={handleCreateSource}
-                  onDelete={handleDeleteSource}
-                  onScan={handleScanSource}
-                  scanningSourceId={scanningSourceId}
-                  scanProgress={sourceScanProgress}
-                  scanResult={sourceScanResult}
-                  scanError={sourceScanError}
-                />
-              </>
+              </div>
             )}
 
             {viewMode === 'library' && !showEmptyLibraryCta && !showGetStartedCta && (

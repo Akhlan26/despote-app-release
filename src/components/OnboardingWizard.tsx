@@ -113,28 +113,38 @@ export default function OnboardingWizard({ onComplete, onCancel }: OnboardingWiz
           <>
             {/* SCREENSHOT: écran de bienvenue */}
             <h2>Bienvenue dans Déspote Hi-Fi</h2>
-            <p>
-              Déspote Hi-Fi peut importer votre bibliothèque depuis Spotify, ou fonctionner
-              uniquement avec vos propres fichiers audio (dossier, NAS, SFTP) — à vous de choisir.
-              Se connecter à Spotify permet d'importer playlists et titres likés automatiquement ;
-              pour ça, chaque personne doit créer sa propre clé d'accès Spotify (quelques minutes,
-              une seule fois).
+            <p className="small-text">
+              Choisissez comment remplir votre bibliothèque — vous pourrez changer d'avis plus tard
+              dans Réglages.
             </p>
+            <div className="choice-grid">
+              <div className="card">
+                <h3>Spotify</h3>
+                <p className="small-text">
+                  Importe automatiquement playlists et titres likés. Nécessite votre propre clé
+                  d'accès Spotify (quelques minutes, une seule fois).
+                </p>
+                <button className="btn-primary" onClick={() => setScreen(2)}>
+                  Se connecter à Spotify
+                </button>
+              </div>
+              {!onCancel && (
+                <div className="card">
+                  <h3>Mes fichiers</h3>
+                  <p className="small-text">
+                    Dossier local, NAS, ou serveur SFTP — copiés dans votre bibliothèque.
+                  </p>
+                  <button onClick={handleUseExternalSource} disabled={choosingExternal}>
+                    {choosingExternal ? 'Un instant...' : 'Utiliser mes fichiers'}
+                  </button>
+                </div>
+              )}
+            </div>
             <p className="small-text">
               Usage strictement privé, sans garantie. Si vous connectez Spotify, le téléchargement
               des musiques passe par des sources tierces (YouTube) : une zone grise légale assumée
               pour un usage personnel — ne partagez jamais les fichiers obtenus. En continuant,
               vous acceptez ces conditions.
-            </p>
-            <p>
-              <button className="btn-primary" onClick={() => setScreen(2)}>
-                Se connecter à Spotify
-              </button>{' '}
-              {!onCancel && (
-                <button onClick={handleUseExternalSource} disabled={choosingExternal}>
-                  {choosingExternal ? 'Un instant...' : 'Utiliser mes fichiers, sans Spotify'}
-                </button>
-              )}
             </p>
           </>
         )}

@@ -131,12 +131,12 @@ export async function createProfileAndActivate(page: Page, name: string): Promis
 // un profil neuf voit toujours l'écran de choix Spotify/externe (cf. le fix du
 // 21/07/2026 — le gating dans App.tsx se fie à `stored`, jamais à un Client ID
 // disponible seulement via env/`.env`, sans quoi un profil de test ne voyait
-// plus AUCUNE option). "Utiliser mes fichiers, sans Spotify" atteint l'app
+// plus AUCUNE option). "Utiliser mes fichiers" atteint l'app
 // instantanément, sans jamais dépendre d'un vrai flow OAuth (impossible à
 // automatiser ici, cf. le commentaire équivalent dans onboarding.spec.ts). No-op
 // si le wizard ne s'affiche pas (ex. profil déjà onboardé par un test précédent).
 export async function skipOnboardingIfShown(page: Page): Promise<void> {
-  const externalButton = page.getByRole('button', { name: 'Utiliser mes fichiers, sans Spotify' })
+  const externalButton = page.getByRole('button', { name: 'Utiliser mes fichiers' })
   if (await externalButton.isVisible().catch(() => false)) {
     await externalButton.click()
     // Pas "Tous les titres" (App.tsx) : ce titre ne s'affiche PAS pour un

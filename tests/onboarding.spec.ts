@@ -105,7 +105,7 @@ test.describe.serial('Assistant premier lancement — choix "sans Spotify"', () 
   test('choisir "sans Spotify" atteint directement la bibliothèque, avec le formulaire de source sur place (pas de redirection)', async () => {
     const { page } = ctx
     await expect(page.getByRole('heading', { name: 'Bienvenue dans Déspote Hi-Fi' })).toBeVisible()
-    await page.getByRole('button', { name: 'Utiliser mes fichiers, sans Spotify' }).click()
+    await page.getByRole('button', { name: 'Utiliser mes fichiers' }).click()
 
     // Bibliothèque vide, pas le wizard : aucun blocage sur la connexion Spotify
     // (le dialog modal du wizard, role="dialog", a disparu du DOM).
@@ -150,6 +150,6 @@ test.describe.serial('Assistant premier lancement — Client ID déjà dispo via
   test('un profil neuf voit quand même le choix, même avec un Client ID déjà dispo via .env', async () => {
     const { page } = ctx
     await expect(page.getByRole('heading', { name: 'Bienvenue dans Déspote Hi-Fi' })).toBeVisible()
-    await expect(page.getByRole('button', { name: 'Utiliser mes fichiers, sans Spotify' })).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Utiliser mes fichiers' })).toBeVisible()
   })
 })

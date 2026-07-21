@@ -621,6 +621,32 @@ a {
   text-align: center;
 }
 
+/* Choix Spotify / source externe (OnboardingWizard.tsx écran 1, App.tsx
+   showGetStartedCta) : deux options à poids visuel égal plutôt qu'un bouton
+   principal + un lien discret — auto-fit/minmax empile en une colonne dans
+   le wizard (carte étroite, .onboarding-card) et passe à deux colonnes dans
+   la bibliothèque (plus large) SANS media query dédiée. minmax(16rem, 1fr)
+   plutôt qu'une largeur fixe : si une 3e option arrive un jour (disque,
+   appareil réseau), elle rejoint la grille sans réagencement.
+   --------------------------------------------------------------------- */
+.choice-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr));
+  gap: 1.25rem;
+  align-items: start;
+  margin: 1.1rem 0;
+  text-align: left;
+}
+
+.choice-grid h3 {
+  margin: 0 0 0.4em;
+}
+
+.get-started {
+  max-width: 54rem;
+  margin: 3rem auto 0;
+}
+
 .error-text {
   color: var(--danger);
 }
@@ -1246,6 +1272,9 @@ a {
    --------------------------------------------------------------------- */
 .segmented {
   display: inline-flex;
+  /* Un futur 3e/4e type de source (disque, appareil réseau) rejoint la
+     rangée suivante au lieu de déborder — aucun autre changement requis. */
+  flex-wrap: wrap;
   border: var(--border-width) solid var(--border);
   box-shadow: var(--shadow);
 }
