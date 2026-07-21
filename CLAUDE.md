@@ -9,11 +9,12 @@ App Electron + React, desktop Windows, bibliothèque musicale personnelle. Usage
 strictement privé — soi + cercle proche (≤ 25 comptes Spotify en mode Development),
 aucune distribution publique/store. **v0.1.0 livrée** : MVP Phase 1 terminé
 (import Spotify OAuth, download spotDL, bibliothèque triable/recherchable, lecteur
-+ paroles .lrc, playlists, file d'attente). **Phase 2 en cours** ; modules 01
-(dédoublonnage fuzzy-match), 06 (sauvegarde/restauration) et 02 (sync
-incrémentale + migrations) **clôturés** (20/07 et 21/07), module actif suivant =
-**03 sources légitimes** (`00_PHASE2_INDEX.md` §C). Tests manuels différés de
-01/02/06 restent à exécuter avant toute distribution à un tiers. Passer une copie à un ami
++ paroles .lrc, playlists, file d'attente). **Phase 2 quasi terminée** ; modules
+01 (dédoublonnage), 06 (sauvegarde/restauration), 02 (sync incrémentale +
+migrations) et 03 (sources légitimes) **clôturés** (20/07–21/07). Reste :
+07 (outillage, transversal, non urgent) — 04/05 sont hors périmètre Phase 2
+(`00_PHASE2_INDEX.md` §C). Tests manuels différés de 01/02/03/06 restent à
+exécuter avant toute distribution à un tiers. Passer une copie à un ami
 est OK : chacun son instance, sa `despote.db`, son compte + Client ID Spotify (wizard BYOC).
 
 ## Invariants non négociables (liste sèche)

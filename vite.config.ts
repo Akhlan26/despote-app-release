@@ -18,6 +18,15 @@ const nativeModules = [
   'better-sqlite3-multiple-ciphers',
   '@napi-rs/keyring',
   /^@napi-rs\/keyring-/,
+  // ssh2 (module 03, sources SFTP) charge en option cpu-features/sshcrypto.node
+  // pour accélérer sa crypto — même mécanisme que ci-dessus, avec repli JS pur
+  // si le binding est absent (cf. Journal des écarts de
+  // 03_MODULE_SOURCES_LEGITIMES.md, scripts d'install volontairement non
+  // approuvés). Sans cette externalisation, Rolldown tente d'inliner le
+  // binding manquant et casse le build ("stream did not contain valid UTF-8").
+  'ssh2',
+  'ssh2-sftp-client',
+  'cpu-features',
 ]
 
 export default defineConfig({

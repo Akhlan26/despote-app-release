@@ -66,6 +66,15 @@ export default function App({ activeProfile, onSwitchProfile }: AppProps) {
   const [backupActionError, setBackupActionError] = useState<string | null>(null)
   const [restoreInProgress, setRestoreInProgress] = useState(false)
   const [restoreMessage, setRestoreMessage] = useState<string | null>(null)
+  const [sources, setSources] = useState<Awaited<ReturnType<typeof window.despote.listSources>>>([])
+  const [scanningSourceId, setScanningSourceId] = useState<number | null>(null)
+  const [sourceScanProgress, setSourceScanProgress] = useState<Parameters<
+    Parameters<typeof window.despote.onSourceScanProgress>[0]
+  >[0] | null>(null)
+  const [sourceScanResult, setSourceScanResult] = useState<
+    NonNullable<Awaited<ReturnType<typeof window.despote.scanSource>>['summary']> | null
+  >(null)
+  const [sourceScanError, setSourceScanError] = useState<string | null>(null)
   const [connected, setConnected] = useState(false)
   const [authError, setAuthError] = useState<string | null>(null)
   const [loggingIn, setLoggingIn] = useState(false)
@@ -453,6 +462,7 @@ export default function App({ activeProfile, onSwitchProfile }: AppProps) {
     window.despote.getVersion().then(setElectronVersion)
     window.despote.dbHealth().then(setDbHealth).catch(() => setDbHealth('error'))
     window.despote.getBackupStatus().then(setBackupStatus)
+    window.despote.listSources().then(setSources)
     window.despote.authStatus().then((s) => setConnected(s.connected))
     refreshDownloadStatus()
     refreshFailedTracks()
@@ -592,11 +602,16 @@ export default function App({ activeProfile, onSwitchProfile }: AppProps) {
       },
     )
 
+    const unsubSourceScanProgress = window.despote.onSourceScanProgress((progress) => {
+      setSourceScanProgress(progress)
+    })
+
     return () => {
       unsubProgress()
       unsubFinished()
       unsubPlaylistProgress()
       unsubPlaylistFinished()
+      unsubSourceScanProgress()
     }
   }, [])
 
@@ -869,6 +884,49 @@ export default function App({ activeProfile, onSwitchProfile }: AppProps) {
 
   async function handleOpenBackupFolder() {
     await window.despote.openBackupFolder()
+  }
+
+  function refreshSources() {
+    window.despote.listSources().then(setSources)
+  }
+
+  async function handleCreateSource(
+    type: Parameters<typeof window.despote.createSource>[0],
+    label: string,
+    config: Parameters<typeof window.despote.createSource>[2],
+    password: string | null,
+    hostKeyFingerprint: string | null,
+  ) {
+    const result = await window.despote.createSource(type, label, config, password, hostKeyFingerprint)
+    if (result.ok) refreshSources()
+    return result
+  }
+
+  async function handleDeleteSource(id: number) {
+    await window.despote.deleteSource(id)
+    refreshSources()
+  }
+
+  // Le résumé de scan alimente aussi la bibliothèque (nouveaux titres) et la
+  // liste des sources (last_scan_at) — mêmes rafraîchissements qu'après un
+  // import/sync classique.
+  async function handleScanSource(id: number) {
+    setScanningSourceId(id)
+    setSourceScanProgress(null)
+    setSourceScanResult(null)
+    setSourceScanError(null)
+    try {
+      const result = await window.despote.scanSource(id)
+      if (result.ok) {
+        setSourceScanResult(result.summary ?? null)
+        refreshLibraryTracks(librarySearch, librarySortBy, librarySortDir)
+        refreshSources()
+      } else {
+        setSourceScanError(result.error ?? 'Échec du scan.')
+      }
+    } finally {
+      setScanningSourceId(null)
+    }
   }
 
   async function handleRetryFailed() {
@@ -1372,6 +1430,16 @@ export default function App({ activeProfile, onSwitchProfile }: AppProps) {
                 restoreInProgress={restoreInProgress}
                 restoreMessage={restoreMessage}
                 onRestoreBackup={handleRestoreBackup}
+                sources={sources}
+                onChooseSourceFolder={window.despote.chooseSourceFolder}
+                onTestSftpSource={window.despote.testSftpSource}
+                onCreateSource={handleCreateSource}
+                onDeleteSource={handleDeleteSource}
+                onScanSource={handleScanSource}
+                scanningSourceId={scanningSourceId}
+                sourceScanProgress={sourceScanProgress}
+                sourceScanResult={sourceScanResult}
+                sourceScanError={sourceScanError}
               />
             )}
           </>

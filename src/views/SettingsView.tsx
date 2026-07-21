@@ -1,8 +1,16 @@
 import { Check, CheckCircle2, CopyCheck, XCircle } from 'lucide-react'
 import { ProgressBar, Spinner } from '../components/Indicators'
+import SourcesSection from '../components/SourcesSection'
 import { THEME_ACCENTS, type ThemeAccent, type ThemeMode } from '../hooks/useTheme'
 import { COOKIE_BROWSERS } from '../hooks/useYoutubeCookiesBrowser'
-import type { UpdateStatus } from '../../electron/preload'
+import type {
+  UpdateStatus,
+  SourceSummary,
+  SourceType,
+  SourceConfig,
+  ScanProgress,
+  ScanSummary,
+} from '../../electron/preload'
 
 function updateStatusLabel(status: UpdateStatus | null): string {
   if (!status) return ''
@@ -127,6 +135,26 @@ interface SettingsViewProps {
   restoreInProgress: boolean
   restoreMessage: string | null
   onRestoreBackup: () => void
+
+  sources: SourceSummary[]
+  onChooseSourceFolder: () => Promise<{ chosen: boolean; path?: string }>
+  onTestSftpSource: (
+    config: { host: string; port: number; username: string; remotePath: string },
+    password: string,
+  ) => Promise<{ ok: boolean; fingerprint?: string; error?: string }>
+  onCreateSource: (
+    type: SourceType,
+    label: string,
+    config: SourceConfig,
+    password: string | null,
+    hostKeyFingerprint: string | null,
+  ) => Promise<{ ok: boolean; error?: string }>
+  onDeleteSource: (id: number) => void
+  onScanSource: (id: number) => void
+  scanningSourceId: number | null
+  sourceScanProgress: ScanProgress | null
+  sourceScanResult: ScanSummary | null
+  sourceScanError: string | null
 }
 
 // Les playlists (créer/renommer/supprimer/télécharger) ne sont plus gérées
@@ -189,6 +217,16 @@ export default function SettingsView(props: SettingsViewProps) {
     restoreInProgress,
     restoreMessage,
     onRestoreBackup,
+    sources,
+    onChooseSourceFolder,
+    onTestSftpSource,
+    onCreateSource,
+    onDeleteSource,
+    onScanSource,
+    scanningSourceId,
+    sourceScanProgress,
+    sourceScanResult,
+    sourceScanError,
   } = props
 
   return (
@@ -505,6 +543,25 @@ export default function SettingsView(props: SettingsViewProps) {
           {backupActionError && <p className="error-text">Erreur : {backupActionError}</p>}
           {restoreMessage && <p className="small-text">{restoreMessage}</p>}
         </div>
+      </section>
+
+      <section className="settings-section">
+        <div className="settings-section-header">
+          <span className="settings-section-index">08</span>
+          <h2>Sources</h2>
+        </div>
+        <SourcesSection
+          sources={sources}
+          onChooseFolder={onChooseSourceFolder}
+          onTestSftp={onTestSftpSource}
+          onCreate={onCreateSource}
+          onDelete={onDeleteSource}
+          onScan={onScanSource}
+          scanningSourceId={scanningSourceId}
+          scanProgress={sourceScanProgress}
+          scanResult={sourceScanResult}
+          scanError={sourceScanError}
+        />
       </section>
     </>
   )

@@ -33,6 +33,16 @@ import { killActiveSpotdlProcesses } from './download/spotdlRunner'
 import { runBackup, getBackupStatus, setBackupDir, getBackupDir, maybeAutoBackup } from './backup/export'
 import { runRestore } from './backup/restore'
 import {
+  listSources,
+  createSource,
+  deleteSource,
+  setHostKeyFingerprint,
+  type SourceType,
+  type SourceConfig,
+} from './sources/sourceStore'
+import { testSftpConnection, HostKeyMismatchError } from './sources/sftpConnector'
+import { scanSource } from './sources/scanImport'
+import {
   listPlaylists,
   downloadPlaylist,
   isPlaylistDownloading,
@@ -816,6 +826,78 @@ ipcMain.handle('backup:restore', async (_event, confirmOverwrite: unknown, fileP
   }
   const outcome = await runRestore(file, confirmOverwrite === true, getActiveProfile().name)
   return { ...outcome, filePath: file }
+})
+
+// Module 03 (sources légitimes) — cf. 03_MODULE_SOURCES_LEGITIMES.md.
+ipcMain.handle('sources:list', () => listSources())
+
+ipcMain.handle('sources:chooseFolder', async () => {
+  if (!mainWindow) return { chosen: false as const }
+  const result = await dialog.showOpenDialog(mainWindow, {
+    title: 'Choisir un dossier à importer',
+    properties: ['openDirectory'],
+  })
+  if (result.canceled || result.filePaths.length === 0) return { chosen: false as const }
+  return { chosen: true as const, path: result.filePaths[0] }
+})
+
+// Première étape de la création d'une source SFTP (TOFU, §3 du doc) : teste
+// la connexion, renvoie l'empreinte rencontrée SANS RIEN STOCKER. Le renderer
+// l'affiche pour validation utilisateur avant d'appeler sources:create avec
+// cette même empreinte — jamais de stockage automatique ici.
+ipcMain.handle(
+  'sources:testSftp',
+  async (
+    _event,
+    config: { host: string; port: number; username: string; remotePath: string },
+    password: string,
+  ) => {
+    try {
+      const fingerprint = await testSftpConnection(config, password)
+      return { ok: true as const, fingerprint }
+    } catch (err) {
+      return { ok: false as const, error: err instanceof Error ? err.message : String(err) }
+    }
+  },
+)
+
+ipcMain.handle(
+  'sources:create',
+  (
+    _event,
+    type: SourceType,
+    label: string,
+    config: SourceConfig,
+    password: string | null,
+    hostKeyFingerprint: string | null,
+  ) => {
+    try {
+      const id = createSource(getDb(), type, label, config, password)
+      if (type === 'sftp' && hostKeyFingerprint) setHostKeyFingerprint(id, hostKeyFingerprint)
+      return { ok: true as const, id }
+    } catch (err) {
+      return { ok: false as const, error: err instanceof Error ? err.message : String(err) }
+    }
+  },
+)
+
+ipcMain.handle('sources:delete', (_event, id: number) => deleteSource(id))
+
+ipcMain.handle('sources:scan', async (_event, id: number) => {
+  try {
+    const summary = await scanSource(id, (progress) => {
+      mainWindow?.webContents.send('sources:scanProgress', progress)
+    })
+    return { ok: true as const, summary }
+  } catch (err) {
+    // HostKeyMismatchError.message est déjà le texte d'alerte complet (§3 du
+    // doc) — pas de traitement spécial nécessaire au-delà d'un message clair,
+    // mais listé explicitement pour que ce cas ne se confonde jamais avec une
+    // simple erreur réseau dans les logs (cf. logError déjà fait dans
+    // scanImport.ts pour les échecs par fichier).
+    const message = err instanceof HostKeyMismatchError ? err.message : err instanceof Error ? err.message : String(err)
+    return { ok: false as const, error: message }
+  }
 })
 
 // Ouvre le dossier de la bibliothèque dans l'explorateur Windows. shell.openPath

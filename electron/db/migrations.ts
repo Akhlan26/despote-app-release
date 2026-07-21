@@ -34,6 +34,27 @@ const MIGRATIONS: Migration[] = [
         db.exec('ALTER TABLE tracks ADD COLUMN removed_from_source INTEGER NOT NULL DEFAULT 0')
     },
   },
+  {
+    // Module 03 (sources légitimes, cf. 03_MODULE_SOURCES_LEGITIMES.md §2).
+    // config_json ne contient JAMAIS de secret (chemin/host/port/username
+    // seulement) — le mot de passe SFTP vit exclusivement dans le trousseau
+    // Windows (cf. sources/sourceStore.ts). host_key_fingerprint : empreinte
+    // TOFU épinglée à la première connexion SFTP, comparée à chaque
+    // reconnexion (§3 du doc) ; NULL pour le type 'folder'.
+    version: 3,
+    up(db) {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS sources (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          type TEXT NOT NULL CHECK (type IN ('folder','sftp')),
+          label TEXT NOT NULL,
+          config_json TEXT NOT NULL,
+          host_key_fingerprint TEXT,
+          last_scan_at TEXT
+        )
+      `)
+    },
+  },
 ]
 
 export const LATEST_VERSION = MIGRATIONS.length > 0 ? MIGRATIONS[MIGRATIONS.length - 1].version : 1

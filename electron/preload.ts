@@ -2,6 +2,10 @@ import { contextBridge, ipcRenderer } from 'electron'
 import type { AppStateKey } from './library/appState'
 import type { TrackSortBy, SortDir } from './library/tracks'
 import type { DedupCandidate } from './library/dedup'
+import type { SourceSummary, SourceType, SourceConfig } from './sources/sourceStore'
+import type { ScanProgress, ScanSummary } from './sources/scanImport'
+
+export type { SourceSummary, SourceType, SourceConfig, ScanProgress, ScanSummary }
 
 export type UpdateStatus =
   | { state: 'checking' }
@@ -309,6 +313,30 @@ const despoteApi = {
     filePath?: string,
   ): Promise<{ success: boolean; error?: string; code?: string; canceled?: boolean; filePath?: string }> =>
     ipcRenderer.invoke('backup:restore', confirmOverwrite, filePath),
+
+  listSources: (): Promise<SourceSummary[]> => ipcRenderer.invoke('sources:list'),
+  chooseSourceFolder: (): Promise<{ chosen: boolean; path?: string }> => ipcRenderer.invoke('sources:chooseFolder'),
+  testSftpSource: (
+    config: { host: string; port: number; username: string; remotePath: string },
+    password: string,
+  ): Promise<{ ok: boolean; fingerprint?: string; error?: string }> =>
+    ipcRenderer.invoke('sources:testSftp', config, password),
+  createSource: (
+    type: SourceType,
+    label: string,
+    config: SourceConfig,
+    password: string | null,
+    hostKeyFingerprint: string | null,
+  ): Promise<{ ok: boolean; id?: number; error?: string }> =>
+    ipcRenderer.invoke('sources:create', type, label, config, password, hostKeyFingerprint),
+  deleteSource: (id: number): Promise<void> => ipcRenderer.invoke('sources:delete', id),
+  scanSource: (id: number): Promise<{ ok: boolean; summary?: ScanSummary; error?: string }> =>
+    ipcRenderer.invoke('sources:scan', id),
+  onSourceScanProgress: (callback: (progress: ScanProgress) => void): (() => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, progress: unknown) => callback(progress as never)
+    ipcRenderer.on('sources:scanProgress', listener)
+    return () => ipcRenderer.removeListener('sources:scanProgress', listener)
+  },
 }
 
 contextBridge.exposeInMainWorld('despote', despoteApi)

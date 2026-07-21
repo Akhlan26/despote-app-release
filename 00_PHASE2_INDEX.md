@@ -26,7 +26,7 @@ Toute divergence constatée se **signale**, ne se tranche pas silencieusement. C
 | 1 | Dédoublonnage fuzzy-match | `01_MODULE_DEDOUBLONNAGE.md` | ✅ **Clôturé 20/07** (audits + 5 failles faits ; tests manuels §5 #1/#4/#6/#7 non ré-exécutés explicitement, clôturé sur décision utilisateur) | — |
 | 2 | Sauvegarde / restauration | `06_MODULE_SAUVEGARDE.md` | ✅ **Clôturé 21/07** — tests manuels §6 reportés en fin de projet (décision utilisateur), à faire avant distribution | Aucune |
 | 3 | Sync incrémentale (`snapshot_id`) | `02_MODULE_SYNC_INCREMENTALE.md` | ✅ **Clôturé 21/07** — tests manuels §6 reportés en fin de projet (décision utilisateur), à faire avant distribution | Infra de migrations (incluse dans le module) |
-| 4 | Sources légitimes (SFTP/dossier réseau/2e compte) | `03_MODULE_SOURCES_LEGITIMES.md` | ⬜ **À faire — prochain module** | 01 (moteur), 02 (migrations) |
+| 4 | Sources légitimes (SFTP/dossier réseau/2e compte) | `03_MODULE_SOURCES_LEGITIMES.md` | ✅ **Clôturé 21/07** — tests manuels §5 reportés en fin de projet (décision utilisateur), à faire avant distribution | 01 (moteur), 02 (migrations) |
 | 5 | Pages Artiste/Album | `04_MODULE_PAGES_ARTISTE_ALBUM.md` | ⬜ Après Phase 2 | 02 (migrations) |
 | 6 | Scan local + push métadonnées vers Spotify | `05_MODULE_SCAN_LOCAL_PUSH.md` | ⬜ Après Phase 2 | 01, 02, 03, 07 |
 | T | Outillage (`audit.ps1` v2, maintenance) | `07_OUTILLAGE_AUDIT.md` | ⬜ Transversal, ~½ journée — **au plus tard avant 05** | Aucune |

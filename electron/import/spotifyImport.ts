@@ -22,12 +22,15 @@ function msToSeconds(ms: number): number {
   return Math.round(ms / 1000)
 }
 
-function upsertArtist(db: Database.Database, name: string): number {
+// Exportées pour reuse par sources/scanImport.ts (module 03) : même logique
+// d'upsert artiste/album qu'un import Spotify, la provenance de la piste ne
+// change rien à comment ranger son artiste/album.
+export function upsertArtist(db: Database.Database, name: string): number {
   db.prepare('INSERT INTO artists (name) VALUES (?) ON CONFLICT(name) DO NOTHING').run(name)
   return (db.prepare('SELECT id FROM artists WHERE name = ?').get(name) as { id: number }).id
 }
 
-function upsertAlbum(db: Database.Database, artistId: number, title: string): number {
+export function upsertAlbum(db: Database.Database, artistId: number, title: string): number {
   db.prepare(
     'INSERT INTO albums (artist_id, title) VALUES (?, ?) ON CONFLICT(artist_id, title) DO NOTHING',
   ).run(artistId, title)
