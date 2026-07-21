@@ -70,6 +70,9 @@ interface SettingsViewProps {
   onOpenDuplicates: () => void
 
   connected: boolean
+  // A choisi "sans Spotify" à l'onboarding (cf. OnboardingWizard.tsx) — évite
+  // que "non connecté" se lise comme une erreur pour ce profil.
+  usingExternalSource: boolean
   authError: string | null
   loggingIn: boolean
   onLogin: () => void
@@ -178,6 +181,7 @@ export default function SettingsView(props: SettingsViewProps) {
     youtubeCookiesBrowser,
     onYoutubeCookiesBrowserChange,
     connected,
+    usingExternalSource,
     authError,
     loggingIn,
     onLogin,
@@ -311,6 +315,12 @@ export default function SettingsView(props: SettingsViewProps) {
           {updateStatus && <p className="small-text">{updateStatusLabel(updateStatus)}</p>}
 
           <p style={{ marginTop: '1em' }}>Spotify : {connected ? 'connecté' : 'non connecté'}</p>
+          {!connected && usingExternalSource && (
+            <p className="small-text">
+              Vous utilisez une source externe (dossier, NAS, SFTP) — connecter Spotify reste
+              possible à tout moment.
+            </p>
+          )}
           <div className="settings-row">
             {connected ? (
               <button onClick={onLogout}>Se déconnecter</button>

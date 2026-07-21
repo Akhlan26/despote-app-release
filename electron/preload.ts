@@ -82,7 +82,9 @@ const despoteApi = {
   authLogin: (): Promise<{ connected: boolean }> => ipcRenderer.invoke('auth:login'),
   authLogout: (): Promise<{ connected: boolean }> => ipcRenderer.invoke('auth:logout'),
 
-  getSpotifyClientId: (): Promise<{ clientId: string | null }> =>
+  // stored : vrai seulement si CE PROFIL a sa propre valeur en base (jamais
+  // via le repli .env dev) — cf. le commentaire du handler dans main.ts.
+  getSpotifyClientId: (): Promise<{ clientId: string | null; stored: boolean }> =>
     ipcRenderer.invoke('settings:getSpotifyClientId'),
   setSpotifyClientId: (clientId: string): Promise<void> =>
     ipcRenderer.invoke('settings:setSpotifyClientId', clientId),

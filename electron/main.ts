@@ -10,6 +10,7 @@ import { login, logout, isConnected, resetAuthCache } from './auth/spotifyAuth'
 import {
   REDIRECT_URI,
   getSpotifyClientId,
+  getStoredSpotifyClientId,
   setStoredSpotifyClientId,
   validateClientIdFormat,
 } from './auth/config'
@@ -501,15 +502,19 @@ ipcMain.handle('auth:logout', () => {
 // plus du renderer (auth:validateClientId) : le renderer ne doit jamais être
 // la seule ligne de défense, même pour une donnée non sensible comme celle-ci.
 //
-// getSpotifyClientId() (pas getStoredSpotifyClientId() seule) : ce canal sert
-// à la fois à préremplir l'écran 4 du wizard ET à décider si App.tsx doit
-// l'afficher au démarrage (wizardOpen = !clientId, cf. App.tsx). Sans le repli
-// `.env` que getSpotifyClientId() fait déjà pour le flow OAuth réel
-// (spotifyAuth.ts), un profil tout neuf voyait le wizard à CHAQUE lancement
-// même sur un poste de dev avec SPOTIFY_CLIENT_ID déjà dans .env — seule la
-// base était consultée. `|| null` préserve le contrat `string | null` du
-// canal (chaîne vide == rien de configuré, comme avant).
-ipcMain.handle('settings:getSpotifyClientId', () => ({ clientId: getSpotifyClientId() || null }))
+// clientId (avec repli .env, cf. getSpotifyClientId) préremplit l'écran 4 du
+// wizard — convenance dev pour ne pas retaper le Client ID à chaque profil de
+// test. stored (SANS repli, cf. getStoredSpotifyClientId) sert en plus à
+// App.tsx pour décider si CE PROFIL a déjà été configuré (ancien onboarding
+// Client-ID-only, avant l'écran de choix Spotify/externe) : se fier au seul
+// clientId avec repli faisait sauter cet écran pour CHAQUE profil neuf dès
+// qu'un SPOTIFY_CLIENT_ID traînait dans .env — le repli dev masquait alors le
+// vrai onboarding, pas juste le formulaire Client ID (cf. App.tsx pour le
+// gating exact). `|| null`/`!!` préservent des contrats simples côté renderer.
+ipcMain.handle('settings:getSpotifyClientId', () => ({
+  clientId: getSpotifyClientId() || null,
+  stored: !!getStoredSpotifyClientId(),
+}))
 
 ipcMain.handle('settings:setSpotifyClientId', (_event, clientId: string) => {
   const result = validateClientIdFormat(String(clientId))
@@ -658,7 +663,7 @@ if (!app.isPackaged && process.env.DESPOTE_E2E_SEED === '1') {
 // seulement le typage TS, qui n'est qu'une contrainte de compilation côté
 // renderer) : une clé hors whitelist est rejetée plutôt que d'ouvrir un
 // stockage clé/valeur arbitraire.
-const APP_STATE_KEYS: readonly AppStateKey[] = ['playback', 'theme', 'youtubeCookiesBrowser']
+const APP_STATE_KEYS: readonly AppStateKey[] = ['playback', 'theme', 'youtubeCookiesBrowser', 'onboardingSource']
 
 function assertAppStateKey(key: unknown): AppStateKey {
   if (typeof key !== 'string' || !APP_STATE_KEYS.includes(key as AppStateKey)) {

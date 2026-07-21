@@ -1,21 +1,47 @@
 import { test, expect } from '@playwright/test'
-import { launchApp, closeApp, createProfileAndActivate, deleteAllTestProfiles, type LaunchedApp } from './helpers'
+import {
+  launchApp,
+  closeApp,
+  createProfileAndActivate,
+  deleteAllTestProfiles,
+  skipOnboardingIfShown,
+  type LaunchedApp,
+} from './helpers'
 
 // Un seul lancement partagé pour tout le fichier (test.describe.serial) :
 // la plupart de ces écrans dépendent d'un profil déjà actif, et le
 // re-créer/l'activer à chaque test ajouterait plusieurs allers-retours par
 // test pour un gain nul (l'app elle-même n'isole pas ces états par "test").
-// spotifyClientId non vide (format valide mais fictif, jamais utilisé pour un
-// vrai appel réseau) : saute le wizard BYOC dès le lancement, de façon
-// déterministe — ce fichier teste l'app principale, pas l'onboarding (cf.
-// onboarding.spec.ts), et ne doit pas dépendre du contenu de .env sur le
-// poste qui exécute les tests.
+// spotifyClientId '' + skipOnboardingIfShown (choix "sans Spotify") : ce
+// fichier teste l'app principale, pas l'onboarding (cf. onboarding.spec.ts),
+// et ne doit pas dépendre du contenu de .env sur le poste qui exécute les
+// tests, ni d'un vrai flow OAuth (impossible à automatiser ici). Un profil
+// externe SANS le moindre titre affiche désormais le CTA "Ajouter une
+// source" à la place de la table (cf. showGetStartedCta, App.tsx) — un seed
+// (DESPOTE_E2E_SEED, même mécanisme que dedup.spec.ts) donne un titre neutre
+// pour atteindre la vraie vue "Tous les titres" que ce fichier teste.
 test.describe.serial('Déspote Hi-Fi — app principale', () => {
   let ctx: LaunchedApp
 
   test.beforeAll(async () => {
-    ctx = await launchApp('app', 'a'.repeat(32))
+    ctx = await launchApp('app', '', { DESPOTE_E2E_SEED: '1' })
     await createProfileAndActivate(ctx.page, 'QA Profile')
+    await skipOnboardingIfShown(ctx.page)
+    await ctx.page.evaluate(() =>
+      (
+        window.despote as unknown as {
+          __e2eSeedTrack: (i: unknown) => Promise<{ trackId: number; filePath: string | null }>
+        }
+      ).__e2eSeedTrack({ title: 'QA Seed Track', artist: 'QA Seed Artist', duration: 200, spotifyId: null, downloaded: false, queuePending: false }),
+    )
+    // __e2eSeedTrack écrit directement en base (electron/testSeed.ts) sans
+    // notifier le renderer : libraryTracks (App.tsx) reste sur son fetch de
+    // montage (vide, avant le seed) tant que rien ne le redemande. Un reload
+    // + réactivation du profil (pas encore de code à ce stade du fichier)
+    // refait ce fetch en voyant cette fois le titre fraîchement seedé.
+    await ctx.page.reload()
+    await ctx.page.getByRole('button', { name: 'QA Profile' }).click()
+    await ctx.page.getByRole('heading', { name: 'Tous les titres' }).waitFor()
   })
 
   test.afterAll(async () => {
@@ -35,11 +61,6 @@ test.describe.serial('Déspote Hi-Fi — app principale', () => {
   })
 
   test.describe('Recherche et tri', () => {
-    test('bibliothèque vide affiche "0 résultat" sans planter', async () => {
-      const { page } = ctx
-      await expect(page.getByText('0 résultat', { exact: true })).toBeVisible()
-    })
-
     test('la recherche accepte une saisie sans erreur', async () => {
       const { page } = ctx
       const search = page.getByPlaceholder('Rechercher un titre, artiste ou album...')

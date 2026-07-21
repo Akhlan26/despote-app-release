@@ -2,7 +2,10 @@ import { useEffect, useState } from 'react'
 import { Spinner } from './Indicators'
 
 interface OnboardingWizardProps {
-  onComplete: () => void
+  // Le chemin emprunté : App.tsx en a besoin pour ne mettre `connected` à
+  // true QUE si une vraie connexion Spotify vient d'aboutir (handleConnect),
+  // jamais pour le choix "sans Spotify" (handleUseExternalSource).
+  onComplete: (source: 'spotify' | 'external') => void
   // Absent lors du premier lancement (wizard bloquant, pas d'échappatoire
   // tant qu'aucun Client ID n'est configuré) — présent quand rouvert depuis
   // Réglages ("Modifier ma clé Spotify"), où annuler doit ramener à l'app.
@@ -23,6 +26,8 @@ export default function OnboardingWizard({ onComplete, onCancel }: OnboardingWiz
 
   const [connecting, setConnecting] = useState(false)
   const [connectError, setConnectError] = useState<string | null>(null)
+
+  const [choosingExternal, setChoosingExternal] = useState(false)
 
   useEffect(() => {
     window.despote.getRedirectUri().then(setRedirectUri)
@@ -71,11 +76,27 @@ export default function OnboardingWizard({ onComplete, onCancel }: OnboardingWiz
     try {
       await window.despote.setSpotifyClientId(clientIdInput)
       await window.despote.authLogin()
-      onComplete()
+      await window.despote.setAppState('onboardingSource', 'spotify')
+      onComplete('spotify')
     } catch (err) {
       setConnectError(err instanceof Error ? err.message : String(err))
     } finally {
       setConnecting(false)
+    }
+  }
+
+  // Choix "sans Spotify" de l'écran 1 (premier lancement uniquement, cf.
+  // !onCancel plus bas) : termine l'onboarding directement, sans jamais poser
+  // de Client ID ni ouvrir de flow OAuth. onboardingSource='external' est ce
+  // que App.tsx lit ensuite pour ne plus jamais rouvrir ce wizard au
+  // démarrage (cf. le gating dans App.tsx).
+  async function handleUseExternalSource() {
+    setChoosingExternal(true)
+    try {
+      await window.despote.setAppState('onboardingSource', 'external')
+      onComplete('external')
+    } finally {
+      setChoosingExternal(false)
     }
   }
 
@@ -93,19 +114,28 @@ export default function OnboardingWizard({ onComplete, onCancel }: OnboardingWiz
             {/* SCREENSHOT: écran de bienvenue */}
             <h2>Bienvenue dans Déspote Hi-Fi</h2>
             <p>
-              Avant de commencer, l'app a besoin de se connecter à votre compte Spotify. Pour des
-              raisons de sécurité, chaque personne qui utilise Déspote Hi-Fi doit créer sa propre
-              clé d'accès Spotify — ça ne prend que quelques minutes et vous ne le referez plus
-              jamais.
+              Déspote Hi-Fi peut importer votre bibliothèque depuis Spotify, ou fonctionner
+              uniquement avec vos propres fichiers audio (dossier, NAS, SFTP) — à vous de choisir.
+              Se connecter à Spotify permet d'importer playlists et titres likés automatiquement ;
+              pour ça, chaque personne doit créer sa propre clé d'accès Spotify (quelques minutes,
+              une seule fois).
             </p>
             <p className="small-text">
-              Usage strictement privé, sans garantie. Le téléchargement des musiques passe par des
-              sources tierces (YouTube) : une zone grise légale assumée pour un usage personnel —
-              ne partagez jamais les fichiers obtenus. En continuant, vous acceptez ces conditions.
+              Usage strictement privé, sans garantie. Si vous connectez Spotify, le téléchargement
+              des musiques passe par des sources tierces (YouTube) : une zone grise légale assumée
+              pour un usage personnel — ne partagez jamais les fichiers obtenus. En continuant,
+              vous acceptez ces conditions.
             </p>
-            <button className="btn-primary" onClick={() => setScreen(2)}>
-              Commencer
-            </button>
+            <p>
+              <button className="btn-primary" onClick={() => setScreen(2)}>
+                Se connecter à Spotify
+              </button>{' '}
+              {!onCancel && (
+                <button onClick={handleUseExternalSource} disabled={choosingExternal}>
+                  {choosingExternal ? 'Un instant...' : 'Utiliser mes fichiers, sans Spotify'}
+                </button>
+              )}
+            </p>
           </>
         )}
 

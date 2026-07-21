@@ -1,6 +1,13 @@
 import { test, expect } from '@playwright/test'
 import fs from 'node:fs'
-import { launchApp, closeApp, createProfileAndActivate, deleteAllTestProfiles, type LaunchedApp } from './helpers'
+import {
+  launchApp,
+  closeApp,
+  createProfileAndActivate,
+  deleteAllTestProfiles,
+  skipOnboardingIfShown,
+  type LaunchedApp,
+} from './helpers'
 
 // Tests manuels §5 de 01_MODULE_DEDOUBLONNAGE.md, automatisés via Playwright
 // à la demande explicite de l'utilisateur (qui a accepté d'ajouter le canal
@@ -14,8 +21,9 @@ test.describe.serial('Module 01 — dédoublonnage (tests manuels §5)', () => {
   let ctx: LaunchedApp
 
   test.beforeAll(async () => {
-    ctx = await launchApp('dedup', 'a'.repeat(32), { DESPOTE_E2E_SEED: '1' })
+    ctx = await launchApp('dedup', '', { DESPOTE_E2E_SEED: '1' })
     await createProfileAndActivate(ctx.page, 'QA Dedup Profile')
+    await skipOnboardingIfShown(ctx.page)
   })
 
   test.afterAll(async () => {

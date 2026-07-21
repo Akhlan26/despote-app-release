@@ -26,7 +26,7 @@ test.describe.serial('Assistant premier lancement (BYOC)', () => {
 
   test('parcourt bienvenue -> créer app -> redirect URI', async () => {
     const { page } = ctx
-    await page.getByRole('button', { name: 'Commencer' }).click()
+    await page.getByRole('button', { name: 'Se connecter à Spotify' }).click()
     await expect(page.getByRole('heading', { name: 'Créez votre clé d\'accès' })).toBeVisible()
 
     await page.getByRole('button', { name: 'Suivant' }).click()
@@ -82,5 +82,66 @@ test.describe.serial('Assistant premier lancement (BYOC)', () => {
     // flow OAuth (navigateur système + serveur loopback en attente d'un
     // callback qui n'arrivera jamais dans ce test), cf. handleConnect.
     await expect(page.getByRole('button', { name: 'Se connecter à Spotify' })).toBeEnabled()
+  })
+})
+
+// Choix "sans Spotify" (cf. OnboardingWizard.tsx écran 1) : débloque l'app
+// directement, sans jamais poser de Client ID ni ouvrir de flow OAuth —
+// vérifie le trou comblé par ce changement (cf. le plan) : avant, aucune
+// échappatoire au wizard bloquant n'existait pour qui ne veut pas de Spotify.
+test.describe.serial('Assistant premier lancement — choix "sans Spotify"', () => {
+  let ctx: LaunchedApp
+
+  test.beforeAll(async () => {
+    ctx = await launchApp('onboarding-external', '')
+    await createProfileAndActivate(ctx.page, 'External Tester')
+  })
+
+  test.afterAll(async () => {
+    await deleteAllTestProfiles(ctx.page)
+    await closeApp(ctx)
+  })
+
+  test('choisir "sans Spotify" atteint directement la bibliothèque, avec un renvoi vers Sources', async () => {
+    const { page } = ctx
+    await expect(page.getByRole('heading', { name: 'Bienvenue dans Déspote Hi-Fi' })).toBeVisible()
+    await page.getByRole('button', { name: 'Utiliser mes fichiers, sans Spotify' }).click()
+
+    // Bibliothèque vide, pas le wizard : aucun blocage sur la connexion Spotify
+    // (le dialog modal du wizard, role="dialog", a disparu du DOM).
+    await expect(page.getByRole('button', { name: 'Ajouter une source' })).toBeVisible()
+    await expect(page.getByRole('dialog', { name: 'Assistant de connexion Spotify' })).toHaveCount(0)
+
+    await page.getByRole('button', { name: 'Ajouter une source' }).click()
+    await expect(page.getByRole('heading', { name: 'Sources' })).toBeVisible()
+    await expect(page.getByText('vous utilisez une source externe', { exact: false })).toBeVisible()
+  })
+})
+
+// Reproduit le bug signalé le 21/07/2026 : sur un poste de dev avec
+// SPOTIFY_CLIENT_ID dans .env (convenance pour préremplir l'écran 4), un
+// profil flambant neuf ne voyait plus AUCUNE option — le wizard entier était
+// sauté, pas seulement le formulaire Client ID (cf. le commentaire du handler
+// settings:getSpotifyClientId dans main.ts). `stored` (pas le clientId avec
+// repli) doit rester le seul signal qui compte pour CE profil.
+test.describe.serial('Assistant premier lancement — Client ID déjà dispo via .env (poste de dev)', () => {
+  let ctx: LaunchedApp
+
+  test.beforeAll(async () => {
+    // Simule un .env dev avec un Client ID déjà configuré : le profil créé
+    // juste après n'a pourtant JAMAIS stocké cette valeur lui-même.
+    ctx = await launchApp('onboarding-env-fallback', 'a'.repeat(32))
+    await createProfileAndActivate(ctx.page, 'Env Fallback Tester')
+  })
+
+  test.afterAll(async () => {
+    await deleteAllTestProfiles(ctx.page)
+    await closeApp(ctx)
+  })
+
+  test('un profil neuf voit quand même le choix, même avec un Client ID déjà dispo via .env', async () => {
+    const { page } = ctx
+    await expect(page.getByRole('heading', { name: 'Bienvenue dans Déspote Hi-Fi' })).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Utiliser mes fichiers, sans Spotify' })).toBeVisible()
   })
 })

@@ -50,6 +50,10 @@ export default function App({ activeProfile, onSwitchProfile }: AppProps) {
   // Distingue le premier lancement (bloquant, pas de bouton Annuler) d'une
   // réouverture volontaire depuis Réglages → "Modifier ma clé Spotify".
   const [wizardCancelable, setWizardCancelable] = useState(false)
+  // Chemin choisi à l'écran 1 du wizard (cf. OnboardingWizard.tsx) — 'external'
+  // = bibliothèque sans Spotify (sources dossier/SFTP du module 03 uniquement).
+  // null = jamais décidé (profil créé avant ce champ, ou onboarding pas fini).
+  const [onboardingSource, setOnboardingSource] = useState<'spotify' | 'external' | null>(null)
 
   const [electronVersion, setElectronVersion] = useState<string | null>(null)
   const [updateStatus, setUpdateStatus] = useState<UpdateStatus | null>(null)
@@ -452,10 +456,20 @@ export default function App({ activeProfile, onSwitchProfile }: AppProps) {
   // doit décider AVANT que quoi que ce soit d'autre ne s'affiche si le
   // wizard doit bloquer l'app (cf. CLAUDE.md, premier lancement).
   useEffect(() => {
-    window.despote.getSpotifyClientId().then(({ clientId }) => {
-      setWizardOpen(!clientId)
-      setWizardCancelable(false)
-    })
+    Promise.all([window.despote.getSpotifyClientId(), window.despote.getAppState('onboardingSource')]).then(
+      ([{ stored }, source]) => {
+        setOnboardingSource(source === 'external' ? 'external' : source === 'spotify' ? 'spotify' : null)
+        // `stored` (PAS le clientId avec repli .env, cf. le commentaire du
+        // handler dans main.ts) : un profil déjà configuré avant l'ajout de
+        // ce champ (ancien onboarding Client-ID-only) a sa propre valeur en
+        // base, donc `stored` reste vrai pour lui (migration-safe). Se fier
+        // au clientId AVEC repli faisait sauter l'écran de choix pour chaque
+        // profil neuf dès qu'un SPOTIFY_CLIENT_ID traînait dans .env — un
+        // profil de test n'a jamais rien "vu" du tout.
+        setWizardOpen(!stored && source !== 'external')
+        setWizardCancelable(false)
+      },
+    )
   }, [])
 
   useEffect(() => {
@@ -1178,9 +1192,12 @@ export default function App({ activeProfile, onSwitchProfile }: AppProps) {
   if (wizardOpen) {
     return (
       <OnboardingWizard
-        onComplete={() => {
+        onComplete={(source) => {
           setWizardOpen(false)
-          setConnected(true)
+          setOnboardingSource(source)
+          // Seul le chemin Spotify vient de réussir un vrai authLogin() —
+          // le choix "sans Spotify" ne doit jamais se faire passer pour connecté.
+          setConnected(source === 'spotify')
         }}
         onCancel={wizardCancelable ? () => setWizardOpen(false) : undefined}
       />
@@ -1188,6 +1205,14 @@ export default function App({ activeProfile, onSwitchProfile }: AppProps) {
   }
 
   const showEmptyLibraryCta = libraryLoaded && connected && libraryTracks.length === 0 && librarySearch === ''
+  // Même état vide, mais pas connecté — quelle qu'en soit la raison (choix
+  // "sans Spotify" à l'onboarding, profil configuré mais pas encore connecté,
+  // déconnexion...) : toujours proposer LES DEUX chemins plutôt qu'un seul
+  // CTA conditionné à onboardingSource, qui pouvait rester `null` (profil
+  // antérieur à ce champ) et laisser une bibliothèque vide sans aucune action
+  // possible — jamais une page blanche.
+  const showGetStartedCta =
+    libraryLoaded && !connected && libraryTracks.length === 0 && librarySearch === ''
 
   return (
     <div className={`app-shell${sidebarCollapsed ? ' sidebar-collapsed' : ''}`}>
@@ -1261,7 +1286,30 @@ export default function App({ activeProfile, onSwitchProfile }: AppProps) {
               </div>
             )}
 
-            {viewMode === 'library' && !showEmptyLibraryCta && (
+            {viewMode === 'library' && showGetStartedCta && (
+              <div className="card empty-library-card">
+                <h2>Bienvenue dans Déspote Hi-Fi</h2>
+                <p>
+                  Connectez Spotify pour importer votre bibliothèque, ou ajoutez vos propres fichiers (dossier, NAS,
+                  SFTP).
+                </p>
+                <div className="settings-row">
+                  <button className="btn-primary" onClick={handleLogin} disabled={loggingIn}>
+                    {loggingIn ? (
+                      <>
+                        <Spinner /> Connexion en cours (voir le navigateur)...
+                      </>
+                    ) : (
+                      'Se connecter à Spotify'
+                    )}
+                  </button>
+                  <button onClick={() => goToView('settings')}>Ajouter une source</button>
+                </div>
+                {authError && <p className="error-text">Erreur : {authError}</p>}
+              </div>
+            )}
+
+            {viewMode === 'library' && !showEmptyLibraryCta && !showGetStartedCta && (
               <>
                 <h2>Tous les titres</h2>
                 <label htmlFor="library-search" className="sr-only">
@@ -1391,6 +1439,7 @@ export default function App({ activeProfile, onSwitchProfile }: AppProps) {
                 youtubeCookiesBrowser={youtubeCookies.browser}
                 onYoutubeCookiesBrowserChange={youtubeCookies.setBrowser}
                 connected={connected}
+                usingExternalSource={onboardingSource === 'external'}
                 authError={authError}
                 loggingIn={loggingIn}
                 onLogin={handleLogin}
