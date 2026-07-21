@@ -23,10 +23,10 @@ Toute divergence constatée se **signale**, ne se tranche pas silencieusement. C
 
 | Ordre | Module | Doc | Statut | Dépend de |
 |---|---|---|---|---|
-| 1 | Dédoublonnage fuzzy-match | `01_MODULE_DEDOUBLONNAGE.md` | 🟢 **Implémenté 18/07** — reste gates de clôture (audits, 5 failles, tests §5) | — |
-| 2 | Sauvegarde / restauration | `06_MODULE_SAUVEGARDE.md` | ⬜ **Acté 18/07** — prochain dès que 01 est clos | Aucune |
-| 3 | Sync incrémentale (`snapshot_id`) | `02_MODULE_SYNC_INCREMENTALE.md` | ⬜ À faire — mode **archive** acté 18/07 | Infra de migrations (incluse dans le module) |
-| 4 | Sources légitimes (SFTP/dossier réseau/2e compte) | `03_MODULE_SOURCES_LEGITIMES.md` | ⬜ À faire | 01 (moteur), 02 (migrations) |
+| 1 | Dédoublonnage fuzzy-match | `01_MODULE_DEDOUBLONNAGE.md` | ✅ **Clôturé 20/07** (audits + 5 failles faits ; tests manuels §5 #1/#4/#6/#7 non ré-exécutés explicitement, clôturé sur décision utilisateur) | — |
+| 2 | Sauvegarde / restauration | `06_MODULE_SAUVEGARDE.md` | ✅ **Clôturé 21/07** — tests manuels §6 reportés en fin de projet (décision utilisateur), à faire avant distribution | Aucune |
+| 3 | Sync incrémentale (`snapshot_id`) | `02_MODULE_SYNC_INCREMENTALE.md` | ✅ **Clôturé 21/07** — tests manuels §6 reportés en fin de projet (décision utilisateur), à faire avant distribution | Infra de migrations (incluse dans le module) |
+| 4 | Sources légitimes (SFTP/dossier réseau/2e compte) | `03_MODULE_SOURCES_LEGITIMES.md` | ⬜ **À faire — prochain module** | 01 (moteur), 02 (migrations) |
 | 5 | Pages Artiste/Album | `04_MODULE_PAGES_ARTISTE_ALBUM.md` | ⬜ Après Phase 2 | 02 (migrations) |
 | 6 | Scan local + push métadonnées vers Spotify | `05_MODULE_SCAN_LOCAL_PUSH.md` | ⬜ Après Phase 2 | 01, 02, 03, 07 |
 | T | Outillage (`audit.ps1` v2, maintenance) | `07_OUTILLAGE_AUDIT.md` | ⬜ Transversal, ~½ journée — **au plus tard avant 05** | Aucune |
@@ -48,7 +48,8 @@ Corollaire pour le module 03 : "autre compte cloud" = **un second compte de la m
 
 ## §E — Backlog léger (idées notées, pas planifiées)
 
-- **Relink des fichiers fantômes** (ex-extension du module 01, sortie de son périmètre le 18/07). Réutilise le moteur de score du dédoublonnage pour rattacher un fichier renommé/déplacé hors de l'app à sa piste devenue injouable. Le scoring est gratuit, mais le reste est une mini-feature entière : scan local `%MUSIC%\Despote`, détection des pistes fantômes (aucune n'existe aujourd'hui — pas de vérif d'existence de `file_path`), lecture des tags des orphelins, IPC de re-lien, UI dédiée, validation manuelle. À cadrer comme un module à part (dépend du moteur du 01, déjà écrit). Cf. `01_MODULE_DEDOUBLONNAGE.md` §7.
+- **Relink des fichiers fantômes** (ex-extension du module 01, sortie de son périmètre le 18/07). Réutilise le moteur de score du dédoublonnage pour rattacher un fichier renommé/déplacé hors de l'app à sa piste devenue injouable. Le scoring est gratuit, mais le reste est une mini-feature entière : scan local `%MUSIC%\Despote`, détection des pistes fantômes (aucune n'existe aujourd'hui — pas de vérif d'existence de `file_path`), lecture des tags des orphelins, IPC de re-lien, UI dédiée, validation manuelle. À cadrer comme un module à part (dépend du moteur du 01, déjà écrit). Cf. `01_MODULE_DEDOUBLONNAGE.md` §7. Cas réel rencontré le 20/07 (fichier M83 disparu du disque, base encore à jour) — confirme le besoin, toujours pas construit.
+- **Regroupement des doublons par paire d'albums** (proposée le 20/07, retour d'usage réel — un album entier + son remaster créent une paire candidate par titre, fastidieux à traiter une par une dans la liste plate actuelle). Idée : regrouper les paires candidates qui partagent exactement la même combinaison Album A / Album B en un bloc unique (pochette + détail des deux albums), avec 3 actions en lot : « Garder tout Album A », « Garder tout Album B », « Pas des doublons — garder les deux » (l'utilisateur peut vouloir les deux versions d'un remaster). Reste une validation manuelle explicite par bloc, pas un auto-merge — respecte l'invariant de `CLAUDE.md`. À cadrer comme extension du module 01 (clôturé) : détection des groupes (nouvelle logique, absente de `dedupEngine.ts`), UI de groupe distincte de la liste actuelle, action en lot qui rejoue `mergeTracks`/`dismissPair` par paire.
 - Export de playlists en `.m3u8` (interop autoradio/autres lecteurs — fichiers perso sur appareils perso, hors périmètre partage).
 - Table `play_history` locale (le prompt v1.0 mentionnait "historique", le schéma réel n'en a pas — utile pour stats d'écoute, zéro réseau).
 - Vérification d'intégrité des fichiers (checksum au download, re-vérif au scan).

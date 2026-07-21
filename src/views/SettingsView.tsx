@@ -77,6 +77,22 @@ interface SettingsViewProps {
   importError: string | null
   onImport: () => void
 
+  syncing: boolean
+  syncResult: {
+    playlistsFastPathSkipped: number
+    playlistsRefetched: number
+    playlistsSkipped: { name: string; reason: string }[]
+    likedTracksAdded: number
+    likedTracksRemoved: number
+    totalTracksInLibrary: number
+  } | null
+  syncError: string | null
+  onSync: () => void
+  reconciling: boolean
+  reconcileResult: { likedTracksAdded: number; likedTracksRemoved: number } | null
+  reconcileError: string | null
+  onReconcile: () => void
+
   downloadStatus: {
     pending: number
     failed: number
@@ -96,6 +112,21 @@ interface SettingsViewProps {
   onOpenMusicFolder: () => void
   onOpenErrorLog: () => void
   onRetryFailed: () => void
+
+  backupStatus: {
+    lastBackupAt: string | null
+    lastBackupOk: boolean | null
+    lastBackupError: string | null
+    destination: string
+  } | null
+  backupInProgress: boolean
+  backupActionError: string | null
+  onCreateBackup: () => void
+  onChooseBackupDestination: () => void
+  onOpenBackupFolder: () => void
+  restoreInProgress: boolean
+  restoreMessage: string | null
+  onRestoreBackup: () => void
 }
 
 // Les playlists (créer/renommer/supprimer/télécharger) ne sont plus gérées
@@ -128,6 +159,14 @@ export default function SettingsView(props: SettingsViewProps) {
     importResult,
     importError,
     onImport,
+    syncing,
+    syncResult,
+    syncError,
+    onSync,
+    reconciling,
+    reconcileResult,
+    reconcileError,
+    onReconcile,
     downloadStatus,
     lastProgress,
     finishedReason,
@@ -141,6 +180,15 @@ export default function SettingsView(props: SettingsViewProps) {
     onOpenMusicFolder,
     onOpenErrorLog,
     onRetryFailed,
+    backupStatus,
+    backupInProgress,
+    backupActionError,
+    onCreateBackup,
+    onChooseBackupDestination,
+    onOpenBackupFolder,
+    restoreInProgress,
+    restoreMessage,
+    onRestoreBackup,
   } = props
 
   return (
@@ -243,6 +291,9 @@ export default function SettingsView(props: SettingsViewProps) {
                 <button className="btn-primary" onClick={onImport} disabled={importing}>
                   {importing ? 'Import en cours (peut prendre plusieurs minutes)...' : 'Importer playlists + titres likés'}
                 </button>
+                <button onClick={onSync} disabled={syncing}>
+                  {syncing ? 'Synchronisation...' : 'Synchroniser (rapide)'}
+                </button>
               </div>
               {importResult && (
                 <ul className="small-text">
@@ -257,6 +308,35 @@ export default function SettingsView(props: SettingsViewProps) {
                 </ul>
               )}
               {importError && <p className="error-text">Erreur : {importError}</p>}
+              {syncResult && (
+                <ul className="small-text">
+                  <li>Playlists inchangées (ignorées, aucun appel réseau) : {syncResult.playlistsFastPathSkipped}</li>
+                  <li>Playlists resynchronisées : {syncResult.playlistsRefetched}</li>
+                  {syncResult.playlistsSkipped.length > 0 && (
+                    <li>
+                      Playlists ignorées (inaccessibles via l'API) :{' '}
+                      {syncResult.playlistsSkipped.map((p) => p.name).join(', ')}
+                    </li>
+                  )}
+                  <li>Nouveaux titres likés : {syncResult.likedTracksAdded}</li>
+                  {syncResult.likedTracksRemoved > 0 && (
+                    <li>Titres retirés des likés (conservés dans la bibliothèque) : {syncResult.likedTracksRemoved}</li>
+                  )}
+                  <li>Titres dans la bibliothèque : {syncResult.totalTracksInLibrary}</li>
+                </ul>
+              )}
+              {syncError && <p className="error-text">Erreur : {syncError}</p>}
+              <div className="settings-row" style={{ marginTop: '0.4em' }}>
+                <button onClick={onReconcile} disabled={reconciling}>
+                  {reconciling ? 'Réconciliation...' : 'Réconciliation complète des titres likés'}
+                </button>
+              </div>
+              {reconcileResult && (
+                <p className="small-text">
+                  {reconcileResult.likedTracksAdded} ajout(s), {reconcileResult.likedTracksRemoved} retrait(s) détecté(s).
+                </p>
+              )}
+              {reconcileError && <p className="error-text">Erreur : {reconcileError}</p>}
             </>
           )}
         </div>
@@ -388,6 +468,42 @@ export default function SettingsView(props: SettingsViewProps) {
               </option>
             ))}
           </select>
+        </div>
+      </section>
+
+      <section className="settings-section">
+        <div className="settings-section-header">
+          <span className="settings-section-index">07</span>
+          <h2>Sauvegarde</h2>
+        </div>
+        <div className="card">
+          <p className="small-text">
+            Exporte ta bibliothèque (playlists, titres likés, doublons déjà tranchés...) dans un fichier JSON sans
+            aucun secret — stockable où tu veux (NAS, cloud perso). Ne sauvegarde pas les fichiers audio eux-mêmes,
+            ton dossier Musique s'en charge déjà. Sauvegarde automatique silencieuse au lancement si la dernière
+            date de plus de 7 jours.
+          </p>
+          <p className="small-text">Dossier de destination : {backupStatus?.destination ?? '...'}</p>
+          <p className="small-text">
+            {backupStatus?.lastBackupAt
+              ? `Dernière sauvegarde : ${new Date(backupStatus.lastBackupAt).toLocaleString('fr-FR')} — ${backupStatus.lastBackupOk ? 'réussie' : 'échouée'}`
+              : 'Aucune sauvegarde encore effectuée.'}
+          </p>
+          {backupStatus?.lastBackupOk === false && backupStatus.lastBackupError && (
+            <p className="error-text">Erreur : {backupStatus.lastBackupError}</p>
+          )}
+          <div className="settings-row">
+            <button className="btn-primary" onClick={onCreateBackup} disabled={backupInProgress}>
+              {backupInProgress ? 'Sauvegarde en cours...' : 'Sauvegarder maintenant'}
+            </button>
+            <button onClick={onChooseBackupDestination}>Choisir un dossier</button>
+            <button onClick={onOpenBackupFolder}>Ouvrir le dossier</button>
+            <button onClick={onRestoreBackup} disabled={restoreInProgress}>
+              {restoreInProgress ? 'Restauration en cours...' : 'Restaurer depuis un fichier'}
+            </button>
+          </div>
+          {backupActionError && <p className="error-text">Erreur : {backupActionError}</p>}
+          {restoreMessage && <p className="small-text">{restoreMessage}</p>}
         </div>
       </section>
     </>

@@ -3,6 +3,7 @@ import path from 'node:path'
 import fs from 'node:fs'
 import { getOrCreateEncryptionKey } from './encryptionKey'
 import { applySchema } from './schema'
+import { runMigrations, MigrationFailedError } from './migrations'
 import { getProfileDbPath } from '../profiles/profileStore'
 import { getActiveProfile } from '../profiles/activeProfile'
 import { logError } from '../lib/errorLog'
@@ -91,6 +92,19 @@ export function getDb(): Database.Database {
   }
 
   applySchema(instance)
+
+  // Même raisonnement que le catch SQLITE_NOTADB ci-dessus : fermer
+  // l'instance avant de relancer, sinon un handle ouvert (verrou fichier
+  // Windows) fuiterait à chaque échec et le "Réessayer" de l'UI
+  // (ActivationErrorScreen, reason 'migration-failed') rouvrirait par-dessus
+  // un verrou orphelin.
+  try {
+    runMigrations(instance)
+  } catch (err) {
+    instance.close()
+    if (err instanceof MigrationFailedError) logError('handled', err)
+    throw err
+  }
 
   db = instance
   return db

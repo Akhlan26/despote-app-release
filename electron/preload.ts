@@ -58,7 +58,7 @@ const despoteApi = {
     | {
         ok: false
         lockedForSeconds?: number
-        reason?: 'encryption-key-unavailable' | 'database-key-or-corruption'
+        reason?: 'encryption-key-unavailable' | 'database-key-or-corruption' | 'migration-failed'
       }
   > => ipcRenderer.invoke('profiles:activate', profileId, pin),
   switchProfile: (): Promise<{ ok: true }> => ipcRenderer.invoke('profiles:switchProfile'),
@@ -91,6 +91,16 @@ const despoteApi = {
     playlistsSkipped: { name: string; reason: string }[]
     totalTracksInLibrary: number
   }> => ipcRenderer.invoke('library:importFromSpotify'),
+  syncIncremental: (): Promise<{
+    playlistsFastPathSkipped: number
+    playlistsRefetched: number
+    playlistsSkipped: { name: string; reason: string }[]
+    likedTracksAdded: number
+    likedTracksRemoved: number
+    totalTracksInLibrary: number
+  }> => ipcRenderer.invoke('library:syncIncremental'),
+  reconcileLikedTracks: (): Promise<{ likedTracksAdded: number; likedTracksRemoved: number }> =>
+    ipcRenderer.invoke('library:reconcileLikedTracks'),
 
   enqueueDownloads: (): Promise<{ enqueued: number }> => ipcRenderer.invoke('download:enqueueAll'),
   downloadStatus: (): Promise<{
@@ -156,6 +166,7 @@ const despoteApi = {
       playlistId: number
       copied: number
       failed: number
+      newlyDownloaded: number
       stopReason: 'done' | 'stopped' | 'rate-limited' | 'error'
       retryAfterSeconds?: number
       message?: string
@@ -277,6 +288,27 @@ const despoteApi = {
     ipcRenderer.on('update:status', listener)
     return () => ipcRenderer.removeListener('update:status', listener)
   },
+
+  // Module 06 — sauvegarde/restauration. Export JSON sans secret (jamais
+  // oauth_tokens), restauration en écrasement contrôlé du profil actif. Le
+  // sélecteur de fichier tourne dans le main process (cf. main.ts) : jamais
+  // de chemin fourni par ce côté-ci.
+  createBackup: (): Promise<{ success: boolean; path?: string; error?: string }> =>
+    ipcRenderer.invoke('backup:create'),
+  getBackupStatus: (): Promise<{
+    lastBackupAt: string | null
+    lastBackupOk: boolean | null
+    lastBackupError: string | null
+    destination: string
+  }> => ipcRenderer.invoke('backup:status'),
+  chooseBackupDestination: (): Promise<{ chosen: boolean; path?: string }> =>
+    ipcRenderer.invoke('backup:chooseDestination'),
+  openBackupFolder: (): Promise<void> => ipcRenderer.invoke('backup:openFolder'),
+  restoreBackup: (
+    confirmOverwrite: boolean,
+    filePath?: string,
+  ): Promise<{ success: boolean; error?: string; code?: string; canceled?: boolean; filePath?: string }> =>
+    ipcRenderer.invoke('backup:restore', confirmOverwrite, filePath),
 }
 
 contextBridge.exposeInMainWorld('despote', despoteApi)

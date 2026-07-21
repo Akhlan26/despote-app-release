@@ -38,9 +38,14 @@ export interface SpotifyTrack {
   is_local: boolean
 }
 
+// snapshot_id : identifiant opaque que Spotify change à chaque modification
+// de la playlist (ajout/retrait/réorganisation, et parfois un simple
+// renommage — cf. module 02 §3). Le fast path de la sync incrémentale
+// compare cette valeur au lieu du contenu : identique → zéro appel /items.
 export interface SpotifyPlaylist {
   id: string
   name: string
+  snapshot_id: string
 }
 
 export interface ImportedEntry {
@@ -51,6 +56,10 @@ export interface ImportedEntry {
 interface PaginatedResponse<T> {
   items: T[]
   next: string | null
+  // Présent sur toutes les réponses paginées Spotify réelles ; seul
+  // fetchLikedTracksTotal (module 02) le lit, mais autant le typer une
+  // bonne fois ici plutôt que dupliquer l'interface pour un champ.
+  total: number
 }
 
 // Vérifié le 14/07/2026 contre l'API réelle (pas les connaissances
@@ -149,6 +158,38 @@ export async function fetchLikedTracks(): Promise<ImportedEntry[]> {
   return raw
     .filter((entry): entry is SavedTrackEntry & { track: SpotifyTrack } => Boolean(entry.track) && !entry.track!.is_local)
     .map((entry) => ({ addedAt: entry.added_at, track: entry.track }))
+}
+
+// Nombre total de titres likés côté Spotify (un seul appel, limit=1) — sert
+// uniquement à détecter un retrait (mismatch vs le compte local, cf. module
+// 02 §3) : le curseur added_at ci-dessous ne voit jamais les retraits, un
+// total qui ne colle plus après application des ajouts est le seul signal
+// disponible.
+export async function fetchLikedTracksTotal(): Promise<number> {
+  const page = await spotifyFetch<PaginatedResponse<SavedTrackEntry>>(`${API_BASE}/me/tracks?limit=1`)
+  return page.total
+}
+
+// Fast path des ajouts (module 02 §3) : /me/tracks est trié par added_at
+// décroissant, donc dès qu'une entrée à un added_at ≤ sinceAddedAt (déjà
+// connu localement) est rencontrée, tout ce qui suit l'est aussi — on arrête
+// la pagination au lieu de tout re-parcourir. sinceAddedAt=null (jamais
+// synchronisé) équivaut à fetchLikedTracks() complet.
+export async function fetchLikedTracksIncremental(sinceAddedAt: string | null): Promise<ImportedEntry[]> {
+  const results: ImportedEntry[] = []
+  let url: string | null = `${API_BASE}/me/tracks?limit=50`
+
+  outer: while (url) {
+    const page: PaginatedResponse<SavedTrackEntry> = await spotifyFetch<PaginatedResponse<SavedTrackEntry>>(url)
+    for (const entry of page.items) {
+      if (sinceAddedAt !== null && entry.added_at <= sinceAddedAt) break outer
+      if (!entry.track || entry.track.is_local) continue
+      results.push({ addedAt: entry.added_at, track: entry.track })
+    }
+    url = page.next
+  }
+
+  return results
 }
 
 // Alias : SpotifyTrack contient déjà tous les champs nécessaires à spotDL

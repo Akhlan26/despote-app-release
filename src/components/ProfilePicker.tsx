@@ -23,7 +23,12 @@ interface ProfilePickerProps {
 //     cette base, OU fichier .db endommagé (indistinguables, cf.
 //     electron/db/connection.ts::DatabaseKeyOrCorruptionError) — "Réessayer"
 //     ne résout que le cas transitoire, le message reste honnête là-dessus.
-type ActivationErrorReason = 'encryption-key-unavailable' | 'database-key-or-corruption'
+//   - 'migration-failed' : la base s'est ouverte et déchiffrée normalement,
+//     c'est la mise à niveau du schéma (ALTER TABLE d'une migration, cf.
+//     electron/db/migrations.ts) qui a échoué — bibliothèque intacte sur son
+//     ancienne version, "Réessayer" a du sens (rejoue la migration depuis le
+//     début, transaction annulée proprement en cas de nouvel échec).
+type ActivationErrorReason = 'encryption-key-unavailable' | 'database-key-or-corruption' | 'migration-failed'
 
 // 'pin' sert deux intentions : déverrouiller pour ACTIVER le profil, ou
 // déverrouiller pour le GÉRER (renommer, changer le code, supprimer).
@@ -414,7 +419,7 @@ function ActivationErrorScreen({
       <div className="profile-picker-centered">
         <ProfileAvatar id={profile.id} name={profile.name} pictureVersion={profile.pictureVersion} />
         <h2>{profile.name}</h2>
-        {reason === 'encryption-key-unavailable' ? (
+        {reason === 'encryption-key-unavailable' && (
           <>
             <p className="error-text">
               Impossible d'accéder au trousseau Windows (Gestionnaire d'identifiants) pour ouvrir ce profil.
@@ -424,7 +429,8 @@ function ActivationErrorScreen({
               persiste, vérifie que le service « Gestionnaire d'identifiants Windows » est actif (services.msc).
             </p>
           </>
-        ) : (
+        )}
+        {reason === 'database-key-or-corruption' && (
           <>
             <p className="error-text">Impossible d'ouvrir la base de ce profil.</p>
             <p className="small-text">
@@ -432,6 +438,16 @@ function ActivationErrorScreen({
               — ou le fichier est endommagé. Réessayer ne résoudra le problème que si c'est un souci temporaire de
               trousseau ; si l'erreur persiste, la base ou la clé de ce profil sont probablement irrécupérables sans
               sauvegarde.
+            </p>
+          </>
+        )}
+        {reason === 'migration-failed' && (
+          <>
+            <p className="error-text">La mise à niveau de la base de ce profil a échoué.</p>
+            <p className="small-text">
+              Ta bibliothèque n'a rien perdu (la mise à jour est annulée entièrement si elle échoue, jamais à moitié
+              appliquée) — mais elle reste sur son ancienne version tant que ça ne réussit pas. Souvent transitoire
+              (disque plein, fichier momentanément verrouillé) — réessaie.
             </p>
           </>
         )}

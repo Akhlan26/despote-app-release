@@ -1,0 +1,197 @@
+import fs from 'node:fs/promises'
+import path from 'node:path'
+import { Notification } from 'electron'
+import type Database from 'better-sqlite3-multiple-ciphers'
+import { getDb } from '../db/connection'
+import { getActiveProfile } from '../profiles/activeProfile'
+import { getMusicRoot } from '../download/downloadManager'
+import { moveFile } from '../download/atomicMove'
+import { logError } from '../lib/errorLog'
+import { BackupFailureError } from './backupErrors'
+import { SCHEMA_VERSION, type BackupData } from './backupFormat'
+
+// app_state est une table clé/valeur générique qui mélange des préférences
+// "bibliothèque" (à faire voyager d'une machine à l'autre) et des réglages
+// PUREMENT locaux à cette installation. Allowlist explicite plutôt qu'un
+// export en vrac : `youtubeCookiesBrowser` (nom d'un navigateur installé sur
+// CETTE machine — cf. l'incident Opera GX du 19/07/2026, un réglage qui ne
+// correspond à rien sur la machine cible casse 100% des téléchargements) et
+// `spotdl_ffmpeg_ready` (flag "ffmpeg déjà vérifié ICI") ne doivent jamais
+// traverser une restauration sur un autre poste.
+const APP_STATE_EXPORT_KEYS = ['spotify_client_id', 'theme', 'playback'] as const
+
+// Ne touche JAMAIS oauth_tokens (refresh token Spotify) ni download_queue
+// (état de file éphémère, pas de la bibliothèque) — cf. invariant CLAUDE.md
+// "aucune clé API... dans les logs" et 06_MODULE_SAUVEGARDE.md §4.
+function buildBackupData(db: Database.Database): BackupData {
+  const placeholders = APP_STATE_EXPORT_KEYS.map(() => '?').join(',')
+  return {
+    schema_version: SCHEMA_VERSION,
+    exported_at: new Date().toISOString(),
+    profile_name: getActiveProfile().name,
+    artists: db.prepare('SELECT id, name FROM artists').all() as BackupData['artists'],
+    albums: db.prepare('SELECT id, artist_id, title, cover_path FROM albums').all() as BackupData['albums'],
+    tracks: db
+      .prepare(
+        `SELECT id, album_id, artist_id, title, duration_seconds, file_path, lyrics_path, spotify_id, added_at,
+                spotify_metadata_json
+         FROM tracks`,
+      )
+      .all() as BackupData['tracks'],
+    playlists: db
+      .prepare('SELECT id, name, spotify_id, created_at, cover_path FROM playlists')
+      .all() as BackupData['playlists'],
+    playlist_tracks: db
+      .prepare('SELECT playlist_id, track_id, position FROM playlist_tracks')
+      .all() as BackupData['playlist_tracks'],
+    liked_tracks: db.prepare('SELECT track_id, added_at FROM liked_tracks').all() as BackupData['liked_tracks'],
+    dedup_dismissals: db
+      .prepare('SELECT track_a, track_b, dismissed_at FROM dedup_dismissals')
+      .all() as BackupData['dedup_dismissals'],
+    merged_spotify_ids: db
+      .prepare('SELECT spotify_id, merged_at FROM merged_spotify_ids')
+      .all() as BackupData['merged_spotify_ids'],
+    app_state: db
+      .prepare(`SELECT key, value FROM app_state WHERE key IN (${placeholders})`)
+      .all(...APP_STATE_EXPORT_KEYS) as BackupData['app_state'],
+  }
+}
+
+// Clés app_state internes au module (jamais dans APP_STATE_EXPORT_KEYS, donc
+// jamais exportées) : dossier de destination choisi et statut de la dernière
+// sauvegarde, affichés dans Réglages.
+const BACKUP_DEST_KEY = 'backup_destination'
+const LAST_BACKUP_AT_KEY = 'last_backup_at'
+const LAST_BACKUP_STATUS_KEY = 'last_backup_status'
+const LAST_BACKUP_ERROR_KEY = 'last_backup_error'
+
+function readState(db: Database.Database, key: string): string | null {
+  return (db.prepare('SELECT value FROM app_state WHERE key = ?').get(key) as { value: string } | undefined)?.value ?? null
+}
+
+function writeState(db: Database.Database, key: string, value: string): void {
+  db.prepare(
+    `INSERT INTO app_state (key, value) VALUES (?, ?)
+     ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+  ).run(key, value)
+}
+
+// %MUSIQUE%\Despote Hi-Fi[\<profil>]\.backups par défaut : à côté des
+// fichiers audio, pour qu'une sauvegarde du dossier Musique embarque tout
+// (rationale de 06_MODULE_SAUVEGARDE.md §3 — le chemin exact `%MUSIC%\Despote\`
+// du doc était basé sur un nom de dossier obsolète, corrigé ici pour suivre
+// le vrai getMusicRoot()).
+export function getBackupDir(): string {
+  const custom = readState(getDb(), BACKUP_DEST_KEY)
+  return custom || path.join(getMusicRoot(), '.backups')
+}
+
+export function setBackupDir(dir: string): void {
+  writeState(getDb(), BACKUP_DEST_KEY, dir)
+}
+
+export interface BackupStatus {
+  lastBackupAt: string | null
+  lastBackupOk: boolean | null
+  lastBackupError: string | null
+  destination: string
+}
+
+export function getBackupStatus(): BackupStatus {
+  const db = getDb()
+  const status = readState(db, LAST_BACKUP_STATUS_KEY)
+  return {
+    lastBackupAt: readState(db, LAST_BACKUP_AT_KEY),
+    lastBackupOk: status === null ? null : status === 'ok',
+    lastBackupError: readState(db, LAST_BACKUP_ERROR_KEY),
+    destination: getBackupDir(),
+  }
+}
+
+function recordResult(db: Database.Database, ok: boolean, error?: string): void {
+  writeState(db, LAST_BACKUP_STATUS_KEY, ok ? 'ok' : 'failed')
+  writeState(db, LAST_BACKUP_AT_KEY, new Date().toISOString())
+  writeState(db, LAST_BACKUP_ERROR_KEY, error ?? '')
+}
+
+const ROTATION_KEEP = 8
+const STALE_MS = 7 * 24 * 60 * 60 * 1000
+const FILE_PREFIX = 'despote-backup-v'
+
+function backupFileName(date: Date): string {
+  return `${FILE_PREFIX}${SCHEMA_VERSION}-${date.toISOString().replace(/[:.]/g, '-')}.json`
+}
+
+// Garde les ROTATION_KEEP fichiers les plus récents (tri alphabétique = tri
+// chronologique, l'horodatage ISO du nom de fichier est lexicographiquement
+// ordonné). Best-effort : un fichier qu'on n'arrive pas à supprimer ne fait
+// PAS échouer la sauvegarde qui vient de réussir — mais l'échec est quand
+// même journalisé (pas juste avalé) pour rester diagnosticable si la
+// rotation dérive silencieusement au-delà de ROTATION_KEEP.
+async function rotateBackups(dir: string): Promise<void> {
+  const entries = await fs.readdir(dir).catch(() => [] as string[])
+  const files = entries.filter((f) => f.startsWith(FILE_PREFIX) && f.endsWith('.json')).sort()
+  const excess = files.length - ROTATION_KEEP
+  if (excess <= 0) return
+  const failed: string[] = []
+  await Promise.all(
+    files.slice(0, excess).map((f) => fs.unlink(path.join(dir, f)).catch(() => failed.push(f))),
+  )
+  if (failed.length > 0) {
+    logError('handled', new Error(`Rotation des sauvegardes : ${failed.length} ancien(s) fichier(s) non supprimé(s) (${failed.join(', ')}).`))
+  }
+}
+
+export interface BackupResult {
+  success: boolean
+  path?: string
+  error?: string
+}
+
+// Écriture atomique (temp + rename, cf. atomicMove.ts) : un Alt+F4 en plein
+// milieu laisse au pire un .tmp orphelin, jamais un backup à moitié écrit
+// dans la rotation.
+export async function runBackup(): Promise<BackupResult> {
+  const db = getDb()
+  try {
+    const data = buildBackupData(db)
+    const dir = getBackupDir()
+    await fs.mkdir(dir, { recursive: true })
+    const finalPath = path.join(dir, backupFileName(new Date()))
+    const tmpPath = `${finalPath}.tmp`
+    await fs.writeFile(tmpPath, JSON.stringify(data, null, 2), 'utf-8')
+    await moveFile(tmpPath, finalPath)
+    await rotateBackups(dir)
+    recordResult(db, true)
+    return { success: true, path: finalPath }
+  } catch (err) {
+    const failure =
+      err instanceof BackupFailureError ? err : BackupFailureError.fromRaw(err instanceof Error ? err.message : String(err))
+    logError('handled', failure)
+    recordResult(db, false, failure.userMessage)
+    return { success: false, error: failure.userMessage }
+  }
+}
+
+// Appelée depuis profiles:activate (main.ts), jamais depuis app.whenReady()
+// (getDb() exige un profil actif). Volontairement non-awaited par
+// l'appelant : ne doit jamais retarder l'activation du profil pour l'écriture
+// d'un backup en arrière-plan.
+export async function maybeAutoBackup(): Promise<void> {
+  const db = getDb()
+  const lastAt = readState(db, LAST_BACKUP_AT_KEY)
+  const stale = !lastAt || Date.now() - new Date(lastAt).getTime() > STALE_MS
+  if (!stale) return
+
+  const result = await runBackup()
+  // Un backup silencieux qui échoue en silence est pire que pas de backup
+  // (fausse assurance, cf. 06_MODULE_SAUVEGARDE.md §5) : notification OS
+  // native (déjà dans Electron, zéro dépendance) puisqu'aucune UI n'est
+  // forcément ouverte au moment de cet échec.
+  if (!result.success && Notification.isSupported()) {
+    new Notification({
+      title: 'Sauvegarde Déspote Hi-Fi échouée',
+      body: result.error ?? 'La sauvegarde automatique a échoué.',
+    }).show()
+  }
+}

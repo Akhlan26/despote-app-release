@@ -9,8 +9,11 @@ App Electron + React, desktop Windows, bibliothèque musicale personnelle. Usage
 strictement privé — soi + cercle proche (≤ 25 comptes Spotify en mode Development),
 aucune distribution publique/store. **v0.1.0 livrée** : MVP Phase 1 terminé
 (import Spotify OAuth, download spotDL, bibliothèque triable/recherchable, lecteur
-+ paroles .lrc, playlists, file d'attente). **Phase 2 en cours** ; module actif =
-**01 dédoublonnage** (fuzzy-match), en gates de clôture. Passer une copie à un ami
++ paroles .lrc, playlists, file d'attente). **Phase 2 en cours** ; modules 01
+(dédoublonnage fuzzy-match), 06 (sauvegarde/restauration) et 02 (sync
+incrémentale + migrations) **clôturés** (20/07 et 21/07), module actif suivant =
+**03 sources légitimes** (`00_PHASE2_INDEX.md` §C). Tests manuels différés de
+01/02/06 restent à exécuter avant toute distribution à un tiers. Passer une copie à un ami
 est OK : chacun son instance, sa `despote.db`, son compte + Client ID Spotify (wizard BYOC).
 
 ## Invariants non négociables (liste sèche)
@@ -61,3 +64,13 @@ d'erreur codée, rituel des 5 failles passé (`DESPOTE_PHASE1.md §5bis`, RÉSOL
 clé fausse et fichier corrompu → même erreur `SQLITE_NOTADB`, signalée
 honnêtement via `DatabaseKeyOrCorruptionError`). Reste ouvert, sciemment reporté :
 items mineurs 2 / 4 / 5 du rituel §5bis (UX polish, non sécurité).
+
+## graphify
+
+This project has a knowledge graph at graphify-out/ with god nodes, community structure, and cross-file relationships.
+
+Rules:
+- For codebase questions, first run `graphify query "<question>"` when graphify-out/graph.json exists. Use `graphify path "<A>" "<B>"` for relationships and `graphify explain "<concept>"` for focused concepts. These return a scoped subgraph, usually much smaller than GRAPH_REPORT.md or raw grep output.
+- If graphify-out/wiki/index.md exists, use it for broad navigation instead of raw source browsing.
+- Read graphify-out/GRAPH_REPORT.md only for broad architecture review or when query/path/explain do not surface enough context.
+- After modifying code, run `graphify update .` to keep the graph current (AST-only, no API cost).

@@ -5,6 +5,7 @@ import { Readable } from 'node:stream'
 import fs from 'node:fs/promises'
 import { autoUpdater } from 'electron-updater'
 import { getDb, closeDb, DatabaseKeyOrCorruptionError } from './db/connection'
+import { MigrationFailedError } from './db/migrations'
 import { login, logout, isConnected, resetAuthCache } from './auth/spotifyAuth'
 import {
   REDIRECT_URI,
@@ -12,7 +13,7 @@ import {
   setStoredSpotifyClientId,
   validateClientIdFormat,
 } from './auth/config'
-import { importFromSpotify } from './import/spotifyImport'
+import { importFromSpotify, syncIncremental, reconcileLikedTracks } from './import/spotifyImport'
 import {
   enqueuePendingTracks,
   getQueueSummary,
@@ -29,6 +30,8 @@ import {
   downloadSingleTrack,
 } from './download/downloadManager'
 import { killActiveSpotdlProcesses } from './download/spotdlRunner'
+import { runBackup, getBackupStatus, setBackupDir, getBackupDir, maybeAutoBackup } from './backup/export'
+import { runRestore } from './backup/restore'
 import {
   listPlaylists,
   downloadPlaylist,
@@ -378,8 +381,18 @@ ipcMain.handle('profiles:activate', async (_event, profileId: string, pin: strin
     if (err instanceof DatabaseKeyOrCorruptionError) {
       return { ok: false as const, reason: 'database-key-or-corruption' as const }
     }
+    if (err instanceof MigrationFailedError) {
+      return { ok: false as const, reason: 'migration-failed' as const }
+    }
     throw err
   }
+
+  // Module 06 — sauvegarde auto silencieuse si la dernière date de plus de
+  // 7 jours. Volontairement PAS attendue : ne doit jamais retarder
+  // l'activation du profil pour une écriture disque en tâche de fond. Même
+  // point d'accroche que resetStaleDownloads() ci-dessus (nécessite getDb(),
+  // donc un profil déjà actif).
+  maybeAutoBackup().catch((err) => logError('handled', err instanceof Error ? err : new Error(String(err))))
 
   return { ok: true as const, id: profile.id, name: profile.name }
 })
@@ -510,6 +523,15 @@ ipcMain.handle('auth:openSpotifyDashboard', async () => {
 // à l'étape 4). Toute la logique réseau + écriture SQLite tourne dans le
 // main process.
 ipcMain.handle('library:importFromSpotify', () => importFromSpotify())
+
+// Module 02 — sync incrémentale : fast path snapshot_id par playlist +
+// curseur added_at pour les likés (réconciliation complète automatique en
+// interne si le total ne colle plus après, cf. spotifyImport.ts). Bien plus
+// rapide qu'un réimport complet une fois la bibliothèque déjà importée une
+// première fois — reconcileLikedTracks est aussi exposée séparément pour
+// l'action manuelle "Réconciliation complète" (§3 du doc module).
+ipcMain.handle('library:syncIncremental', () => syncIncremental())
+ipcMain.handle('library:reconcileLikedTracks', () => reconcileLikedTracks())
 
 // Canal IPC de l'étape 5 : bibliothèque "Tous les titres" avec tri et
 // recherche appliqués côté SQL (pas de filtrage/tri côté renderer sur
@@ -731,6 +753,7 @@ ipcMain.handle('download:playlist', (_event, playlistId: number) => {
         playlistId,
         copied: 0,
         failed: 0,
+        newlyDownloaded: 0,
         stopReason: 'error',
         message: err instanceof Error ? err.message : String(err),
       })
@@ -745,6 +768,55 @@ ipcMain.handle('download:pausePlaylist', (_event, playlistId: number) => {
 })
 
 ipcMain.handle('download:listPlaylistFailed', (_event, playlistId: number) => getPlaylistFailures(playlistId))
+
+// Module 06 — sauvegarde/restauration (06_MODULE_SAUVEGARDE.md). Export JSON
+// sans aucun secret (jamais oauth_tokens, cf. backup/export.ts) ; le
+// sélecteur de fichier de restauration tourne dans le main process, comme
+// partout ailleurs dans ce fichier — le renderer ne fournit jamais un chemin
+// de fichier lui-même, seulement un booléen de confirmation.
+ipcMain.handle('backup:create', () => runBackup())
+ipcMain.handle('backup:status', () => getBackupStatus())
+ipcMain.handle('backup:chooseDestination', async () => {
+  if (!mainWindow) return { chosen: false as const }
+  const result = await dialog.showOpenDialog(mainWindow, {
+    title: 'Choisir un dossier de sauvegarde',
+    properties: ['openDirectory', 'createDirectory'],
+  })
+  if (result.canceled || result.filePaths.length === 0) return { chosen: false as const }
+  setBackupDir(result.filePaths[0])
+  return { chosen: true as const, path: result.filePaths[0] }
+})
+ipcMain.handle('backup:openFolder', async () => {
+  const dir = getBackupDir()
+  await fs.mkdir(dir, { recursive: true })
+  const error = await shell.openPath(dir)
+  if (error) throw new Error(error)
+})
+// Premier appel sans confirmOverwrite ni filePath : ouvre le sélecteur,
+// renvoie 'needs-confirmation' avec le message de runRestore (nomme le
+// profil d'origine s'il diffère de l'actif — finding #3 du rituel des 5
+// failles, 06_MODULE_SAUVEGARDE.md) sans rien écraser. Le renderer affiche
+// ce message puis rappelle avec confirmOverwrite=true ET le filePath reçu,
+// pour ne rouvrir le sélecteur qu'une seule fois. confirmOverwrite reste
+// revérifié côté main dans runRestore, jamais pris au mot seul (même
+// principe que profiles:activate qui revérifie le PIN).
+ipcMain.handle('backup:restore', async (_event, confirmOverwrite: unknown, filePath?: unknown) => {
+  let file: string
+  if (typeof filePath === 'string') {
+    file = filePath
+  } else {
+    if (!mainWindow) return { success: false as const, error: 'Fenêtre indisponible.' }
+    const picked = await dialog.showOpenDialog(mainWindow, {
+      title: 'Choisir une sauvegarde à restaurer',
+      properties: ['openFile'],
+      filters: [{ name: 'Sauvegarde Déspote Hi-Fi', extensions: ['json'] }],
+    })
+    if (picked.canceled || picked.filePaths.length === 0) return { success: false as const, canceled: true as const }
+    file = picked.filePaths[0]
+  }
+  const outcome = await runRestore(file, confirmOverwrite === true, getActiveProfile().name)
+  return { ...outcome, filePath: file }
+})
 
 // Ouvre le dossier de la bibliothèque dans l'explorateur Windows. shell.openPath
 // est l'API Electron dédiée à ça (pas de spawn manuel d'explorer.exe) ; le

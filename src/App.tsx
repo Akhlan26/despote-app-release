@@ -56,6 +56,16 @@ export default function App({ activeProfile, onSwitchProfile }: AppProps) {
   const [dbHealth, setDbHealth] = useState<
     { encrypted: boolean; tables: string[]; trackCount: number } | 'error' | null
   >(null)
+  const [backupStatus, setBackupStatus] = useState<{
+    lastBackupAt: string | null
+    lastBackupOk: boolean | null
+    lastBackupError: string | null
+    destination: string
+  } | null>(null)
+  const [backupInProgress, setBackupInProgress] = useState(false)
+  const [backupActionError, setBackupActionError] = useState<string | null>(null)
+  const [restoreInProgress, setRestoreInProgress] = useState(false)
+  const [restoreMessage, setRestoreMessage] = useState<string | null>(null)
   const [connected, setConnected] = useState(false)
   const [authError, setAuthError] = useState<string | null>(null)
   const [loggingIn, setLoggingIn] = useState(false)
@@ -66,6 +76,21 @@ export default function App({ activeProfile, onSwitchProfile }: AppProps) {
     totalTracksInLibrary: number
   } | null>(null)
   const [importError, setImportError] = useState<string | null>(null)
+  const [syncing, setSyncing] = useState(false)
+  const [syncResult, setSyncResult] = useState<{
+    playlistsFastPathSkipped: number
+    playlistsRefetched: number
+    playlistsSkipped: { name: string; reason: string }[]
+    likedTracksAdded: number
+    likedTracksRemoved: number
+    totalTracksInLibrary: number
+  } | null>(null)
+  const [syncError, setSyncError] = useState<string | null>(null)
+  const [reconciling, setReconciling] = useState(false)
+  const [reconcileResult, setReconcileResult] = useState<{ likedTracksAdded: number; likedTracksRemoved: number } | null>(
+    null,
+  )
+  const [reconcileError, setReconcileError] = useState<string | null>(null)
   // Affiché juste après un import déclenché depuis l'état vide de la
   // bibliothèque (pas depuis Réglages → réimporter, pour ne pas relancer ce
   // choix à chaque réimport d'un utilisateur déjà installé).
@@ -100,7 +125,7 @@ export default function App({ activeProfile, onSwitchProfile }: AppProps) {
   const [playlistProgress, setPlaylistProgress] = useState<
     Record<
       number,
-      { title: string; artist: string; status: 'copied' | 'failed'; error?: string; remaining: number }
+      { title: string; artist: string; status: 'copied' | 'failed' | 'up-to-date'; error?: string; remaining: number }
     >
   >({})
   const [playlistDownloadingNow, setPlaylistDownloadingNow] = useState<
@@ -427,6 +452,7 @@ export default function App({ activeProfile, onSwitchProfile }: AppProps) {
   useEffect(() => {
     window.despote.getVersion().then(setElectronVersion)
     window.despote.dbHealth().then(setDbHealth).catch(() => setDbHealth('error'))
+    window.despote.getBackupStatus().then(setBackupStatus)
     window.despote.authStatus().then((s) => setConnected(s.connected))
     refreshDownloadStatus()
     refreshFailedTracks()
@@ -535,25 +561,36 @@ export default function App({ activeProfile, onSwitchProfile }: AppProps) {
         scheduleTrackListsRefresh()
       }
     })
-    const unsubPlaylistFinished = window.despote.onPlaylistFinished(({ playlistId, stopReason, message }) => {
-      setPlaylistDownloadingNow((prev) => ({ ...prev, [playlistId]: [] }))
-      setPlaylistErrorMessages((prev) => {
-        if (stopReason !== 'error') {
-          if (!(playlistId in prev)) return prev
-          const next = { ...prev }
-          delete next[playlistId]
-          return next
+    const unsubPlaylistFinished = window.despote.onPlaylistFinished(
+      ({ playlistId, stopReason, message, failed, newlyDownloaded, copied }) => {
+        setPlaylistDownloadingNow((prev) => ({ ...prev, [playlistId]: [] }))
+        // Tout le lot n'était que du relink (rien de neuf, cf. worker() dans
+        // playlistDownload.ts qui n'émet plus de 'copied' par titre dans ce
+        // cas) : un seul message de confirmation plutôt que rien du tout.
+        if (stopReason === 'done' && failed === 0 && newlyDownloaded === 0 && copied > 0) {
+          setPlaylistProgress((prev) => ({
+            ...prev,
+            [playlistId]: { title: '', artist: '', status: 'up-to-date', remaining: 0 },
+          }))
         }
-        return { ...prev, [playlistId]: message ?? 'Erreur inconnue.' }
-      })
-      refreshPlaylists()
-      refreshPlaylistFailedTracks(playlistId)
-      if (trackListsRefreshTimer.current) {
-        clearTimeout(trackListsRefreshTimer.current)
-        trackListsRefreshTimer.current = null
-      }
-      performTrackListsRefresh()
-    })
+        setPlaylistErrorMessages((prev) => {
+          if (stopReason !== 'error') {
+            if (!(playlistId in prev)) return prev
+            const next = { ...prev }
+            delete next[playlistId]
+            return next
+          }
+          return { ...prev, [playlistId]: message ?? 'Erreur inconnue.' }
+        })
+        refreshPlaylists()
+        refreshPlaylistFailedTracks(playlistId)
+        if (trackListsRefreshTimer.current) {
+          clearTimeout(trackListsRefreshTimer.current)
+          trackListsRefreshTimer.current = null
+        }
+        performTrackListsRefresh()
+      },
+    )
 
     return () => {
       unsubProgress()
@@ -711,6 +748,82 @@ export default function App({ activeProfile, onSwitchProfile }: AppProps) {
     }
   }
 
+  async function handleCreateBackup() {
+    setBackupActionError(null)
+    setBackupInProgress(true)
+    try {
+      const result = await window.despote.createBackup()
+      if (!result.success) setBackupActionError(result.error ?? 'Échec de la sauvegarde.')
+    } finally {
+      setBackupInProgress(false)
+      window.despote.getBackupStatus().then(setBackupStatus)
+    }
+  }
+
+  async function handleChooseBackupDestination() {
+    const result = await window.despote.chooseBackupDestination()
+    if (result.chosen) window.despote.getBackupStatus().then(setBackupStatus)
+  }
+
+  async function handleRestoreBackup() {
+    setRestoreMessage(null)
+    setRestoreInProgress(true)
+    try {
+      // Premier appel sans confirmation : le sélecteur de fichier s'ouvre, et
+      // si la bibliothèque actuelle n'est pas vide, main.ts renvoie
+      // 'needs-confirmation' avec un message qui nomme le profil d'origine
+      // du backup s'il diffère de l'actif (cf. main.ts::backup:restore) —
+      // affiché tel quel plutôt qu'un texte générique qui l'aurait masqué.
+      let result = await window.despote.restoreBackup(false)
+      if (result.canceled) return
+      if (result.code === 'needs-confirmation') {
+        const confirmed = window.confirm(
+          result.error ?? 'Ta bibliothèque actuelle sera remplacée par celle du fichier de sauvegarde — pas fusionnée. Continuer ?',
+        )
+        if (!confirmed) return
+        result = await window.despote.restoreBackup(true, result.filePath)
+      }
+      if (!result.success) {
+        setRestoreMessage(`Erreur : ${result.error ?? 'échec de la restauration.'}`)
+        return
+      }
+      setRestoreMessage('Bibliothèque restaurée. Reconnecte-toi à Spotify si besoin.')
+      refreshPlaylists()
+      refreshLibraryTracks(librarySearch, librarySortBy, librarySortDir)
+    } finally {
+      setRestoreInProgress(false)
+    }
+  }
+
+  async function handleSync() {
+    setSyncError(null)
+    setSyncing(true)
+    try {
+      const result = await window.despote.syncIncremental()
+      setSyncResult(result)
+      refreshPlaylists()
+      refreshLibraryTracks(librarySearch, librarySortBy, librarySortDir)
+    } catch (err) {
+      setSyncError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setSyncing(false)
+    }
+  }
+
+  async function handleReconcileLikedTracks() {
+    setReconcileError(null)
+    setReconciling(true)
+    try {
+      const result = await window.despote.reconcileLikedTracks()
+      setReconcileResult(result)
+      refreshLibraryTracks(librarySearch, librarySortBy, librarySortDir)
+    } catch (err) {
+      setReconcileError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setReconciling(false)
+    }
+  }
+
   async function handleDownloadAllFromChoice() {
     setPostImportChoiceOpen(false)
     try {
@@ -752,6 +865,10 @@ export default function App({ activeProfile, onSwitchProfile }: AppProps) {
 
   async function handleOpenErrorLog() {
     await window.despote.openErrorLog()
+  }
+
+  async function handleOpenBackupFolder() {
+    await window.despote.openBackupFolder()
   }
 
   async function handleRetryFailed() {
@@ -1225,6 +1342,14 @@ export default function App({ activeProfile, onSwitchProfile }: AppProps) {
                 importResult={importResult}
                 importError={importError}
                 onImport={handleImport}
+                syncing={syncing}
+                syncResult={syncResult}
+                syncError={syncError}
+                onSync={handleSync}
+                reconciling={reconciling}
+                reconcileResult={reconcileResult}
+                reconcileError={reconcileError}
+                onReconcile={handleReconcileLikedTracks}
                 downloadStatus={downloadStatus}
                 lastProgress={lastProgress}
                 finishedReason={finishedReason}
@@ -1238,6 +1363,15 @@ export default function App({ activeProfile, onSwitchProfile }: AppProps) {
                 onOpenMusicFolder={handleOpenMusicFolder}
                 onOpenErrorLog={handleOpenErrorLog}
                 onRetryFailed={handleRetryFailed}
+                backupStatus={backupStatus}
+                backupInProgress={backupInProgress}
+                backupActionError={backupActionError}
+                onCreateBackup={handleCreateBackup}
+                onChooseBackupDestination={handleChooseBackupDestination}
+                onOpenBackupFolder={handleOpenBackupFolder}
+                restoreInProgress={restoreInProgress}
+                restoreMessage={restoreMessage}
+                onRestoreBackup={handleRestoreBackup}
               />
             )}
           </>
