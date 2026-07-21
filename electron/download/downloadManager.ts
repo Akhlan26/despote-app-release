@@ -10,7 +10,7 @@ import { moveFile } from './atomicMove'
 import { SpotifyRateLimitedError } from '../spotify/api'
 import { getActiveProfile, isSwitchingProfile } from '../profiles/activeProfile'
 import { LEGACY_PROFILE_ID } from '../profiles/profileStore'
-import { classifyDownloadError } from './downloadErrors'
+import { classifyDownloadError, dropLyricsNoise, DownloadFailureError } from './downloadErrors'
 import { logError } from '../lib/errorLog'
 
 // Exportée : réutilisée telle quelle par playlistDownload.ts, pour que le
@@ -468,8 +468,20 @@ export async function downloadSingleTrack(
     onProgress({ trackId: track.trackId, title: track.title, artist: track.artistName, status: 'completed', remaining: 0 })
     return { success: true }
   } catch (err) {
-    const raw = err instanceof Error ? err.message : String(err)
-    const classified = classifyDownloadError(raw)
+    // DownloadFailureError (spotdlRunner) porte déjà code + message
+    // utilisateur + détail technique — pas de re-classification depuis un
+    // message potentiellement tronqué ; les autres erreurs gardent l'ancien
+    // chemin (classification par pattern sur le message).
+    const raw =
+      err instanceof DownloadFailureError
+        ? err.technicalDetails || err.userMessage
+        : err instanceof Error
+          ? err.message
+          : String(err)
+    const classified =
+      err instanceof DownloadFailureError
+        ? { code: err.code, message: err.userMessage }
+        : classifyDownloadError(raw)
     logError('handled', new Error(`[download:${classified.code}] ${track.artistName} — ${track.title} :: ${raw}`))
     onProgress({
       trackId: track.trackId,
@@ -668,8 +680,14 @@ async function downloadBatch(
     const result = results.get(track.spotifyId)
 
     if (!result) {
-      const raw = batchStderr.trim()
-        ? `spotDL n'a produit aucun fichier audio pour ce titre. Détail du lot : ${batchStderr.slice(-500)}`
+      // Bruit "paroles" écarté AVANT la troncature : sans ça, des timeouts
+      // Megalobiz en fin de stderr remplissaient les 500 derniers caractères
+      // et masquaient la vraie erreur audio (403 yt-dlp…) survenue plus haut —
+      // classifyDownloadError (markBatchTrackFailed) classait alors le titre
+      // sur la mauvaise cause.
+      const detail = dropLyricsNoise(batchStderr).trim()
+      const raw = detail
+        ? `spotDL n'a produit aucun fichier audio pour ce titre. Détail du lot : ${detail.slice(-500)}`
         : "spotDL n'a produit aucun fichier audio pour ce titre."
       markBatchTrackFailed(db, track, raw, onProgress, remaining)
       continue

@@ -9,3 +9,5 @@ vendor/
 *.sqlite3
 *.tsbuildinfo
 .claude/settings.local.json
+graphify-out/
+*.mp3

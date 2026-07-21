@@ -5,6 +5,15 @@ import path from 'node:path'
 import { app } from 'electron'
 import { fetchFullTrack, type FullSpotifyTrack } from '../spotify/api'
 import { getDb } from '../db/connection'
+import {
+  classifyDownloadError,
+  dropLyricsNoise,
+  DownloadFailureError,
+  nextRetryPass,
+  COOKIES_DB_BROKEN_RE,
+  type SpotdlRetryPass,
+} from './downloadErrors'
+import { logError } from '../lib/errorLog'
 
 // En dev, on continue d'utiliser le `python -m spotdl` du système (inchangé,
 // c'est ce que le développeur configure lui-même). Dans un export packagé, ça
@@ -223,9 +232,14 @@ async function spawnSpotdl(
   outputTemplate: string,
   withLyrics: boolean,
   threads?: number,
+  opts: { dontFilter?: boolean; youtubeOnly?: boolean; noCookies?: boolean } = {},
 ): Promise<{ stdout: string; stderr: string }> {
   const { command, baseArgs } = getSpotdlCommand()
-  const cookiesBrowser = getYoutubeCookiesBrowser()
+  // noCookies : le réglage navigateur peut lui-même CASSER tous les
+  // téléchargements (incident du 19/07/2026, cf. le commentaire de
+  // getYoutubeCookiesBrowser) — les passes de rattrapage le retirent au lieu
+  // de faire aveuglément confiance au réglage stocké.
+  const cookiesBrowser = opts.noCookies ? null : getYoutubeCookiesBrowser()
   const args = [
     ...baseArgs,
     'download', songFilePath,
@@ -239,10 +253,22 @@ async function spawnSpotdl(
     // connus) remonte "introuvable" alors qu'une vidéo existe bien sur
     // YouTube classique (repéré via error-log.json : "The Noface" trouvable
     // à la main sur YouTube, LookupError côté spotDL faute de ce fallback).
-    '--audio', 'youtube-music', 'youtube',
+    // youtubeOnly : retry ciblé quand yt-dlp s'est vu REFUSER le
+    // téléchargement du résultat YouTube Music pourtant bien matché (HTTP 403
+    // constaté sur "Slipknot - Duality", 61mWefnWQOLf90gepjOCb3) — youtube
+    // seul force un autre choix de vidéo que l'URL music.youtube.com bloquée.
+    '--audio', ...(opts.youtubeOnly ? ['youtube'] : ['youtube-music', 'youtube']),
     '--headless',
     '--log-level', 'ERROR',
     ...(threads ? ['--threads', String(threads)] : []),
+    // Dernier recours (cf. runSpotdl/runSpotdlBatch) : le filtre interne de
+    // spotDL (filter_results, comparaison stricte titre/durée/artiste) rejette
+    // parfois un résultat pourtant correct — ex. "The Algorithm - dynamic
+    // recompilation" (5imIIivQiyz0LzysOwOU2O) : 60 résultats trouvés, 0 après
+    // filtrage, alors que --dont-filter-results donne un score parfait
+    // (100.0). N'est jamais le premier essai (moins précis en général), donc
+    // conditionné par ce paramètre plutôt qu'activé par défaut.
+    ...(opts.dontFilter ? ['--dont-filter-results'] : []),
     // --yt-dlp-args transmet une chaîne d'arguments bruts à yt-dlp (spotDL la
     // découpe lui-même via shlex, cf. providers/audio/base.py de sa source) —
     // c'est la seule façon d'atteindre --cookies-from-browser, spotDL
@@ -345,7 +371,36 @@ const YOUTUBE_COOKIES_BROWSER_STATE_KEY = 'youtubeCookiesBrowser'
 // par l'app en général — seul le NOM du navigateur est lu ici ; les cookies
 // eux-mêmes sont lus directement par le process spotDL/yt-dlp depuis le
 // magasin chiffré du navigateur, au moment du téléchargement.
+//
+// ATTENTION (incident du 19/07/2026) : ce réglage peut produire L'INVERSE de
+// son intention — avec "opera" (Opera GX installé), --cookies-from-browser
+// faisait échouer CHAQUE téléchargement yt-dlp (AudioProviderError sur toutes
+// les URLs), reproduit en CLI avec l'exe bundlé et disparu sans le flag. Les
+// passes de rattrapage retirent donc les cookies dès qu'un échec provider
+// survient (opts.noCookies, cf. runSpotdl/runSpotdlBatch) plutôt que de faire
+// confiance aveuglément à la valeur stockée.
+//
+// Kill-switch de session : dès que yt-dlp signale une base de cookies
+// introuvable (COOKIES_DB_BROKEN_RE — un réglage qui ne PEUT PAS marcher,
+// pas un blocage passager), plus aucune passe de la session n'utilise les
+// cookies. Sans ça, chaque lot repayerait une première passe condamnée
+// d'avance. Journalisé une seule fois ; un redémarrage de l'app redonne sa
+// chance au réglage (si l'utilisateur l'a corrigé entre-temps).
+let cookiesBrokenThisSession = false
+
+function markCookiesBrokenSession(): void {
+  if (cookiesBrokenThisSession) return
+  cookiesBrokenThisSession = true
+  logError(
+    'handled',
+    new Error(
+      "[download:cookies] Le navigateur choisi dans Réglages ne peut pas fournir ses cookies YouTube (base introuvable — Opera GX n'est pas supporté par l'option « opera »). Cookies désactivés pour cette session, téléchargements retentés sans. Corrige ou désactive le réglage navigateur dans Réglages.",
+    ),
+  )
+}
+
 function getYoutubeCookiesBrowser(): string | null {
+  if (cookiesBrokenThisSession) return null
   const row = getDb().prepare('SELECT value FROM app_state WHERE key = ?').get(YOUTUBE_COOKIES_BROWSER_STATE_KEY) as
     | { value: string }
     | undefined
@@ -423,25 +478,77 @@ export async function runSpotdl(spotifyId: string, stagingDir: string): Promise<
   await fs.writeFile(songFilePath, JSON.stringify([song]))
 
   const outputTemplate = path.join(stagingDir, `{title}.{output-ext}`)
-  let { stdout, stderr } = await spawnSpotdl(songFilePath, outputTemplate, true)
-  let files = await fs.readdir(stagingDir)
-  let audioFile = files.find((f) => f.endsWith(`.${AUDIO_FORMAT}`))
 
-  // Un fournisseur de paroles en panne (401, connexion réinitialisée...) fait
-  // planter toute la commande spotDL avant même que l'audio soit écrit — les
-  // paroles sont un bonus, jamais une condition pour récupérer la musique. On
-  // retente donc immédiatement sans paroles plutôt que de compter ça comme un
-  // échec de téléchargement (qui viderait une tentative sur MAX_ATTEMPTS pour
-  // rien) : la piste sera simplement sans .lrc, à réessayer plus tard si besoin.
-  if (!audioFile) {
-    ;({ stdout, stderr } = await spawnSpotdl(songFilePath, outputTemplate, false))
+  // Retries pilotés par la CAUSE de l'échec précédent (classifyDownloadError —
+  // la même classification qui produit les messages utilisateur, une seule
+  // source de vérité) au lieu de l'ancienne échelle fixe qui traitait "aucun
+  // fichier audio produit" comme une panne unique :
+  // - introuvable (LookupError) → --dont-filter-results : le filtre interne de
+  //   spotDL rejette parfois un résultat pourtant correct (cf. spawnSpotdl) ;
+  //   retenter sans paroles n'y changerait rien ;
+  // - téléchargement refusé (403 yt-dlp APRÈS un matching réussi) → youtube
+  //   seul, pour forcer un autre choix de vidéo que le résultat YouTube Music
+  //   bloqué (cf. spawnSpotdl) ;
+  // - tout le reste (fournisseur de paroles en panne qui fait planter spotDL
+  //   avant même l'écriture de l'audio, cause inconnue) → sans paroles, comme
+  //   avant : les paroles sont un bonus, jamais une condition pour la musique.
+  // Pas de retry "cookies" dédié : le navigateur choisi dans Réglages est déjà
+  // appliqué à CHAQUE passe par spawnSpotdl quand l'utilisateur l'a activé.
+  // Le Set écarte une configuration déjà tentée (ex. toujours introuvable même
+  // sans filtre → inutile d'insister) : 3 passes maximum, comme avant.
+  const passTails: string[] = []
+  const tried = new Set<string>()
+  // Cookies évalués UNE fois par titre : la table de décision (nextRetryPass,
+  // vérifiée par downloadErrors.test.ts) rend leur retrait « collant » via le
+  // champ noCookies des passes — cf. l'incident du 19/07/2026 documenté sur
+  // getYoutubeCookiesBrowser. Snapshot avant la boucle : si le kill-switch se
+  // déclenche pendant ce titre, les clés de dédoublonnage des passes restent
+  // cohérentes.
+  const cookiesConfigured = getYoutubeCookiesBrowser() !== null
+  let pass: SpotdlRetryPass = { withLyrics: true }
+  let files: string[] = []
+  let audioFile: string | undefined
+
+  for (;;) {
+    tried.add(JSON.stringify(pass))
+    const { stdout, stderr } = await spawnSpotdl(songFilePath, outputTemplate, pass.withLyrics, undefined, pass)
     files = await fs.readdir(stagingDir)
     audioFile = files.find((f) => f.endsWith(`.${AUDIO_FORMAT}`))
+    if (audioFile) break
+
+    const output = stderr || stdout
+    // Base de cookies navigateur introuvable (Opera GX…) : kill-switch de
+    // session, et le résumé de CETTE passe est écarté — ses erreurs ne
+    // racontent que le réglage cassé (déjà journalisé une fois), pas le
+    // titre ; les passes suivantes, propres, donneront la vraie cause.
+    const cookiesPoisoned = COOKIES_DB_BROKEN_RE.test(output)
+    if (cookiesPoisoned) markCookiesBrokenSession()
+
+    // Résumé par passe (étiqueté) plutôt que le stderr de la seule dernière
+    // passe : la cause la plus parlante (ex. le 403 de la 1re passe) survit
+    // dans le message final même si la dernière passe échoue autrement, et
+    // classifyDownloadError côté appelant la retrouve par priorité. Bruit
+    // paroles écarté du résumé (dropLyricsNoise) — jamais la cause principale.
+    if (!cookiesPoisoned) {
+      const label = [
+        pass.dontFilter ? 'sans filtre' : pass.youtubeOnly ? 'youtube seul' : pass.withLyrics ? 'essai normal' : 'sans paroles',
+        pass.noCookies ? 'sans cookies' : '',
+      ].filter(Boolean).join(', ')
+      const tail = dropLyricsNoise(output).split('\n').filter(Boolean).slice(-3).join(' | ')
+      if (tail) passTails.push(`[${label}] ${tail}`)
+    }
+
+    if (tried.size >= 4) break
+    const next = nextRetryPass(classifyDownloadError(output).code, pass, cookiesConfigured)
+    if (tried.has(JSON.stringify(next))) break
+    pass = next
   }
 
   if (!audioFile) {
-    const tail = redactHomeDir((stderr || stdout).split('\n').filter(Boolean).slice(-5).join(' | '))
-    throw new Error(`spotDL n'a produit aucun fichier audio : ${tail || 'raison inconnue'}`)
+    // Classifie le résumé de TOUTES les passes, pas la seule dernière : le 403
+    // de la 1re passe prime (par priorité de pattern) sur le LookupError d'une
+    // passe de retry ultérieure — c'est la vraie cause pour l'utilisateur.
+    throw new DownloadFailureError(redactHomeDir(passTails.join(' || ')))
   }
 
   const lrcFile = files.find((f) => f.endsWith('.lrc'))
@@ -481,7 +588,7 @@ export async function runSpotdl(spotifyId: string, stagingDir: string): Promise<
 // pour un titre téléchargé seul.
 export interface SpotdlBatchResult {
   results: Map<string, SpotdlResult>
-  // stderr concaténé des deux passes, brut (non attribué à une piste
+  // stderr concaténé de toutes les passes, brut (non attribué à une piste
   // précise — spotDL traite tout le lot dans un seul process, ses logs de
   // plusieurs titres s'entremêlent). Sert à classifier "pourquoi" pour les
   // titres manquants (cf. classifyDownloadError, downloadManager.ts) : mieux
@@ -498,6 +605,11 @@ export async function runSpotdlBatch(
   await ensureFfmpegReady()
   await fs.mkdir(stagingDir, { recursive: true })
 
+  // Snapshot AVANT la 1re passe : si le kill-switch cookies se déclenche
+  // pendant ce lot, il faut quand même savoir que la 1re passe les a utilisés
+  // (condition du rattrapage sans cookies ci-dessous).
+  const cookiesUsedFirstPass = getYoutubeCookiesBrowser() !== null
+
   async function collectResults(ids: string[]): Promise<Map<string, SpotdlResult>> {
     const files = await fs.readdir(stagingDir)
     const results = new Map<string, SpotdlResult>()
@@ -513,7 +625,11 @@ export async function runSpotdlBatch(
     return results
   }
 
-  async function runPass(ids: string[], withLyrics: boolean): Promise<string> {
+  async function runPass(
+    ids: string[],
+    withLyrics: boolean,
+    opts?: { dontFilter?: boolean; youtubeOnly?: boolean; noCookies?: boolean },
+  ): Promise<string> {
     const songs = await Promise.all(ids.map((id) => buildSongFile(id)))
     const songFilePath = path.join(stagingDir, `batch-${withLyrics ? 'lyrics' : 'no-lyrics'}.spotdl`)
     await fs.writeFile(songFilePath, JSON.stringify(songs))
@@ -522,6 +638,7 @@ export async function runSpotdlBatch(
       path.join(stagingDir, '{track-id}.{output-ext}'),
       withLyrics,
       threads,
+      opts,
     )
     return stderr || stdout
   }
@@ -529,16 +646,71 @@ export async function runSpotdlBatch(
   let stderr = await runPass(spotifyIds, true)
   const results = await collectResults(spotifyIds)
 
-  // Même filet que runSpotdl (titre unique) ci-dessus : un fournisseur de
-  // paroles en panne fait planter la commande pour CE titre avant même que
-  // l'audio soit écrit — on ne retente sans paroles que les titres du lot
-  // encore manquants après la première passe (la plupart a déjà réussi),
-  // jamais tout le lot.
   const missingIds = spotifyIds.filter((id) => !results.has(id))
   if (missingIds.length > 0) {
-    stderr += await runPass(missingIds, false)
-    const retryResults = await collectResults(missingIds)
-    for (const [id, result] of retryResults) results.set(id, result)
+    const providerFailure = () => {
+      const { code } = classifyDownloadError(stderr)
+      return code === 'youtube-blocked' || code === 'youtube-download-failed'
+    }
+
+    // Rattrapage PRIORITAIRE — incident du 19/07/2026 : navigateur activé
+    // dans Réglages → l'option --cookies-from-browser faisait échouer CHAQUE
+    // téléchargement yt-dlp du lot (base de cookies Opera GX introuvable,
+    // reproduit à l'identique en CLI avec cookies, disparaît sans). Échec
+    // provider + cookies utilisés → même passe SANS cookies, et toutes les
+    // passes de rattrapage suivantes s'en passent aussi. Sans ce filet, un
+    // réglage censé aider tuait la queue entière.
+    let noCookies: true | undefined
+    if (cookiesUsedFirstPass && (COOKIES_DB_BROKEN_RE.test(stderr) || providerFailure())) {
+      noCookies = true
+      if (COOKIES_DB_BROKEN_RE.test(stderr)) {
+        markCookiesBrokenSession()
+        // Repart d'un stderr vide : les erreurs de la passe empoisonnée ne
+        // racontent que le réglage cassé (déjà journalisé une fois par le
+        // kill-switch) — les garder ferait classer chaque titre encore
+        // manquant sur cette pollution plutôt que sur sa vraie cause vue
+        // dans les passes propres.
+        stderr = ''
+      }
+      stderr += await runPass(missingIds, true, { noCookies })
+      const noCookiesResults = await collectResults(missingIds)
+      for (const [id, result] of noCookiesResults) results.set(id, result)
+    }
+
+    // Même filet que runSpotdl (titre unique) ci-dessus : un fournisseur de
+    // paroles en panne fait planter la commande pour CE titre avant même que
+    // l'audio soit écrit — on ne retente sans paroles que les titres du lot
+    // encore manquants (la plupart a déjà réussi), jamais tout le lot.
+    const lyricsCrashIds = missingIds.filter((id) => !results.has(id))
+    if (lyricsCrashIds.length > 0) {
+      stderr += await runPass(lyricsCrashIds, false, { noCookies })
+      const retryResults = await collectResults(lyricsCrashIds)
+      for (const [id, result] of retryResults) results.set(id, result)
+    }
+
+    // Même filet que runSpotdl (titre unique) : certains IDs restent absents
+    // non pas faute de résultat YouTube, mais parce que le filtre interne de
+    // spotDL les rejette à tort — dernier essai sans filtre, paroles
+    // restaurées (le filtrage est indépendant des paroles).
+    const stillMissingIds = lyricsCrashIds.filter((id) => !results.has(id))
+    if (stillMissingIds.length > 0) {
+      stderr += await runPass(stillMissingIds, true, { dontFilter: true, noCookies })
+      const secondRetryResults = await collectResults(stillMissingIds)
+      for (const [id, result] of secondRetryResults) results.set(id, result)
+    }
+
+    // Même retry ciblé que runSpotdl : si le stderr accumulé du lot montre un
+    // REFUS de téléchargement yt-dlp (403, "YT-DLP download error"… — le titre
+    // était matché, c'est la vidéo YouTube Music choisie qui est bloquée), une
+    // dernière passe en youtube seul force un autre choix de vidéo. Conditionné
+    // à cette classification pour ne pas payer une passe de plus quand les IDs
+    // manquants sont simplement introuvables.
+    const blockedIds = stillMissingIds.filter((id) => !results.has(id))
+    if (blockedIds.length > 0 && providerFailure()) {
+      stderr += await runPass(blockedIds, true, { youtubeOnly: true, noCookies })
+      const thirdRetryResults = await collectResults(blockedIds)
+      for (const [id, result] of thirdRetryResults) results.set(id, result)
+    }
   }
 
   return { results, stderr }

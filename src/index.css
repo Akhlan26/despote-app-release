@@ -402,12 +402,6 @@ a {
   flex-shrink: 0;
 }
 
-.playlist-view-cover-actions {
-  display: flex;
-  gap: 0.4em;
-  margin-top: 0.4em;
-}
-
 .playlist-view-actions {
   display: flex;
   align-items: center;
@@ -935,6 +929,17 @@ a {
   flex-direction: column;
   gap: 0.5em;
   padding: 1rem;
+  transition: transform 0.16s cubic-bezier(0.2, 0, 0, 1), box-shadow 0.16s cubic-bezier(0.2, 0, 0, 1),
+    border-color 0.16s ease;
+}
+
+/* Toute la tuile bouge au survol (comme .dedup-side) : affordance de
+   sélectionnable, pas seulement le bouton interne (neutralisé ci-dessous
+   pour ne pas doubler l'effet). */
+.playlist-card:hover {
+  border-color: var(--accent);
+  transform: translate(-3px, -3px);
+  box-shadow: var(--shadow-accent);
 }
 
 /* Zone cliquable (pochette + nom + statut) : un <button> "réinitialisé" à
@@ -1411,7 +1416,8 @@ a {
    "double-clic pour garder" ne doit pas dépendre de la souris pour être
    découverte. Bloc bordé façon tampon plutôt que texte discret. */
 .dedup-keep-hint {
-  display: inline-block;
+  display: block;
+  width: fit-content;
   margin-top: 0.6rem;
   padding: 0.15em 0.45em;
   border: var(--border-width) solid var(--border-dim);
@@ -1534,9 +1540,8 @@ a {
 }
 
 /* Nuancier d'accent (Réglages > Apparence) : chaque pastille est un bouton
-   carré plein de sa couleur — l'état sélectionné doit rester lisible SANS
-   dépendre de --accent (qui change justement de valeur ici), d'où un
-   contour marqué plutôt qu'un fond additionnel. */
+   carré plein de sa couleur — l'état sélectionné se lit via la coche à
+   l'intérieur (rendue dans SettingsView.tsx), pas un contour additionnel. */
 .settings-swatch {
   width: 2.2rem;
   height: 2.2rem;
@@ -1545,9 +1550,4 @@ a {
   align-items: center;
   justify-content: center;
   border: var(--border-width) solid var(--border);
-}
-
-.settings-swatch[aria-pressed='true'] {
-  outline: var(--border-width) solid var(--text);
-  outline-offset: 2px;
 }

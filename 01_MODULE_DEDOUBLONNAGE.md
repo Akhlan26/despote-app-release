@@ -1,6 +1,6 @@
 # Module 01 — Dédoublonnage fuzzy-match
 
-> **Statut : 🟢 implémentation terminée** (18/07/2026) — moteur, migration, fusion transactionnelle, IPC, UI de revue livrés et build/typecheck verts. **Reste les gates de clôture** : audits opti + sécu, rituel des 5 failles (§8 de `DESPOTE_PHASE1.md`), tests manuels §5. Ce doc cadre la cible ; si du code diverge, `CLAUDE.md` gagne sur l'état, ce doc gagne sur la cible, et l'écart est noté au Journal en bas.
+> **Statut : ✅ clôturé** (20/07/2026) — moteur, migration, fusion transactionnelle, IPC, UI de revue livrés, build/typecheck verts. Gates de clôture passées cette session : `/security-gate` (RAS), `/code-review-gate` (RAS), `/e2e-electron` (4/4, tests §5 #2/#3/#5/#8), rituel des 5 failles (§8 de `DESPOTE_PHASE1.md`, fait). Tests manuels §5 #1/#4/#6/#7 non ré-exécutés explicitement — clôturé sur décision explicite de l'utilisateur plutôt que bloqué en attente. Ce doc cadre la cible ; si du code diverge, `CLAUDE.md` gagne sur l'état, ce doc gagne sur la cible, et l'écart est noté au Journal en bas.
 > Principe non négociable (déjà posé dans `CLAUDE.md`/`DESPOTE_PHASE1.md`) : **jamais de fusion automatique, toujours validation manuelle.**
 
 ---
@@ -101,6 +101,13 @@ Idée : réutiliser le moteur de score pour réparer les pistes dont le fichier 
 → Déplacée au **backlog de l'index** (`00_PHASE2_INDEX.md` §E) pour planification propre.
 
 ## Journal des écarts
+
+**20/07/2026 — Clôture**
+
+- **Gates passées** : `/security-gate` ciblé (dedupEngine.ts, dedup.ts, tracks.ts::mergeTracks, canaux IPC `dedup:*`, DuplicatesView.tsx) → RAS, ids validés en entier (`assertId`), `fileAction` réduit à un enum sûr par défaut, aucun chemin accepté du renderer. `/code-review-gate` → RAS, self-check `dedupEngine.test.ts` toujours vert, `typecheck` vert. `/e2e-electron` (`tests/dedup.spec.ts`) → 4/4 (tests manuels §5 #2/#3/#5/#8 automatisés). Rituel des 5 failles fait (voir échanges de la session).
+- **Fix UI** : `.dedup-keep-hint` (index.css) chevauchait le bouton "Écouter" sur un titre déjà téléchargé (`display: inline-block` sans passage à la ligne). Passé en `display: block; width: fit-content` — retombe proprement sous le bouton, plus de collision visuelle.
+- **Retour d'usage réel, PAS un bug dédoublonnage** : un titre signalé comme "disparu" d'une playlist (Night Fever, M83 — *Raconte-moi une histoire*) a été vérifié en base (lecture seule) : correctement lié (position 42/48), aucun tombstone, aucun refus. Cause réelle : le fichier `.mp3` n'existe plus sur disque alors que `tracks.file_path` reste renseigné — un **fichier fantôme** (cf. §7 ci-dessous, extension déjà sortie du périmètre). Confirme que ce backlog reste pertinent.
+- **Extension proposée, envoyée au backlog** (pas construite) : regroupement des paires candidates par couple d'albums (cas des remasters où tout un album duplique l'original), avec pochette+détail des deux albums et 3 actions en lot (garder Album A / garder Album B / pas des doublons — garder les deux). Cf. `00_PHASE2_INDEX.md` §E.
 
 **18/07/2026 — session d'implémentation (moteur → UI)**
 

@@ -13,7 +13,7 @@ import {
 import { SpotifyRateLimitedError } from '../spotify/api'
 import { LIKED_SONGS_ID, getPlaylistCoverVersion } from '../library/playlists'
 import { isSwitchingProfile } from '../profiles/activeProfile'
-import { classifyDownloadError } from './downloadErrors'
+import { classifyDownloadError, DownloadFailureError } from './downloadErrors'
 import { logError } from '../lib/errorLog'
 
 // Réexporté : les autres modules (main.ts, library/tracks.ts) continuent de
@@ -215,6 +215,7 @@ export async function downloadPlaylist(
 ): Promise<{
   copied: number
   failed: number
+  newlyDownloaded: number
   stopReason: PlaylistStopReason
   retryAfterSeconds?: number
   message?: string
@@ -257,6 +258,7 @@ export async function downloadPlaylist(
     return {
       copied: 0,
       failed: 0,
+      newlyDownloaded: 0,
       stopReason: 'error',
       message: err instanceof Error ? err.message : String(err),
     }
@@ -271,6 +273,7 @@ async function runPlaylistDownload(
 ): Promise<{
   copied: number
   failed: number
+  newlyDownloaded: number
   stopReason: PlaylistStopReason
   retryAfterSeconds?: number
   message?: string
@@ -282,6 +285,7 @@ async function runPlaylistDownload(
 
     let copied = 0
     let failed = 0
+    let newlyDownloaded = 0
     let cursor = 0
     // Propriété d'objet plutôt que `let` capturé : TS ne "sur-rétrécit" pas
     // le type d'une propriété d'objet à travers les frontières de closures
@@ -322,9 +326,19 @@ async function runPlaylistDownload(
           return { ok: true }
         } catch (err) {
           if (err instanceof SpotifyRateLimitedError) throw err
-          const raw = err instanceof Error ? err.message : String(err)
+          // Même consommation directe de DownloadFailureError que
+          // downloadManager.ts : code et message déjà classifiés à la source.
+          const raw =
+            err instanceof DownloadFailureError
+              ? err.technicalDetails || err.userMessage
+              : err instanceof Error
+                ? err.message
+                : String(err)
           if (attempt === MAX_ATTEMPTS - 1) {
-            const classified = classifyDownloadError(raw)
+            const classified =
+              err instanceof DownloadFailureError
+                ? { code: err.code, message: err.userMessage }
+                : classifyDownloadError(raw)
             logError(
               'handled',
               new Error(`[download:${classified.code}] ${track.artistName} — ${track.title} :: ${raw}`),
@@ -343,8 +357,17 @@ async function runPlaylistDownload(
         const track = tracks[cursor++]
         if (!track) return
         const remaining = tracks.length - cursor
+        // Déjà en bibliothèque avant cet essai : attemptTrack ne va faire
+        // qu'un relink (dossier playlist tenu à jour), pas un vrai
+        // téléchargement — pas la peine de le montrer à l'utilisateur comme
+        // s'il se passait quelque chose de neuf (cf. retour d'usage réel :
+        // sur une playlist déjà complète, ça faisait défiler un ✓ par titre
+        // en une fraction de seconde, illisible).
+        const alreadyHad = track.filePath !== null
 
-        onProgress({ title: track.title, artist: track.artistName, status: 'downloading', remaining })
+        if (!alreadyHad) {
+          onProgress({ title: track.title, artist: track.artistName, status: 'downloading', remaining })
+        }
 
         let result: { ok: boolean; error?: string }
         try {
@@ -359,7 +382,12 @@ async function runPlaylistDownload(
 
         if (result.ok) {
           copied++
-          onProgress({ title: track.title, artist: track.artistName, status: 'copied', remaining })
+          if (alreadyHad) {
+            // Relink silencieux : compté, mais pas flashé (cf. commentaire ci-dessus).
+          } else {
+            newlyDownloaded++
+            onProgress({ title: track.title, artist: track.artistName, status: 'copied', remaining })
+          }
         } else {
           failed++
           lastFailures.get(playlistId)?.push({
@@ -385,7 +413,7 @@ async function runPlaylistDownload(
       : stopRequests.has(playlistId)
         ? 'stopped'
         : 'done'
-    return { copied, failed, stopReason, retryAfterSeconds: state.rateLimitedBy?.retryAfterSeconds }
+    return { copied, failed, newlyDownloaded, stopReason, retryAfterSeconds: state.rateLimitedBy?.retryAfterSeconds }
   } finally {
     activeDownloads.delete(playlistId)
     stopRequests.delete(playlistId)

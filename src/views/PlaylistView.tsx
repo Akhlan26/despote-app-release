@@ -8,7 +8,7 @@ import type { LibraryTrack, PlaylistInfo, PlaylistOption } from '../lib/types'
 interface PlaylistProgressInfo {
   title: string
   artist: string
-  status: 'copied' | 'failed'
+  status: 'copied' | 'failed' | 'up-to-date'
   error?: string
   remaining: number
 }
@@ -156,27 +156,25 @@ export default function PlaylistView({
             <h2 style={{ display: 'flex', alignItems: 'center', gap: '0.4em' }}>
               {playlistInfo.name}
               {canManage && (
-                <button onClick={onStartRename} title="Renommer">
-                  <Pencil size={14} />
-                </button>
+                <>
+                  <button onClick={onStartRename} title="Renommer">
+                    <Pencil size={14} />
+                  </button>
+                  <button onClick={onChangeCover} title="Changer la pochette">
+                    <ImagePlus size={14} />
+                  </button>
+                  {playlistInfo.coverVersion !== null && (
+                    <button onClick={onRemoveCover} title="Retirer la pochette">
+                      <ImageOff size={14} />
+                    </button>
+                  )}
+                </>
               )}
             </h2>
           )}
           <p className="small-text">
             {tracks.length} titre{tracks.length > 1 ? 's' : ''}
           </p>
-          {canManage && (
-            <div className="playlist-view-cover-actions">
-              <button onClick={onChangeCover}>
-                <ImagePlus size={14} /> Changer la pochette
-              </button>
-              {playlistInfo.coverVersion !== null && (
-                <button onClick={onRemoveCover}>
-                  <ImageOff size={14} /> Retirer la pochette
-                </button>
-              )}
-            </div>
-          )}
         </div>
 
         <div className="playlist-view-actions">
@@ -214,7 +212,11 @@ export default function PlaylistView({
 
       {progress && (
         <p className="small-text" style={{ display: 'flex', alignItems: 'center', gap: '0.4em' }}>
-          {progress.status === 'copied' ? (
+          {progress.status === 'up-to-date' ? (
+            <>
+              <CheckCircle2 size={14} /> Dossier playlist à jour
+            </>
+          ) : progress.status === 'copied' ? (
             <>
               <CheckCircle2 size={14} /> {progress.artist} — {progress.title}
             </>

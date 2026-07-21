@@ -129,6 +129,11 @@ function TrackTable({
               data-index={virtualItem.index}
               ref={virtualizer.measureElement}
               className={t.id === currentTrackId ? 'active' : undefined}
+              // Double-clic = lecture directe (comme le bouton Lire) : rien à
+              // télécharger, pas de destination différente, pas besoin de
+              // stopPropagation sur les boutons enfants (Lire fait déjà la
+              // même action, "..." rouvrir/refermer le menu en prime au pire).
+              onDoubleClick={() => t.downloaded && onPlay(t.id)}
             >
               <td style={{ width: 44, paddingRight: 0 }}>
                 <TrackCover trackId={t.id} downloaded={t.downloaded} />
