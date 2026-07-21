@@ -10,6 +10,7 @@ import QueuePanel from './components/QueuePanel'
 import PlaylistsGrid from './components/PlaylistsGrid'
 import DuplicatesView from './components/DuplicatesView'
 import SettingsView from './views/SettingsView'
+import SourcesSection from './components/SourcesSection'
 import PlaylistView from './views/PlaylistView'
 import { usePlayback, type ResumeState } from './hooks/usePlayback'
 import { useTheme } from './hooks/useTheme'
@@ -1287,13 +1288,13 @@ export default function App({ activeProfile, onSwitchProfile }: AppProps) {
             )}
 
             {viewMode === 'library' && showGetStartedCta && (
-              <div className="card empty-library-card">
-                <h2>Bienvenue dans Déspote Hi-Fi</h2>
-                <p>
-                  Connectez Spotify pour importer votre bibliothèque, ou ajoutez vos propres fichiers (dossier, NAS,
-                  SFTP).
-                </p>
-                <div className="settings-row">
+              <>
+                <div className="card empty-library-card">
+                  <h2>Bienvenue dans Déspote Hi-Fi</h2>
+                  <p>
+                    Connectez Spotify pour importer votre bibliothèque, ou ajoutez vos propres fichiers (dossier,
+                    NAS, SFTP) ci-dessous.
+                  </p>
                   <button className="btn-primary" onClick={handleLogin} disabled={loggingIn}>
                     {loggingIn ? (
                       <>
@@ -1303,10 +1304,25 @@ export default function App({ activeProfile, onSwitchProfile }: AppProps) {
                       'Se connecter à Spotify'
                     )}
                   </button>
-                  <button onClick={() => goToView('settings')}>Ajouter une source</button>
+                  {authError && <p className="error-text">Erreur : {authError}</p>}
                 </div>
-                {authError && <p className="error-text">Erreur : {authError}</p>}
-              </div>
+                {/* Même composant que Réglages → Sources (§08, SettingsView.tsx) —
+                    réutilisé tel quel plutôt que dupliqué, pour que quelqu'un qui
+                    choisit "sans Spotify" ajoute sa première source sans quitter
+                    cette page (cf. showGetStartedCta ci-dessus). */}
+                <SourcesSection
+                  sources={sources}
+                  onChooseFolder={window.despote.chooseSourceFolder}
+                  onTestSftp={window.despote.testSftpSource}
+                  onCreate={handleCreateSource}
+                  onDelete={handleDeleteSource}
+                  onScan={handleScanSource}
+                  scanningSourceId={scanningSourceId}
+                  scanProgress={sourceScanProgress}
+                  scanResult={sourceScanResult}
+                  scanError={sourceScanError}
+                />
+              </>
             )}
 
             {viewMode === 'library' && !showEmptyLibraryCta && !showGetStartedCta && (

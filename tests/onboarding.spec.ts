@@ -102,17 +102,25 @@ test.describe.serial('Assistant premier lancement — choix "sans Spotify"', () 
     await closeApp(ctx)
   })
 
-  test('choisir "sans Spotify" atteint directement la bibliothèque, avec un renvoi vers Sources', async () => {
+  test('choisir "sans Spotify" atteint directement la bibliothèque, avec le formulaire de source sur place (pas de redirection)', async () => {
     const { page } = ctx
     await expect(page.getByRole('heading', { name: 'Bienvenue dans Déspote Hi-Fi' })).toBeVisible()
     await page.getByRole('button', { name: 'Utiliser mes fichiers, sans Spotify' }).click()
 
     // Bibliothèque vide, pas le wizard : aucun blocage sur la connexion Spotify
     // (le dialog modal du wizard, role="dialog", a disparu du DOM).
-    await expect(page.getByRole('button', { name: 'Ajouter une source' })).toBeVisible()
     await expect(page.getByRole('dialog', { name: 'Assistant de connexion Spotify' })).toHaveCount(0)
 
-    await page.getByRole('button', { name: 'Ajouter une source' }).click()
+    // Formulaire d'ajout de source (SourcesSection, même composant que
+    // Réglages → Sources) directement sur cette page — jamais de redirection
+    // vers Réglages pour ajouter sa première source.
+    await expect(page.getByText('Ajouter une source', { exact: true })).toBeVisible()
+    await expect(page.getByPlaceholder('Nom de la source')).toBeVisible()
+  })
+
+  test('Réglages → Sources reste inchangé et fonctionnel (affiche le rappel "source externe")', async () => {
+    const { page } = ctx
+    await page.getByTitle('Réglages').click()
     await expect(page.getByRole('heading', { name: 'Sources' })).toBeVisible()
     await expect(page.getByText('vous utilisez une source externe', { exact: false })).toBeVisible()
   })
