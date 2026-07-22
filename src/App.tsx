@@ -1190,21 +1190,6 @@ export default function App({ activeProfile, onSwitchProfile }: AppProps) {
     return null
   }
 
-  if (wizardOpen) {
-    return (
-      <OnboardingWizard
-        onComplete={(source) => {
-          setWizardOpen(false)
-          setOnboardingSource(source)
-          // Seul le chemin Spotify vient de réussir un vrai authLogin() —
-          // le choix "sans Spotify" ne doit jamais se faire passer pour connecté.
-          setConnected(source === 'spotify')
-        }}
-        onCancel={wizardCancelable ? () => setWizardOpen(false) : undefined}
-      />
-    )
-  }
-
   const showEmptyLibraryCta = libraryLoaded && connected && libraryTracks.length === 0 && librarySearch === ''
   // Même état vide, mais pas connecté — quelle qu'en soit la raison (choix
   // "sans Spotify" à l'onboarding, profil configuré mais pas encore connecté,
@@ -1215,8 +1200,34 @@ export default function App({ activeProfile, onSwitchProfile }: AppProps) {
   const showGetStartedCta =
     libraryLoaded && !connected && libraryTracks.length === 0 && librarySearch === ''
 
+  // <OnboardingWizard> et l'app-shell sont mutuellement exclusifs à l'écran
+  // (l'un des deux seulement est visible, cf. .onboarding-overlay en
+  // position:fixed/inset:0/opaque dans index.css qui couvre tout), mais
+  // JAMAIS démontés l'un sans l'autre au même niveau que <audio> ci-dessous :
+  // l'élément <audio> reste un frère toujours monté des deux, pas un enfant
+  // de app-shell. Avant ce fix, ouvrir "Modifier ma clé Spotify" (Réglages)
+  // remplaçait tout l'arbre par le wizard, démontant <audio> — la lecture en
+  // cours s'arrêtait net sans passer par pause() (donc isPlaying restait
+  // bloqué à true), et à la fermeture du wizard un <audio> tout neuf sans
+  // src remontait : le curseur de la barre de lecture bougeait toujours
+  // (état React préservé) mais Play ne relançait plus rien, parce que
+  // l'effet qui pose audio.src ne se redéclenche que sur un changement de
+  // currentTrack.id (cf. usePlayback.ts), jamais sur un simple remount.
   return (
-    <div className={`app-shell${sidebarCollapsed ? ' sidebar-collapsed' : ''}`}>
+    <>
+      {wizardOpen ? (
+        <OnboardingWizard
+          onComplete={(source) => {
+            setWizardOpen(false)
+            setOnboardingSource(source)
+            // Seul le chemin Spotify vient de réussir un vrai authLogin() —
+            // le choix "sans Spotify" ne doit jamais se faire passer pour connecté.
+            setConnected(source === 'spotify')
+          }}
+          onCancel={wizardCancelable ? () => setWizardOpen(false) : undefined}
+        />
+      ) : (
+        <div className={`app-shell${sidebarCollapsed ? ' sidebar-collapsed' : ''}`}>
       {postImportChoiceOpen && (
         <div className="onboarding-overlay">
           <div className="onboarding-card card">
@@ -1553,6 +1564,8 @@ export default function App({ activeProfile, onSwitchProfile }: AppProps) {
           </div>
         )}
       </div>
+        </div>
+      )}
 
       <audio
         ref={playback.audioRef}
@@ -1562,6 +1575,6 @@ export default function App({ activeProfile, onSwitchProfile }: AppProps) {
         onPlay={playback.handlePlay}
         onPause={playback.handlePause}
       />
-    </div>
+    </>
   )
 }
