@@ -11,3 +11,7 @@ vendor/
 .claude/settings.local.json
 graphify-out/
 *.mp3
+.opencode/
+opencode.json
+test-results/
+playwright-report/
