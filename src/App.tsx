@@ -207,6 +207,29 @@ export default function App({ activeProfile, onSwitchProfile }: AppProps) {
   const [currentTrackId, setCurrentTrackId] = useState<number | null>(null)
   const [queue, setQueue] = useState<LibraryTrack[]>([])
   const [queueOpen, setQueueOpen] = useState(false)
+  const queueBtnRef = useRef<HTMLButtonElement>(null)
+  const queuePopoverRef = useRef<HTMLDivElement>(null)
+
+  // Ferme le popover file d'attente au clic en dehors (bouton + panneau),
+  // même pattern que TrackMenu.tsx.
+  useEffect(() => {
+    if (!queueOpen) return
+    function handleClickOutside(e: MouseEvent) {
+      const target = e.target as Node
+      if (queueBtnRef.current?.contains(target)) return
+      if (queuePopoverRef.current?.contains(target)) return
+      setQueueOpen(false)
+    }
+    function handleKeyDown(e: KeyboardEvent) {
+      if (e.key === 'Escape') setQueueOpen(false)
+    }
+    document.addEventListener('mousedown', handleClickOutside)
+    document.addEventListener('keydown', handleKeyDown)
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside)
+      document.removeEventListener('keydown', handleKeyDown)
+    }
+  }, [queueOpen])
   const [librarySearch, setLibrarySearch] = useState('')
   const [librarySortBy, setLibrarySortBy] = useState<'added_at' | 'title' | 'artist' | 'album'>('added_at')
   const [librarySortDir, setLibrarySortDir] = useState<'asc' | 'desc'>('desc')
@@ -1543,25 +1566,32 @@ export default function App({ activeProfile, onSwitchProfile }: AppProps) {
             onExpand={() => withViewTransition(() => setNowPlayingExpanded((v) => !v))}
           />
         </div>
-        <button onClick={() => setQueueOpen((v) => !v)} title="File d'attente">
-          <ListMusic size={16} /> {queue.length > 0 ? queue.length : ''}
-        </button>
-        {queueOpen && (
-          <div className="queue-popover">
-            <QueuePanel
-              currentTrack={currentTrack}
-              cover={playback.cover}
-              contextLabel={upNextContextLabel}
-              queue={queue}
-              upNext={upNext}
-              onClear={clearQueue}
-              onMove={moveInQueue}
-              onReorder={reorderQueue}
-              onRemove={removeFromQueue}
-              onReorderUpcoming={reorderUpcoming}
-              onRemoveUpcoming={removeFromContext}
-            />
-          </div>
+        {/* Masqués en vue "En cours de lecture" : son onglet "File" (cf.
+            NowPlayingView) affiche déjà le même QueuePanel — éviter le doublon
+            plutôt que de synchroniser deux instances. */}
+        {!nowPlayingExpanded && (
+          <>
+            <button ref={queueBtnRef} onClick={() => setQueueOpen((v) => !v)} title="File d'attente">
+              <ListMusic size={16} /> {queue.length > 0 ? queue.length : ''}
+            </button>
+            {queueOpen && (
+              <div ref={queuePopoverRef} className="queue-popover">
+                <QueuePanel
+                  currentTrack={currentTrack}
+                  cover={playback.cover}
+                  contextLabel={upNextContextLabel}
+                  queue={queue}
+                  upNext={upNext}
+                  onClear={clearQueue}
+                  onMove={moveInQueue}
+                  onReorder={reorderQueue}
+                  onRemove={removeFromQueue}
+                  onReorderUpcoming={reorderUpcoming}
+                  onRemoveUpcoming={removeFromContext}
+                />
+              </div>
+            )}
+          </>
         )}
       </div>
         </div>

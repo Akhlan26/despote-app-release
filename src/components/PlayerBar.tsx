@@ -1,4 +1,4 @@
-import { useState, type CSSProperties } from 'react'
+import { useEffect, useRef, useState, type CSSProperties } from 'react'
 import {
   Maximize2,
   Mic2,
@@ -14,6 +14,7 @@ import {
 } from 'lucide-react'
 import { formatDuration } from '../lib/format'
 import type { usePlayback } from '../hooks/usePlayback'
+import LyricsPanel from './LyricsPanel'
 
 interface PlayableTrack {
   id: number
@@ -62,8 +63,31 @@ export default function PlayerBar({
   onExpand,
 }: PlayerBarProps) {
   const [showLyrics, setShowLyrics] = useState(false)
+  const lyricsBtnRef = useRef<HTMLButtonElement>(null)
+  const lyricsPopoverRef = useRef<HTMLDivElement>(null)
   const { isPlaying, currentTime, duration, volume, cover, lyrics, activeLyric, togglePlay, seek, setVolume } =
     playback
+
+  // Ferme le popover paroles au clic en dehors (bouton + panneau), même
+  // pattern que TrackMenu.tsx / le popover file d'attente dans App.tsx.
+  useEffect(() => {
+    if (!showLyrics) return
+    function handleClickOutside(e: MouseEvent) {
+      const target = e.target as Node
+      if (lyricsBtnRef.current?.contains(target)) return
+      if (lyricsPopoverRef.current?.contains(target)) return
+      setShowLyrics(false)
+    }
+    function handleKeyDown(e: KeyboardEvent) {
+      if (e.key === 'Escape') setShowLyrics(false)
+    }
+    document.addEventListener('mousedown', handleClickOutside)
+    document.addEventListener('keydown', handleKeyDown)
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside)
+      document.removeEventListener('keydown', handleKeyDown)
+    }
+  }, [showLyrics])
 
   // Remplit la piste du curseur jusqu'à la position actuelle (cf.
   // input[type=range] dans index.css) : une propriété CSS custom plutôt
@@ -127,43 +151,53 @@ export default function PlayerBar({
       </button>
 
       <div style={{ flex: 1, minWidth: 0 }}>
-        <div className="player-bar-transport">
-          <button
-            className="player-bar-icon-btn"
-            onClick={onToggleShuffle}
-            title="Lecture aléatoire"
-            aria-pressed={shuffle}
-          >
-            <Shuffle size={16} />
-          </button>
-          <button className="player-bar-icon-btn" onClick={onPrevious} disabled={!hasPrevious} title="Précédent">
-            <SkipBack size={16} />
-          </button>
-          <button
-            onClick={togglePlay}
-            disabled={!currentTrack?.filePath}
-            title="Lecture/Pause"
-            className="btn-primary player-bar-play-btn"
-          >
-            {isPlaying ? <Pause size={18} /> : <Play size={18} />}
-          </button>
-          <button className="player-bar-icon-btn" onClick={onNext} disabled={!hasNext} title="Suivant">
-            <SkipForward size={16} />
-          </button>
-        </div>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.5em' }}>
-          <span className="small-text">{formatDuration(currentTime)}</span>
-          <input
-            type="range"
-            aria-label="Progression de la lecture"
-            min={0}
-            max={duration || 0}
-            value={currentTime}
-            onChange={(e) => seek(Number(e.target.value))}
-            style={seekStyle}
-          />
-          <span className="small-text">{formatDuration(duration)}</span>
-        </div>
+        {expanded ? (
+          // ponytail: NowPlayingView porte déjà transport + seek bar (évite le
+          // doublon vu ici) — repère pour un futur module "suggestions" :
+          // morceaux/playlists à ajouter à la file, affichés dans cet espace
+          // tant que la vue "En cours de lecture" est ouverte.
+          <div />
+        ) : (
+          <>
+            <div className="player-bar-transport">
+              <button
+                className="player-bar-icon-btn"
+                onClick={onToggleShuffle}
+                title="Lecture aléatoire"
+                aria-pressed={shuffle}
+              >
+                <Shuffle size={16} />
+              </button>
+              <button className="player-bar-icon-btn" onClick={onPrevious} disabled={!hasPrevious} title="Précédent">
+                <SkipBack size={16} />
+              </button>
+              <button
+                onClick={togglePlay}
+                disabled={!currentTrack?.filePath}
+                title="Lecture/Pause"
+                className="btn-primary player-bar-play-btn"
+              >
+                {isPlaying ? <Pause size={18} /> : <Play size={18} />}
+              </button>
+              <button className="player-bar-icon-btn" onClick={onNext} disabled={!hasNext} title="Suivant">
+                <SkipForward size={16} />
+              </button>
+            </div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5em' }}>
+              <span className="small-text">{formatDuration(currentTime)}</span>
+              <input
+                type="range"
+                aria-label="Progression de la lecture"
+                min={0}
+                max={duration || 0}
+                value={currentTime}
+                onChange={(e) => seek(Number(e.target.value))}
+                style={seekStyle}
+              />
+              <span className="small-text">{formatDuration(duration)}</span>
+            </div>
+          </>
+        )}
       </div>
 
       <div style={{ display: 'flex', alignItems: 'center', gap: '0.6em', width: 180, flexShrink: 0, justifyContent: 'flex-end' }}>
@@ -172,6 +206,7 @@ export default function PlayerBar({
             mini pop-up. */}
         {!expanded && (
           <button
+            ref={lyricsBtnRef}
             className="player-bar-icon-btn"
             onClick={() => setShowLyrics((v) => !v)}
             disabled={lyrics.length === 0}
@@ -195,33 +230,8 @@ export default function PlayerBar({
       </div>
 
       {!expanded && showLyrics && lyrics.length > 0 && (
-        <div
-          className="card"
-          style={{
-            position: 'absolute',
-            bottom: '100%',
-            right: 0,
-            marginBottom: '0.5em',
-            width: 320,
-            maxHeight: '16em',
-            overflowY: 'auto',
-          }}
-        >
-          {lyrics.map((line, i) => (
-            <p
-              key={i}
-              style={{
-                margin: '0.2em 0',
-                fontSize: '0.85rem',
-                color: i === activeLyric ? 'var(--text)' : 'var(--text-secondary)',
-                fontWeight: i === activeLyric ? 700 : 400,
-                borderLeft: `var(--border-width) solid ${i === activeLyric ? 'var(--accent)' : 'transparent'}`,
-                paddingLeft: '0.5em',
-              }}
-            >
-              {line.text || '♪'}
-            </p>
-          ))}
+        <div ref={lyricsPopoverRef} className="card lyrics-popover">
+          <LyricsPanel lyrics={lyrics} activeLyric={activeLyric} onSeek={seek} />
         </div>
       )}
     </div>

@@ -1059,11 +1059,55 @@ a {
   position: absolute;
   bottom: 100%;
   right: 1rem;
-  margin-bottom: 0.5em;
+  /* .queue-popover s'ancre sur .player-bar (App.tsx), .lyrics-popover
+     s'ancre sur la racine interne de PlayerBar.tsx — décalée vers le bas
+     du padding-top de .player-bar (0.7rem) puisqu'elle est imbriquée à
+     l'intérieur de ce padding. Sans compensation, les deux popovers
+     n'affleurent pas à la même hauteur ; on retranche donc ce même 0.7rem
+     ici pour que les deux bas de panneau tombent au même niveau. */
+  margin-bottom: calc(0.5em - 0.7rem);
   max-width: min(360px, calc(100vw - 2rem));
-  max-height: min(70vh, 36rem);
-  overflow: auto;
   z-index: 20;
+}
+
+/* Le contour (.card, posé sur .queue-panel par QueuePanel.tsx) doit envelopper
+   exactement la boîte visible/rognée — donc la taille fixe et le rognage
+   vivent ICI, sur le même élément que la bordure, pas sur .queue-popover
+   (qui n'a pas de bordure : sans ça, .queue-panel grandit avec tout le
+   contenu et sa bordure basse finit hors du cadre rogné par le parent,
+   invisible — 3 côtés seulement au lieu de 4, cf. .lyrics-popover qui n'a
+   pas ce problème car bordure + rognage sont déjà sur le même élément).
+   Scopé à .queue-popover pour ne pas toucher l'onglet "File" de
+   NowPlayingView, où QueuePanel est réutilisé sans ce plafond. */
+.queue-popover .queue-panel {
+  max-height: 28rem;
+  overflow: hidden;
+  /* .card pose margin-bottom:1rem (pensé pour un card "posé" en flux normal,
+     cf. l'onglet File de NowPlayingView) — dans le popover, ce même
+     margin-bottom pousse le wrapper .queue-popover 1rem plus bas sans que
+     rien ne le remplisse, ce qui décale le bas visible du panneau vers le
+     haut par rapport à .lyrics-popover (contour direct, sans marge parasite). */
+  margin-bottom: 0;
+}
+
+/* Même contour brutaliste que .queue-popover ci-dessus (position/marge/
+   z-index identiques, bordure+ombre via .card) — seule différence : les
+   paroles défilent (voir .lyrics-panel), la file d'attente non. */
+.lyrics-popover {
+  position: absolute;
+  bottom: 100%;
+  right: 0;
+  margin-bottom: 0.5em;
+  width: min(320px, calc(100vw - 2rem));
+  max-height: 16em;
+  overflow-y: auto;
+  z-index: 20;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.lyrics-popover::-webkit-scrollbar {
+  display: none;
 }
 
 .queue-panel {
@@ -1208,11 +1252,35 @@ a {
 }
 
 /* Paroles synchronisées en grand (vue "En cours de lecture") — cf.
-   LyricsPanel.tsx. */
+   LyricsPanel.tsx. Même composant réutilisé dans .lyrics-popover (mini
+   pop-up de la barre de lecture, cf. PlayerBar.tsx) : le défilement suit
+   automatiquement la ligne active (scrollIntoView dans LyricsPanel.tsx) —
+   la barre est masquée ici pour ne pas doubler ce signal, mais le scroll
+   manuel (molette/glisser) reste natif, juste sans piste visible. */
 .lyrics-panel {
   height: 100%;
   overflow-y: auto;
   padding: 0.5em 0.25em;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.lyrics-panel::-webkit-scrollbar {
+  display: none;
+}
+
+/* Conteneur des deux onglets (Paroles/File) de la vue "En cours de lecture"
+   (cf. NowPlayingView.tsx) — c'est lui qui scrolle réellement pour l'onglet
+   File (QueuePanel n'a pas son propre overflow). Barre masquée pour la même
+   raison que .lyrics-panel ci-dessus, scroll natif conservé. */
+.now-playing-tab-panel {
+  overflow-y: auto;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.now-playing-tab-panel::-webkit-scrollbar {
+  display: none;
 }
 
 .lyrics-line {

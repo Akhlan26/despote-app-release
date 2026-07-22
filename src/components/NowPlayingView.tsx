@@ -145,7 +145,7 @@ export default function NowPlayingView({
           </button>
         </div>
 
-        <div style={{ flex: 1, overflowY: 'auto' }}>
+        <div className="now-playing-tab-panel" style={{ flex: 1 }}>
           {rightTab === 'lyrics' ? (
             <LyricsPanel lyrics={lyrics} activeLyric={activeLyric} onSeek={seek} />
           ) : (
