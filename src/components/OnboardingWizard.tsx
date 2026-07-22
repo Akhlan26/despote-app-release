@@ -208,7 +208,11 @@ export default function OnboardingWizard({ onComplete, onCancel }: OnboardingWiz
               Une fois votre app créée et enregistrée, ouvrez ses paramètres (Settings). Le
               « Client ID » s'affiche en haut de la page. Copiez-le et collez-le ici.
             </p>
+            <label htmlFor="onboarding-client-id" className="field-label">
+              Client ID
+            </label>
             <input
+              id="onboarding-client-id"
               type="text"
               value={clientIdInput}
               onChange={(e) => handleClientIdChange(e.target.value)}

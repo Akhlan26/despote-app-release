@@ -197,6 +197,7 @@ export default function SourcesSection({
         <input
           type="text"
           placeholder="Nom de la source"
+          aria-label="Nom de la source"
           value={label}
           onChange={(e) => setLabel(e.target.value)}
           style={{ marginTop: '0.5em' }}
@@ -213,6 +214,7 @@ export default function SourcesSection({
               <input
                 type="text"
                 placeholder="Hôte"
+                aria-label="Hôte"
                 value={host}
                 onChange={(e) => {
                   setHost(e.target.value)
@@ -222,6 +224,7 @@ export default function SourcesSection({
               <input
                 type="text"
                 placeholder="Port"
+                aria-label="Port"
                 value={port}
                 onChange={(e) => {
                   setPort(e.target.value)
@@ -234,6 +237,7 @@ export default function SourcesSection({
               <input
                 type="text"
                 placeholder="Utilisateur"
+                aria-label="Utilisateur"
                 value={username}
                 onChange={(e) => {
                   setUsername(e.target.value)
@@ -243,6 +247,7 @@ export default function SourcesSection({
               <input
                 type="password"
                 placeholder="Mot de passe"
+                aria-label="Mot de passe"
                 value={password}
                 onChange={(e) => {
                   setPassword(e.target.value)
@@ -253,6 +258,7 @@ export default function SourcesSection({
             <input
               type="text"
               placeholder="Dossier distant (ex. /music)"
+              aria-label="Dossier distant"
               value={remotePath}
               onChange={(e) => {
                 setRemotePath(e.target.value)

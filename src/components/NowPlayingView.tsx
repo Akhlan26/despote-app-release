@@ -91,6 +91,7 @@ export default function NowPlayingView({
             <span className="small-text">{formatDuration(currentTime)}</span>
             <input
               type="range"
+              aria-label="Progression de la lecture"
               min={0}
               max={duration || 0}
               value={currentTime}
