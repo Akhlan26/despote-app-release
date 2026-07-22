@@ -1,8 +1,8 @@
 import fs from 'node:fs/promises'
 import path from 'node:path'
-import { getDb } from './db/connection'
-import { getMusicRoot } from './download/downloadManager'
-import { sanitizeFilename } from './download/sanitize'
+import { getDb } from '../electron/db/connection'
+import { getMusicRoot } from '../electron/download/downloadManager'
+import { sanitizeFilename } from '../electron/download/sanitize'
 
 // Seeding de bibliothèque pour les tests E2E (Playwright, tests/dedup.spec.ts) :
 // il n'existe aucun autre moyen de faire apparaître des titres en base sans un

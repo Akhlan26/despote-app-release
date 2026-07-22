@@ -65,7 +65,7 @@ import {
   type SortDir,
 } from './library/tracks'
 import { findDuplicates, dismissPair } from './library/dedup'
-import { seedTrack, seedPlaylistWithTracks } from './testSeed'
+import { seedTrack, seedPlaylistWithTracks } from '../tests/testSeed'
 import {
   createPlaylist,
   renamePlaylist,
