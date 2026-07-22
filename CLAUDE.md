@@ -13,7 +13,7 @@ aucune distribution publique/store. **v0.1.0 livrée** : MVP Phase 1 terminé
 01 (dédoublonnage), 06 (sauvegarde/restauration), 02 (sync incrémentale +
 migrations) et 03 (sources légitimes) **clôturés** (20/07–21/07). Reste :
 07 (outillage, transversal, non urgent) — 04/05 sont hors périmètre Phase 2
-(`00_PHASE2_INDEX.md` §C). Tests manuels différés de 01/02/03/06 restent à
+(`docs/00_PHASE2_INDEX.md` §C). Tests manuels différés de 01/02/03/06 restent à
 exécuter avant toute distribution à un tiers. Passer une copie à un ami
 est OK : chacun son instance, sa `despote.db`, son compte + Client ID Spotify (wizard BYOC).
 
@@ -26,7 +26,7 @@ Ne jamais enfreindre. Justification détaillée : voir Pointeurs conditionnels.
 - **Add-only vers Spotify** (module 05) : like / ajout à une playlist seulement, **jamais** de suppression ni d'écrasement côté Spotify.
 - **Jamais d'auto-merge dédup** (module 01) : validation manuelle obligatoire avant toute fusion définitive.
 - **Zéro partage entre bibliothèques** : pas de seed / upload / stream vers d'autres utilisateurs. Chaque instance reste indépendante.
-- **Exclusions actées** (`00_PHASE2_INDEX.md §D`) : pas de download Deezer/Apple Music/YT Music/SoundCloud ; pas de partage entre profils. Ne pas relitiger sans rediscuter la nature du projet.
+- **Exclusions actées** (`docs/00_PHASE2_INDEX.md §D`) : pas de download Deezer/Apple Music/YT Music/SoundCloud ; pas de partage entre profils. Ne pas relitiger sans rediscuter la nature du projet.
 - Client ID Spotify **en clair = intentionnel** (client PKCE public, RFC 7636). Ne jamais le flaguer comme fuite.
 - Le `redirect_uri` (`REDIRECT_URI`) est une **constante de code**, jamais un champ éditable/dérivé d'une saisie utilisateur (protège le flow BYOC).
 - Download via source tierce (YouTube…) = zone grise légale **assumée pour usage privé** — ne jamais construire de fonctionnalité de partage autour.
@@ -34,18 +34,18 @@ Ne jamais enfreindre. Justification détaillée : voir Pointeurs conditionnels.
 
 ## Ordre d'autorité
 - **CLAUDE.md** = état du code réel.
-- **DESPOTE_PHASE1.md** = méthode (tests, rituel des 5 failles, séquencement) + historique des décisions.
-- **docs modules `01`–`07`** (+ index `00_PHASE2_INDEX.md`) = périmètre de chaque module Phase 2.
+- **docs/DESPOTE_PHASE1.md** = méthode (tests, rituel des 5 failles, séquencement) + historique des décisions.
+- **docs modules `01`–`07`** (+ index `docs/00_PHASE2_INDEX.md`) = périmètre de chaque module Phase 2.
 - Divergence constatée entre ces docs → **signaler, ne pas trancher silencieusement**.
 
 ## Pointeurs conditionnels (lire à la demande, jamais d'avance)
-- Auth / OAuth / tokens / BYOC / Client ID / SQLCipher / keyring → `DESPOTE_PHASE1.md` §1, §2, §3, §5, **§5.3bis** (wizard BYOC détaillé).
-- Coder un module Phase 2 → `00_PHASE2_INDEX.md`, **puis UNIQUEMENT** le doc du module concerné (`0X_MODULE_*.md`) — jamais les 8 d'un coup.
-- Points bloquants API Spotify (403 sur playlists suivies, batch `GET /v1/tracks?ids=` mort) → `DESPOTE_PHASE1.md §1bis` **avant** de rouvrir le sujet (exiger un changement d'API *annoncé*, pas supposé).
-- Hygiène des dépendances (`npm view <pkg> deprecated`, `npm run security-check` à chaque session, CVE Electron) → `DESPOTE_PHASE1.md §5, §9A, §9C`.
-- Tests manuels (sécurité + fonctionnels, 12 points) → `DESPOTE_PHASE1.md §7`.
-- Choix d'outil d'audit / cadence / séquences → `DESPOTE_PHASE1.md §10`. Prompts prêts = commandes `/security-gate`, `/code-review-gate`, `/e2e-electron`, `/cloture-module`.
-- Rituel des 5 failles (gate humain final, non délégable) → `DESPOTE_PHASE1.md §8`.
+- Auth / OAuth / tokens / BYOC / Client ID / SQLCipher / keyring → `docs/DESPOTE_PHASE1.md` §1, §2, §3, §5, **§5.3bis** (wizard BYOC détaillé).
+- Coder un module Phase 2 → `docs/00_PHASE2_INDEX.md`, **puis UNIQUEMENT** le doc du module concerné (`docs/0X_MODULE_*.md`) — jamais les 8 d'un coup.
+- Points bloquants API Spotify (403 sur playlists suivies, batch `GET /v1/tracks?ids=` mort) → `docs/DESPOTE_PHASE1.md §1bis` **avant** de rouvrir le sujet (exiger un changement d'API *annoncé*, pas supposé).
+- Hygiène des dépendances (`npm view <pkg> deprecated`, `npm run security-check` à chaque session, CVE Electron) → `docs/DESPOTE_PHASE1.md §5, §9A, §9C`.
+- Tests manuels (sécurité + fonctionnels, 12 points) → `docs/DESPOTE_PHASE1.md §7`.
+- Choix d'outil d'audit / cadence / séquences → `docs/DESPOTE_PHASE1.md §10`. Prompts prêts = commandes `/security-gate`, `/code-review-gate`, `/e2e-electron`, `/cloture-module`.
+- Rituel des 5 failles (gate humain final, non délégable) → `docs/DESPOTE_PHASE1.md §8`.
 
 ## Règles d'économie de contexte
 - Ne jamais relire un fichier déjà présent dans le contexte.
@@ -61,7 +61,7 @@ tâche, **dis-le-moi explicitement (nom + raison)** et attends que je l'active v
 
 ## Dette technique
 Résolue : `electron/db/encryptionKey.ts::getOrCreateEncryptionKey()` — gestion
-d'erreur codée, rituel des 5 failles passé (`DESPOTE_PHASE1.md §5bis`, RÉSOLUE ;
+d'erreur codée, rituel des 5 failles passé (`docs/DESPOTE_PHASE1.md §5bis`, RÉSOLUE ;
 clé fausse et fichier corrompu → même erreur `SQLITE_NOTADB`, signalée
 honnêtement via `DatabaseKeyOrCorruptionError`). Reste ouvert, sciemment reporté :
 items mineurs 2 / 4 / 5 du rituel §5bis (UX polish, non sécurité).
