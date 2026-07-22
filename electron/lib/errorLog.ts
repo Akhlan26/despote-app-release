@@ -1,6 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { app } from 'electron'
+import { redactHomeDir } from './redact'
 
 // Écriture synchrone (node:fs, pas node:fs/promises) : ce module ne
 // journalise que depuis uncaughtException/unhandledRejection (cf. main.ts),
@@ -34,11 +35,15 @@ export function logError(type: 'uncaughtException' | 'unhandledRejection' | 'han
     fs.mkdirSync(path.dirname(filePath), { recursive: true })
     rotateIfNeeded(filePath)
 
+    // redactHomeDir : un stack Node contient systématiquement des chemins
+    // absolus (C:\Users\<compte>\...) — ce fichier est lisible depuis
+    // Réglages → "Voir les logs d'erreurs" et donc potentiellement partagé
+    // (capture d'écran, support), cf. docs/TECH_DEBT.md §D.
     const entry = {
       timestamp: new Date().toISOString(),
       type,
-      message: error instanceof Error ? error.message : String(error),
-      stack: error instanceof Error ? (error.stack ?? null) : null,
+      message: error instanceof Error ? redactHomeDir(error.message) : redactHomeDir(String(error)),
+      stack: error instanceof Error && error.stack ? redactHomeDir(error.stack) : null,
     }
     fs.appendFileSync(filePath, JSON.stringify(entry) + '\n', 'utf-8')
   } catch {

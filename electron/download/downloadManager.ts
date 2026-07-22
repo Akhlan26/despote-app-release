@@ -12,6 +12,7 @@ import { getActiveProfile, isSwitchingProfile } from '../profiles/activeProfile'
 import { LEGACY_PROFILE_ID } from '../profiles/profileStore'
 import { classifyDownloadError, dropLyricsNoise, DownloadFailureError } from './downloadErrors'
 import { logError } from '../lib/errorLog'
+import { redactHomeDir } from '../lib/redact'
 
 // Exportée : réutilisée telle quelle par playlistDownload.ts, pour que le
 // téléchargement de playlist ait la même résilience (retries) que la queue
@@ -153,7 +154,13 @@ export async function resetStaleDownloads(): Promise<void> {
   db.prepare("UPDATE download_queue SET status = 'pending' WHERE status = 'downloading'").run()
 
   for (const { spotify_track_id: spotifyId } of stale) {
-    await fs.rm(path.join(getStagingRoot(), spotifyId), { recursive: true, force: true })
+    // .catch : un dossier verrouillé (antivirus/ffmpeg encore accroché,
+    // cf. downloadTrackToLibrary plus bas pour le même risque documenté) ne
+    // doit pas faire échouer resetStaleDownloads pour tous les autres titres
+    // — la ligne SQL est déjà repassée à 'pending' juste au-dessus, un
+    // dossier de staging orphelin non nettoyé ici sera simplement écrasé au
+    // prochain essai de téléchargement de ce titre.
+    await fs.rm(path.join(getStagingRoot(), spotifyId), { recursive: true, force: true }).catch(() => {})
   }
 
   // Dossiers de LOT orphelins (cf. downloadBatch plus bas) : un crash pendant
@@ -685,7 +692,7 @@ async function downloadBatch(
       // et masquaient la vraie erreur audio (403 yt-dlp…) survenue plus haut —
       // classifyDownloadError (markBatchTrackFailed) classait alors le titre
       // sur la mauvaise cause.
-      const detail = dropLyricsNoise(batchStderr).trim()
+      const detail = redactHomeDir(dropLyricsNoise(batchStderr).trim())
       const raw = detail
         ? `spotDL n'a produit aucun fichier audio pour ce titre. Détail du lot : ${detail.slice(-500)}`
         : "spotDL n'a produit aucun fichier audio pour ce titre."

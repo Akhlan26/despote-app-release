@@ -1,6 +1,5 @@
 import { spawn, type ChildProcess } from 'node:child_process'
 import fs from 'node:fs/promises'
-import os from 'node:os'
 import path from 'node:path'
 import { app } from 'electron'
 import { fetchFullTrack, type FullSpotifyTrack } from '../spotify/api'
@@ -14,6 +13,7 @@ import {
   type SpotdlRetryPass,
 } from './downloadErrors'
 import { logError } from '../lib/errorLog'
+import { redactHomeDir } from '../lib/redact'
 
 // En dev, on continue d'utiliser le `python -m spotdl` du système (inchangé,
 // c'est ce que le développeur configure lui-même). Dans un export packagé, ça
@@ -68,22 +68,6 @@ export function killActiveSpotdlProcesses(): void {
   for (const child of activeChildren) {
     child.kill()
   }
-}
-
-// Les dernières lignes brutes de stderr de spotDL (affichées telles quelles
-// dans le panneau d'échecs de l'UI) peuvent contenir un chemin absolu du
-// dossier de staging (%TEMP%\...), qui inclut le nom d'utilisateur Windows.
-// Remplacé par "~" avant d'atteindre le renderer — usage strictement
-// personnel donc gravité faible, mais pas de raison de laisser fuiter un nom
-// d'utilisateur dans un message d'erreur affiché à l'écran.
-function redactHomeDir(text: string): string {
-  const home = os.homedir()
-  const variants = [home, home.replace(/\\/g, '/')]
-  let result = text
-  for (const variant of variants) {
-    result = result.split(variant).join('~')
-  }
-  return result
 }
 
 export const AUDIO_FORMAT = 'mp3'
@@ -495,7 +479,8 @@ export async function runSpotdl(spotifyId: string, stagingDir: string): Promise<
   // Pas de retry "cookies" dédié : le navigateur choisi dans Réglages est déjà
   // appliqué à CHAQUE passe par spawnSpotdl quand l'utilisateur l'a activé.
   // Le Set écarte une configuration déjà tentée (ex. toujours introuvable même
-  // sans filtre → inutile d'insister) : 3 passes maximum, comme avant.
+  // sans filtre → inutile d'insister) : 4 passes maximum (cf. tried.size >= 4
+  // plus bas — relevé de 3 à 4 avec l'ajout de la passe "sans cookies").
   const passTails: string[] = []
   const tried = new Set<string>()
   // Cookies évalués UNE fois par titre : la table de décision (nextRetryPass,

@@ -62,26 +62,22 @@ Chunks pertinents à séparer si la taille du bundle devient un problème :
 - reste de `src/` : code applicatif, change à chaque release donc pas
   intéressant à isoler du point de vue cache.
 
-## D. logError — redaction des chemins absolus
+## D. logError — redaction des chemins absolus — RÉSOLUE (audit global du 22/07/2026)
 
-`redactHomeDir` est défini **localement** dans
-`electron/download/spotdlRunner.ts` (ligne 79) et seulement appliqué à deux
-endroits, tous les deux liés à spotDL/ffmpeg (stderr de sous-processus,
-lignes 457 et 551). `logError` (`electron/lib/errorLog.ts`) écrit
-`error.message`/`error.stack` **tels quels**, sans aucune redaction, dans
-`error-log.json` (`%APPDATA%/.../logs/`).
+`redactHomeDir` vit maintenant dans `electron/lib/redact.ts` (module partagé)
+et est appliqué à trois endroits :
+- `lib/errorLog.ts::logError()` — `message`/`stack` redactés avant écriture
+  dans `error-log.json`, pour les 16 sites d'appel existants.
+- `download/spotdlRunner.ts` — les deux usages historiques (ffmpeg, résumé de
+  passes spotDL) inchangés, juste réimportés depuis le module partagé.
+- `download/downloadManager.ts::downloadBatch()` — nouveau : le stderr brut
+  du lot (affiché tel quel dans le panneau "Échecs" de l'UI, pas seulement
+  loggé) était le point d'exposition le plus probable en pratique, trouvé lors
+  de cet audit — c'est la seule aggravation concrète du gap déjà documenté ici.
 
-`logError` est appelé depuis 16 sites à travers le code (`main.ts` ×5,
-`db/connection.ts`, `db/encryptionKey.ts`, `download/downloadManager.ts`,
-`download/playlistDownload.ts`, `backup/export.ts`, `backup/restore.ts`,
-`sources/scanImport.ts`, `download/spotdlRunner.ts`). En particulier
-`uncaughtException`/`unhandledRejection` (`main.ts` lignes 129/133) loggent le
-`stack` Node brut, qui contient systématiquement des chemins absolus
-(`C:\Users\<nom_utilisateur>\...`) — donc le nom de compte Windows de
-l'utilisateur peut finir dans `error-log.json`, un fichier explicitement
-accessible depuis Réglages → "Voir les logs d'erreurs" et donc potentiellement
-partagé (capture d'écran, copier-coller vers un tiers pour du support).
-
-**Piste (non implémentée) :** déplacer `redactHomeDir` de `spotdlRunner.ts`
-vers `lib/errorLog.ts` (ou un module `lib/redact.ts` partagé) et l'appliquer
-systématiquement sur `message`/`stack` dans `logError`, avant écriture.
+Non traité (hors scope de ce fix ciblé) : `err.message` des erreurs `Error`
+JS ordinaires ailleurs dans `downloadManager.ts`/`playlistDownload.ts`
+(ligne 668/710 de `downloadManager.ts` par ex.) ne passe pas par
+`redactHomeDir` — ces messages ne sont pas construits à partir de stderr brut
+de sous-processus, donc moins susceptibles de contenir un chemin, mais
+non prouvé absent. À revalider si un futur audit trouve un cas concret.
