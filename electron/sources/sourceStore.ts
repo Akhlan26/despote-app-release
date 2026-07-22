@@ -70,9 +70,10 @@ export function getSource(id: number): SourceSummary | null {
 }
 
 // password : uniquement pour 'sftp' (mot de passe ou passphrase de clé
-// privée) — rangé au trousseau AVANT que la ligne DB n'existe, pour ne
-// jamais laisser une source 'sftp' sans credential retrouvable (si
-// entry.setPassword() échoue, on ne crée pas la ligne).
+// privée). La ligne DB est insérée D'ABORD (id auto-incrémenté requis par
+// keyringEntryFor(id)), le trousseau ensuite — pour ne jamais laisser une
+// source 'sftp' sans credential retrouvable, la ligne est supprimée si
+// entry.setPassword() échoue.
 export function createSource(
   db: Database.Database,
   type: SourceType,

@@ -5,6 +5,7 @@ import { randomUUID } from 'node:crypto'
 import { parseFile } from 'music-metadata'
 import type Database from 'better-sqlite3-multiple-ciphers'
 import { getDb } from '../db/connection'
+import { getActiveProfile } from '../profiles/activeProfile'
 import { getMusicRoot } from '../download/downloadManager'
 import { sanitizeFilename } from '../download/sanitize'
 import { moveFile } from '../download/atomicMove'
@@ -31,13 +32,14 @@ export interface ScanSummary {
   likelyDuplicates: number
 }
 
-// %TEMP% (pas getStagingRoot() de download/downloadManager.ts, qui est scopé
-// par profil ET par spotify_track_id — ici la clé naturelle est un id
-// aléatoire par candidat, aucune notion de profil requise pour un simple
-// dossier de passage) : nettoyé par le prochain scan, jamais lu comme source
+// %TEMP%, scopé par profil (même raisonnement que getStagingRoot() de
+// download/downloadManager.ts, cf. son audit du 17/07/2026) : sur une session
+// Windows partagée entre plusieurs profils, un Profil B ne doit jamais
+// pouvoir parcourir %TEMP% pendant qu'un Profil A y a un fichier audio en
+// transit. Nettoyé par le prochain scan de ce profil, jamais lu comme source
 // de vérité.
 function stagingDir(): string {
-  return path.join(os.tmpdir(), 'despote-hifi-source-staging')
+  return path.join(os.tmpdir(), 'despote-hifi-source-staging', getActiveProfile().id)
 }
 
 // Unifie les deux types de source (folder/sftp) derrière un seul chemin de

@@ -1,5 +1,6 @@
 import fs from 'node:fs/promises'
 import path from 'node:path'
+import { randomUUID } from 'node:crypto'
 import type Database from 'better-sqlite3-multiple-ciphers'
 import { getDb } from '../db/connection'
 import { sanitizeFilename } from './sanitize'
@@ -130,14 +131,21 @@ function getPlaylistFolder(playlistId: number, playlistName: string): string {
 // et ses sous-dossiers sont toujours sur le même volume NTFS, donc ça marche
 // en pratique ; le repli en copie couvre le cas où ce ne serait pas vrai
 // (EXDEV = source et destination sur des volumes différents).
+// Passe par un fichier temporaire + renommage atomique plutôt qu'un rm(dest)
+// suivi d'un link/copy direct : fs.rename remplace la destination en une
+// seule opération, donc un échec de link/copy (verrou antivirus, disque
+// plein...) ne laisse jamais dest supprimé sans remplacement — un titre déjà
+// présent dans le dossier playlist (essai précédent réussi) survit à un
+// retry raté du lien/copie, au lieu de disparaître silencieusement.
 async function linkOrCopy(src: string, dest: string): Promise<void> {
-  await fs.rm(dest, { force: true })
+  const tmp = `${dest}.tmp-${randomUUID()}`
   try {
-    await fs.link(src, dest)
+    await fs.link(src, tmp)
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code !== 'EXDEV') throw err
-    await fs.copyFile(src, dest)
+    await fs.copyFile(src, tmp)
   }
+  await fs.rename(tmp, dest)
 }
 
 export interface PlaylistDownloadProgress {
