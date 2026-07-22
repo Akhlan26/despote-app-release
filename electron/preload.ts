@@ -191,6 +191,8 @@ const despoteApi = {
     search?: string
     sortBy?: TrackSortBy
     sortDir?: SortDir
+    limit?: number
+    offset?: number
   }): Promise<
     {
       id: number

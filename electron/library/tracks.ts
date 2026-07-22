@@ -38,6 +38,8 @@ export interface GetTracksOptions {
   search?: string
   sortBy?: TrackSortBy
   sortDir?: SortDir
+  limit?: number
+  offset?: number
 }
 
 // Défaut = date d'ajout (la plus récente en premier), comme spécifié pour la
@@ -51,6 +53,11 @@ export function getTracks(options: GetTracksOptions = {}): LibraryTrack[] {
   const column = SORT_COLUMNS[sortBy]
   const direction = options.sortDir === 'asc' ? 'ASC' : 'DESC'
   const search = (options.search ?? '').trim()
+  // limit/offset optionnels : absents par défaut pour ne rien changer au
+  // comportement existant (retour intégral, cf. audit P1 §7 — pagination
+  // ajoutée seulement quand demandée explicitement par l'appelant).
+  const hasLimit = typeof options.limit === 'number'
+  const pageParams = hasLimit ? { limit: options.limit, offset: options.offset ?? 0 } : {}
 
   const rows = db
     .prepare(
@@ -61,9 +68,10 @@ export function getTracks(options: GetTracksOptions = {}): LibraryTrack[] {
        JOIN artists a ON a.id = t.artist_id
        LEFT JOIN albums al ON al.id = t.album_id
        WHERE (@search = '' OR t.title LIKE @pattern OR a.name LIKE @pattern OR al.title LIKE @pattern)
-       ORDER BY ${column} ${direction}, t.id ASC`,
+       ORDER BY ${column} ${direction}, t.id ASC
+       ${hasLimit ? 'LIMIT @limit OFFSET @offset' : ''}`,
     )
-    .all({ search, pattern: `%${search}%` }) as {
+    .all({ search, pattern: `%${search}%`, ...pageParams }) as {
     id: number
     title: string
     artist: string

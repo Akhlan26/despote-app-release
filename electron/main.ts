@@ -553,7 +553,8 @@ ipcMain.handle('library:reconcileLikedTracks', () => reconcileLikedTracks())
 // potentiellement des milliers de titres).
 ipcMain.handle(
   'library:getTracks',
-  (_event, options: { search?: string; sortBy?: TrackSortBy; sortDir?: SortDir }) => getTracks(options),
+  (_event, options: { search?: string; sortBy?: TrackSortBy; sortDir?: SortDir; limit?: number; offset?: number }) =>
+    getTracks(options),
 )
 
 // Étape 9 : navigation sidebar → contenu d'une playlist (ou titres likés,
