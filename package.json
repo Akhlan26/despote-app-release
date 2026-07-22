@@ -10,6 +10,7 @@
     "dev": "vite",
     "build": "tsc -b && vite build",
     "typecheck": "tsc -b --noEmit",
+    "test": "node --test",
     "preview": "vite preview",
     "security-check": "node scripts/security-check.mjs",
     "dist": "node scripts/fetch-spotdl.mjs && npm run build && electron-builder --win --publish never",
