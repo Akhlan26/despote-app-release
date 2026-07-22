@@ -18,6 +18,9 @@ const DOWNLOAD_URL = `https://github.com/spotDL/spotify-downloader/releases/down
 // même en HTTPS (protège contre une release GitHub compromise après coup, pas
 // seulement un MITM réseau).
 const EXPECTED_SHA256 = '55286c6dccf6adc973e0888a34e69db1a45cce67d2fab231feb785605f499bfc'
+// Audit 22/07/2026 : validation déjà en place (voir sha256File / download()
+// ci-dessous) — vérifiée sur le fichier déjà présent et sur le téléchargement
+// frais, échec = fichier supprimé + exit(1). Rien à ajouter ici.
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const vendorDir = path.join(__dirname, '..', 'vendor', 'spotdl')
