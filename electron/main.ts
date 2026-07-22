@@ -730,7 +730,11 @@ ipcMain.handle('download:listFailed', () => getFailedTracks())
 // titres déjà disponibles. Prend des ids de titres internes (pas des ids
 // Spotify) : le renderer n'a jamais besoin de connaître les ids Spotify.
 ipcMain.handle('download:enqueueAndPrioritize', (_event, trackIds: number[]) => {
-  const spotifyIds = getSpotifyIdsForTracks(trackIds)
+  const validIds = trackIds.filter((id) => Number.isInteger(id) && id > 0)
+  if (validIds.length === 0 && trackIds.length > 0) {
+    logError('handled', new Error(`download:enqueueAndPrioritize: trackIds invalides rejetés : ${JSON.stringify(trackIds)}`))
+  }
+  const spotifyIds = getSpotifyIdsForTracks(validIds)
   const enqueued = enqueueAndPrioritize(spotifyIds)
   if (enqueued > 0 && !isDownloading()) startQueueProcessing()
   return { enqueued }
