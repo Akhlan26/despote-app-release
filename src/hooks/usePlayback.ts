@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { parseLrc, activeLyricIndex, type LyricLine } from '../lib/lrc'
 
 interface PlayableTrack {
@@ -120,7 +120,11 @@ export function usePlayback(currentTrack: PlayableTrack | null, resumeState: Res
     if (audioRef.current) audioRef.current.volume = volume
   }, [volume])
 
-  function togglePlay() {
+  // useCallback (stable tant que isPlaying/currentTrack/volume ne changent
+  // pas réellement) : TrackTable.tsx est mémoïsé (memo()) et lui passe cette
+  // fonction en prop — une nouvelle référence à chaque rendu casserait ce
+  // memo et réintroduirait le jank qu'il évite (~4 rendus/seconde en lecture).
+  const togglePlay = useCallback(() => {
     const audio = audioRef.current
     if (!audio || !currentTrack?.filePath) return
     cancelFadeRef.current?.()
@@ -135,7 +139,7 @@ export function usePlayback(currentTrack: PlayableTrack | null, resumeState: Res
       audio.volume = volume
       audio.play().then(() => setIsPlaying(true))
     }
-  }
+  }, [isPlaying, currentTrack, volume])
 
   function seek(value: number) {
     if (audioRef.current) audioRef.current.currentTime = value

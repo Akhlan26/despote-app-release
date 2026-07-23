@@ -30,8 +30,10 @@ interface NowPlayingViewProps {
   onMoveInQueue: (index: number, direction: -1 | 1) => void
   onReorderQueue: (fromIndex: number, toIndex: number) => void
   onRemoveFromQueue: (index: number) => void
+  onPlayFromQueue: (index: number) => void
   onReorderUpcoming: (fromId: number, toId: number) => void
   onRemoveUpcoming: (trackId: number) => void
+  onPlayUpcoming: (trackId: number) => void
 }
 
 // Vue centrale déclenchée en cliquant sur la jaquette dans la barre
@@ -54,8 +56,10 @@ export default function NowPlayingView({
   onMoveInQueue,
   onReorderQueue,
   onRemoveFromQueue,
+  onPlayFromQueue,
   onReorderUpcoming,
   onRemoveUpcoming,
+  onPlayUpcoming,
 }: NowPlayingViewProps) {
   const { isPlaying, currentTime, duration, cover, lyrics, activeLyric, togglePlay, seek } = playback
   const [rightTab, setRightTab] = useState<'lyrics' | 'queue'>('lyrics')
@@ -156,11 +160,14 @@ export default function NowPlayingView({
               queue={queue}
               upNext={upNext}
               onClear={onClearQueue}
+              isPlaying={isPlaying}
               onMove={onMoveInQueue}
               onReorder={onReorderQueue}
               onRemove={onRemoveFromQueue}
+              onPlay={onPlayFromQueue}
               onReorderUpcoming={onReorderUpcoming}
               onRemoveUpcoming={onRemoveUpcoming}
+              onPlayUpcoming={onPlayUpcoming}
             />
           )}
         </div>

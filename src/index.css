@@ -583,6 +583,7 @@ a {
 }
 
 .track-table tbody tr {
+  cursor: pointer;
   transition: background-color 0.1s ease;
   border-bottom: 1px solid var(--border-dim);
 }
@@ -591,14 +592,31 @@ a {
   background: var(--bg-hover);
 }
 
-.track-table tbody tr.active {
+/* Présélection (clic simple, sans lancer la lecture) : fond plein accent.
+   Par défaut (rien cliqué depuis le dernier changement de piste), c'est le
+   titre EN COURS DE LECTURE qui la porte aussi — cf. effectiveSelectedId dans
+   TrackTable.tsx — donc .active et .selected coexistent sur la MÊME ligne la
+   plupart du temps (comme Spotify) ; ne restent disjointes que quand on a
+   cliqué un autre titre sans le lancer. */
+.track-table tbody tr.selected {
   background: var(--accent);
   color: var(--ink);
 }
 
-.track-table tbody tr.active td {
+.track-table tbody tr.selected td {
   color: var(--ink);
   border-bottom-color: var(--accent);
+}
+
+/* Titre en cours de lecture SANS présélection dessus (l'utilisateur a cliqué
+   ailleurs) : fond normal, juste le titre teinté — les barres animées sur la
+   pochette (cf. .player-bar-eq, réutilisé par TrackCover.tsx) restent le
+   signal qui confirme que ça joue réellement. :not(.selected) est
+   nécessaire : sinon cette règle (3 classes) l'emporterait sur ".selected td"
+   (2 classes) par spécificité CSS quand les deux coexistent, laissant un
+   texte accent illisible sur le fond accent de .selected. */
+.track-table tbody tr.active:not(.selected) .track-table-title {
+  color: var(--accent);
 }
 
 .track-table td {
@@ -785,6 +803,13 @@ a {
   text-align: center;
 }
 
+.profile-tile-status {
+  display: flex;
+  align-items: center;
+  gap: 0.5em;
+  min-height: 18px;
+}
+
 .profile-tile-create {
   border-style: dashed;
   box-shadow: none;
@@ -895,6 +920,14 @@ a {
 .queue-now-playing .cover-art {
   box-shadow: none;
   border-width: 1px;
+}
+
+/* Ancre position:relative pour l'égaliseur animé (.player-bar-eq) superposé
+   sur une pochette — TrackCover.tsx (liste + file d'attente) et le bloc "En
+   cours de lecture" de QueuePanel.tsx. */
+.track-cover-wrap {
+  position: relative;
+  display: inline-flex;
 }
 
 /* Pochette de playlist (PlaylistCover), carré responsive : remplit toute la
@@ -1197,8 +1230,29 @@ a {
   display: flex;
   align-items: center;
   gap: 0.4em;
-  padding: 0.3em 0.1em;
+  padding: 0.3em 0.4em;
   border-top: 2px solid transparent;
+  cursor: pointer;
+  transition: background-color 0.1s ease;
+}
+
+.queue-item:hover {
+  background: var(--bg-hover);
+}
+
+.queue-item.selected {
+  background: var(--accent);
+  color: var(--ink);
+}
+
+/* .small-text/.queue-item-action/.queue-grip fixent chacun leur propre
+   couleur (var(--text-secondary)) indépendamment de l'héritage — illisible
+   sur le fond accent plein de .selected sans cet override, même logique que
+   .track-table tbody tr.selected td plus haut. */
+.queue-item.selected .small-text,
+.queue-item.selected .queue-item-action,
+.queue-item.selected .queue-grip {
+  color: var(--ink);
 }
 
 .queue-item.dragging {

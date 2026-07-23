@@ -1,6 +1,6 @@
-import { memo, useLayoutEffect, useRef, useState } from 'react'
+import { memo, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useVirtualizer } from '@tanstack/react-virtual'
-import { Check, Play } from 'lucide-react'
+import { Check, Pause, Play } from 'lucide-react'
 import { formatDuration } from '../lib/format'
 import type { LibraryTrack, PlaylistOption } from '../lib/types'
 import TrackMenu from './TrackMenu'
@@ -9,8 +9,12 @@ import TrackCover from './TrackCover'
 interface TrackTableProps {
   tracks: LibraryTrack[]
   currentTrackId: number | null
+  isPlaying: boolean
   playlists: PlaylistOption[]
   onPlay: (trackId: number) => void
+  // Bouton/double-clic sur la ligne déjà en cours : bascule play/pause au lieu
+  // de relancer le titre (onPlay redémarrerait/no-oprait, cf. usePlayback.ts).
+  onTogglePlay: () => void
   onAddToQueue: (track: LibraryTrack) => void
   onAddToPlaylist: (playlistId: number, trackId: number) => void
   // Présent uniquement pour la vue d'une vraie playlist (pas "Tous les
@@ -51,8 +55,10 @@ const ESTIMATED_ROW_HEIGHT = 52
 function TrackTable({
   tracks,
   currentTrackId,
+  isPlaying,
   playlists,
   onPlay,
+  onTogglePlay,
   onAddToQueue,
   onAddToPlaylist,
   onRemoveFromPlaylist,
@@ -70,6 +76,23 @@ function TrackTable({
   // codée en dur, et réévaluée via ResizeObserver si l'en-tête change de
   // hauteur (ex. le compteur de résultats passe sur deux lignes).
   const [scrollMargin, setScrollMargin] = useState(0)
+
+  // Présélection au simple clic (orange, comme Spotify) : par défaut (tant
+  // qu'on n'a rien cliqué depuis le dernier changement de piste), c'est le
+  // titre EN COURS DE LECTURE qui l'affiche — cf. effectiveSelectedId plus
+  // bas. Un clic sur un autre titre la déplace ; null revient à "suit le
+  // titre en cours".
+  // Réinitialisée quand `tracks` change de référence (nouvelle playlist
+  // ouverte, cf. App.tsx qui mémoïse ce tableau par vue) : sans ce reset,
+  // changer de playlist pourrait laisser un titre présélectionné à tort si
+  // le même id existe dans les deux listes.
+  const [selectedId, setSelectedId] = useState<number | null>(null)
+  useEffect(() => setSelectedId(null), [tracks])
+  // Idem quand la lecture avance toute seule (Suivant, aléatoire, fin de
+  // titre) : la présélection manuelle ne doit pas rester collée à l'ancien
+  // titre, elle doit "recoller" au nouveau titre en cours.
+  useEffect(() => setSelectedId(null), [currentTrackId])
+  const effectiveSelectedId = selectedId ?? currentTrackId
 
   useLayoutEffect(() => {
     const table = tableRef.current
@@ -97,6 +120,20 @@ function TrackTable({
     overscan: 8,
     scrollMargin,
   })
+
+  // Suit le titre en cours : à l'ouverture de "Tous les titres"/d'une
+  // playlist (dont "Titres likés") ET à chaque changement de titre pendant
+  // qu'on est déjà sur la page (Suivant, aléatoire, fin de titre) — sinon la
+  // lecture aléatoire s'éloigne hors champ sans qu'on puisse suivre. `tracks`
+  // + `scrollElement` couvrent l'ouverture (scrollElement encore null au
+  // tout premier rendu, avant que le useLayoutEffect ci-dessus ne le
+  // résolve), `currentTrackId` couvre le changement de titre en place.
+  useEffect(() => {
+    if (!scrollElement || currentTrackId === null) return
+    const index = tracks.findIndex((t) => t.id === currentTrackId)
+    if (index === -1) return
+    virtualizer.scrollToIndex(index, { align: 'center' })
+  }, [tracks, scrollElement, currentTrackId])
 
   const virtualItems = virtualizer.getVirtualItems()
   const paddingTop = virtualItems.length > 0 ? virtualItems[0].start - scrollMargin : 0
@@ -128,29 +165,39 @@ function TrackTable({
               key={t.id}
               data-index={virtualItem.index}
               ref={virtualizer.measureElement}
-              className={t.id === currentTrackId ? 'active' : undefined}
+              className={
+                [t.id === currentTrackId ? 'active' : null, t.id === effectiveSelectedId ? 'selected' : null]
+                  .filter(Boolean)
+                  .join(' ') || undefined
+              }
+              onClick={() => setSelectedId(t.id)}
               // Double-clic = lecture directe (comme le bouton Lire) : rien à
               // télécharger, pas de destination différente, pas besoin de
               // stopPropagation sur les boutons enfants (Lire fait déjà la
               // même action, "..." rouvrir/refermer le menu en prime au pire).
-              onDoubleClick={() => t.downloaded && onPlay(t.id)}
+              onDoubleClick={() =>
+                t.downloaded && (t.id === currentTrackId ? onTogglePlay() : onPlay(t.id))
+              }
             >
               <td style={{ width: 44, paddingRight: 0 }}>
-                <TrackCover trackId={t.id} downloaded={t.downloaded} />
+                <TrackCover trackId={t.id} downloaded={t.downloaded} playing={t.id === currentTrackId && isPlaying} />
               </td>
-              <td>{t.title}</td>
+              <td className="track-table-title">{t.title}</td>
               <td>{t.artist}</td>
               <td>{t.album ?? '—'}</td>
               <td style={{ textAlign: 'right' }}>{formatDuration(t.duration)}</td>
               {/* Pas de couleur codée en dur : hérite de currentColor, donc
-                  var(--ink) sur une ligne active (cf. .track-table tr.active
-                  td) plutôt qu'une teinte fixe qui deviendrait illisible sur
-                  le fond accent de la ligne en cours de lecture. */}
+                  var(--ink) sur une ligne présélectionnée (cf. .track-table
+                  tr.selected td) plutôt qu'une teinte fixe qui deviendrait
+                  illisible sur son fond accent plein. */}
               <td style={{ textAlign: 'center' }}>{t.downloaded && <Check size={14} />}</td>
               <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
                 {t.downloaded && (
-                  <button onClick={() => onPlay(t.id)} title="Lire">
-                    <Play size={16} />
+                  <button
+                    onClick={() => (t.id === currentTrackId ? onTogglePlay() : onPlay(t.id))}
+                    title={t.id === currentTrackId && isPlaying ? 'Pause' : 'Lire'}
+                  >
+                    {t.id === currentTrackId && isPlaying ? <Pause size={16} /> : <Play size={16} />}
                   </button>
                 )}{' '}
                 <TrackMenu

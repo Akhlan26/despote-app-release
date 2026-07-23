@@ -29,8 +29,10 @@ interface PlaylistViewProps {
   onBack?: () => void
   tracks: LibraryTrack[]
   currentTrackId: number | null
+  isPlaying: boolean
   playlists: PlaylistOption[]
   onPlay: (trackId: number) => void
+  onTogglePlay: () => void
   onAddToQueue: (track: LibraryTrack) => void
   onAddToPlaylist: (playlistId: number, trackId: number) => void
   onRemoveFromPlaylist?: (trackId: number) => void
@@ -69,8 +71,10 @@ export default function PlaylistView({
   onBack,
   tracks,
   currentTrackId,
+  isPlaying,
   playlists,
   onPlay,
+  onTogglePlay,
   onAddToQueue,
   onAddToPlaylist,
   onRemoveFromPlaylist,
@@ -244,8 +248,10 @@ export default function PlaylistView({
       <TrackTable
         tracks={tracks}
         currentTrackId={currentTrackId}
+        isPlaying={isPlaying}
         playlists={playlists}
         onPlay={onPlay}
+        onTogglePlay={onTogglePlay}
         onAddToQueue={onAddToQueue}
         onAddToPlaylist={onAddToPlaylist}
         onRemoveFromPlaylist={onRemoveFromPlaylist}

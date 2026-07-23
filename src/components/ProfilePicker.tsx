@@ -260,12 +260,14 @@ function GridScreen({
             <button className="profile-tile" onClick={() => onSelect(p)}>
               <ProfileAvatar id={p.id} name={p.name} pictureVersion={p.pictureVersion} />
               <span className="profile-tile-name">{p.name}</span>
-              {p.hasPin && (
-                <span className="small-text profile-tile-pin">
-                  <Lock size={12} /> Verrouillé
-                </span>
-              )}
-              {p.id === lastActiveId && <span className="small-text profile-tile-last">Dernier utilisé</span>}
+              <div className="profile-tile-status">
+                {p.hasPin && (
+                  <span className="small-text profile-tile-pin">
+                    <Lock size={12} /> Verrouillé
+                  </span>
+                )}
+                {p.id === lastActiveId && <span className="small-text profile-tile-last">Dernier utilisé</span>}
+              </div>
             </button>
             <button className="profile-tile-menu-btn" onClick={() => onManage(p)} title="Gérer ce profil">
               <MoreVertical size={14} />
@@ -278,6 +280,7 @@ function GridScreen({
             <UserPlus size={20} />
           </div>
           <span className="profile-tile-name">Nouveau profil</span>
+          <div className="profile-tile-status" />
         </button>
       </div>
     </>

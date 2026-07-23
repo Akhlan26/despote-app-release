@@ -13,6 +13,7 @@ import SettingsView from './views/SettingsView'
 import SourcesSection from './components/SourcesSection'
 import PlaylistView from './views/PlaylistView'
 import { usePlayback, type ResumeState } from './hooks/usePlayback'
+import { useMediaSession } from './hooks/useMediaSession'
 import { useTheme } from './hooks/useTheme'
 import { useYoutubeCookiesBrowser } from './hooks/useYoutubeCookiesBrowser'
 import { shuffleArray } from './lib/shuffle'
@@ -255,6 +256,19 @@ export default function App({ activeProfile, onSwitchProfile }: AppProps) {
 
   const currentTrack = currentTrackId !== null ? trackCache.get(currentTrackId) ?? null : null
   const playback = usePlayback(currentTrack, resumeState)
+  // playNext/playPrevious sont déclarées plus bas (function, donc hoistées) —
+  // référence sûre ici.
+  useMediaSession({
+    track: currentTrack,
+    cover: playback.cover,
+    isPlaying: playback.isPlaying,
+    currentTime: playback.currentTime,
+    duration: playback.duration,
+    onTogglePlay: playback.togglePlay,
+    onNext: playNext,
+    onPrevious: playPrevious,
+    onSeek: playback.seek,
+  })
   const theme = useTheme()
   const youtubeCookies = useYoutubeCookiesBrowser()
 
@@ -1059,6 +1073,17 @@ export default function App({ activeProfile, onSwitchProfile }: AppProps) {
     setQueue((q) => q.filter((_, i) => i !== index))
   }
 
+  // Double-clic sur un titre de la file manuelle (QueuePanel) : lecture
+  // immédiate en priorité. Le titre est retiré de la file (il est en train
+  // de jouer, plus "à venir") mais les autres gardent leur ordre relatif —
+  // un simple filter, jamais un réordonnancement.
+  function playFromQueue(index: number) {
+    const track = queue[index]
+    if (!track) return
+    setQueue((q) => q.filter((_, i) => i !== index))
+    setCurrentTrackId(track.id)
+  }
+
   function moveInQueue(index: number, direction: -1 | 1) {
     setQueue((q) => {
       const target = index + direction
@@ -1096,6 +1121,15 @@ export default function App({ activeProfile, onSwitchProfile }: AppProps) {
         originalIds: ctx.originalIds.filter((id) => id !== trackId),
       }
     })
+  }
+
+  // Double-clic sur un titre de "Suivant depuis" (QueuePanel) : avance
+  // directement le repère de lecture jusqu'à lui, sans toucher à activeIds —
+  // contrairement à reorderUpcoming, l'ordre du contexte reste intact.
+  function playFromUpNext(trackId: number) {
+    setCurrentTrackId(trackId)
+    setContextTrackId(trackId)
+    if (playbackContext) queueUpcomingDownloads(playbackContext.activeIds, trackId)
   }
 
   // Enveloppé dans withViewTransition : fondu entre menus + morph de la
@@ -1299,8 +1333,10 @@ export default function App({ activeProfile, onSwitchProfile }: AppProps) {
             onMoveInQueue={moveInQueue}
             onReorderQueue={reorderQueue}
             onRemoveFromQueue={removeFromQueue}
+            onPlayFromQueue={playFromQueue}
             onReorderUpcoming={reorderUpcoming}
             onRemoveUpcoming={removeFromContext}
+            onPlayUpcoming={playFromUpNext}
           />
         ) : (
           <>
@@ -1394,8 +1430,10 @@ export default function App({ activeProfile, onSwitchProfile }: AppProps) {
                 <TrackTable
                   tracks={libraryTracks}
                   currentTrackId={currentTrackId}
+                  isPlaying={playback.isPlaying}
                   playlists={playlistOptions}
                   onPlay={handlePlayFromLibrary}
+                  onTogglePlay={playback.togglePlay}
                   onAddToQueue={addToQueue}
                   onAddToPlaylist={handleAddTrackToPlaylist}
                   onDownloadTrack={handleDownloadTrack}
@@ -1411,8 +1449,10 @@ export default function App({ activeProfile, onSwitchProfile }: AppProps) {
                 onBack={viewPlaylistId !== 0 ? () => goToView('playlists-grid') : undefined}
                 tracks={playlistViewTracks}
                 currentTrackId={currentTrackId}
+                isPlaying={playback.isPlaying}
                 playlists={playlistOptions}
                 onPlay={handlePlayFromPlaylist}
+                onTogglePlay={playback.togglePlay}
                 onAddToQueue={addToQueue}
                 onAddToPlaylist={handleAddTrackToPlaylist}
                 onRemoveFromPlaylist={viewPlaylistId !== 0 ? handleRemoveFromCurrentPlaylist : undefined}
@@ -1579,6 +1619,7 @@ export default function App({ activeProfile, onSwitchProfile }: AppProps) {
                 <QueuePanel
                   currentTrack={currentTrack}
                   cover={playback.cover}
+                  isPlaying={playback.isPlaying}
                   contextLabel={upNextContextLabel}
                   queue={queue}
                   upNext={upNext}
@@ -1586,8 +1627,10 @@ export default function App({ activeProfile, onSwitchProfile }: AppProps) {
                   onMove={moveInQueue}
                   onReorder={reorderQueue}
                   onRemove={removeFromQueue}
+                  onPlay={playFromQueue}
                   onReorderUpcoming={reorderUpcoming}
                   onRemoveUpcoming={removeFromContext}
+                  onPlayUpcoming={playFromUpNext}
                 />
               </div>
             )}
