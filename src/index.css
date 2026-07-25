@@ -306,12 +306,22 @@ a {
   color: var(--text);
 }
 
-.sidebar h1 {
-  font-size: 1.05rem;
+.sidebar-logo {
   margin: 0 0.4rem;
+  font-size: 1.15rem;
   font-weight: 900;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
   white-space: nowrap;
-  letter-spacing: 0.04em;
+}
+
+.sidebar-logo::after {
+  content: '';
+  display: block;
+  width: 1.5em;
+  height: 2px;
+  background: var(--accent);
+  margin-top: 3px;
 }
 
 .sidebar-section {
@@ -1328,13 +1338,204 @@ a {
    File (QueuePanel n'a pas son propre overflow). Barre masquée pour la même
    raison que .lyrics-panel ci-dessus, scroll natif conservé. */
 .now-playing-tab-panel {
+  flex: 1;
   overflow-y: auto;
-  scrollbar-width: none;
-  -ms-overflow-style: none;
 }
 
+/* Défilement fin plutôt que la barre système par défaut — cf. audit design
+   externe (24/07/2026). Remplace le masquage précédent de .now-playing-tab-panel. */
+.sidebar,
+.main-content,
+.queue-panel,
+.now-playing-tab-panel {
+  scrollbar-width: thin;
+}
+
+.sidebar::-webkit-scrollbar,
+.main-content::-webkit-scrollbar,
+.queue-panel::-webkit-scrollbar,
 .now-playing-tab-panel::-webkit-scrollbar {
-  display: none;
+  width: 4px;
+}
+
+.sidebar::-webkit-scrollbar-track,
+.main-content::-webkit-scrollbar-track,
+.queue-panel::-webkit-scrollbar-track,
+.now-playing-tab-panel::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.sidebar::-webkit-scrollbar-thumb,
+.main-content::-webkit-scrollbar-thumb,
+.queue-panel::-webkit-scrollbar-thumb,
+.now-playing-tab-panel::-webkit-scrollbar-thumb {
+  background: var(--border-dim);
+  border-radius: 0;
+}
+
+.sidebar::-webkit-scrollbar-thumb:hover,
+.main-content::-webkit-scrollbar-thumb:hover,
+.queue-panel::-webkit-scrollbar-thumb:hover,
+.now-playing-tab-panel::-webkit-scrollbar-thumb:hover {
+  background: var(--text-secondary);
+}
+
+.now-playing-layout {
+  display: flex;
+  gap: 2rem;
+  height: 100%;
+  align-items: flex-start;
+}
+
+.now-playing-left {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding-top: 2rem;
+  position: relative;
+  isolation: isolate;
+}
+
+/* z-index négatif (pas 0) : dans une pile CSS, un élément positionné à
+   z-index:0 peint APRÈS le contenu statique (pochette/texte), donc par-dessus
+   — l'isolation: isolate ci-dessus borne ce -1 à ce conteneur seulement. */
+.now-playing-bg-blur {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  filter: blur(80px);
+  opacity: 0.1;
+  pointer-events: none;
+}
+
+.now-playing-cover {
+  width: clamp(240px, 35vw, 400px);
+  aspect-ratio: 1;
+}
+
+.now-playing-meta {
+  margin-top: 1.5rem;
+  text-align: center;
+  max-width: 420px;
+}
+
+.now-playing-title {
+  margin: 0;
+  font-size: 1.6rem;
+  font-weight: 800;
+  text-transform: uppercase;
+}
+
+.now-playing-artist {
+  margin: 0.2em 0 0;
+  font-size: 0.9rem;
+  color: var(--text-secondary);
+}
+
+.now-playing-controls {
+  width: 100%;
+  max-width: 420px;
+  margin-top: 1.5rem;
+}
+
+.now-playing-seek-row {
+  display: flex;
+  align-items: center;
+  gap: 0.5em;
+}
+
+.now-playing-transport {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.6em;
+  margin-top: 0.75rem;
+}
+
+.now-playing-right {
+  width: 360px;
+  flex-shrink: 0;
+  padding-top: 2rem;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+
+.now-playing-tabs {
+  display: flex;
+  gap: 0.5em;
+  margin-bottom: 0.75em;
+}
+
+@keyframes now-playing-enter {
+  from {
+    transform: translateY(16px);
+    opacity: 0;
+  }
+  to {
+    transform: translateY(0);
+    opacity: 1;
+  }
+}
+
+.now-playing-enter {
+  height: 100%;
+  animation: now-playing-enter 0.25s cubic-bezier(0.2, 0, 0, 1);
+}
+
+.lyrics-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.6em;
+  height: 100%;
+  text-align: center;
+}
+
+.lyrics-empty-icon {
+  opacity: 0.3;
+}
+
+.toast-container {
+  position: fixed;
+  /* ponytail: approxime la hauteur réelle de .player-bar (~5rem) plutôt que
+     de la mesurer en JS — à ajuster si PlayerBar change de hauteur. */
+  bottom: 6rem;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 50;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.5em;
+  pointer-events: none;
+}
+
+@keyframes toast-in {
+  from {
+    transform: translateY(8px);
+    opacity: 0;
+  }
+  to {
+    transform: translateY(0);
+    opacity: 1;
+  }
+}
+
+.toast {
+  background: var(--bg-elevated);
+  border: var(--border-width) solid var(--border);
+  box-shadow: var(--shadow);
+  font-family: var(--font-mono);
+  text-transform: uppercase;
+  font-size: 0.78rem;
+  padding: 0.5em 0.9em;
+  animation: toast-in 0.18s cubic-bezier(0.2, 0, 0, 1);
 }
 
 .lyrics-line {

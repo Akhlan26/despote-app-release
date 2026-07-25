@@ -5,6 +5,8 @@ import {
   Minimize2,
   Pause,
   Play,
+  Repeat,
+  Repeat1,
   Shuffle,
   SkipBack,
   SkipForward,
@@ -65,8 +67,20 @@ export default function PlayerBar({
   const [showLyrics, setShowLyrics] = useState(false)
   const lyricsBtnRef = useRef<HTMLButtonElement>(null)
   const lyricsPopoverRef = useRef<HTMLDivElement>(null)
-  const { isPlaying, currentTime, duration, volume, cover, lyrics, activeLyric, togglePlay, seek, setVolume } =
-    playback
+  const {
+    isPlaying,
+    currentTime,
+    duration,
+    volume,
+    cover,
+    lyrics,
+    activeLyric,
+    repeatMode,
+    togglePlay,
+    seek,
+    setVolume,
+    cycleRepeat,
+  } = playback
 
   // Ferme le popover paroles au clic en dehors (bouton + panneau), même
   // pattern que TrackMenu.tsx / le popover file d'attente dans App.tsx.
@@ -181,6 +195,14 @@ export default function PlayerBar({
               </button>
               <button className="player-bar-icon-btn" onClick={onNext} disabled={!hasNext} title="Suivant">
                 <SkipForward size={16} />
+              </button>
+              <button
+                className="player-bar-icon-btn"
+                onClick={cycleRepeat}
+                title="Répétition"
+                aria-pressed={repeatMode !== 'off'}
+              >
+                {repeatMode === 'one' ? <Repeat1 size={16} /> : <Repeat size={16} />}
               </button>
             </div>
             <div style={{ display: 'flex', alignItems: 'center', gap: '0.5em' }}>

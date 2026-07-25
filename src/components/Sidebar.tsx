@@ -33,7 +33,7 @@ export default function Sidebar({
   return (
     <nav className={`sidebar${collapsed ? ' collapsed' : ''}`}>
       <div className="sidebar-header">
-        {!collapsed && <h1>Déspote Hi-Fi</h1>}
+        {!collapsed && <h1 className="sidebar-logo">Déspote Hi-Fi</h1>}
         <button
           onClick={onToggleCollapse}
           title={collapsed ? 'Déplier le menu' : 'Replier le menu'}

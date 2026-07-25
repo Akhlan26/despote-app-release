@@ -208,6 +208,13 @@ export default function App({ activeProfile, onSwitchProfile }: AppProps) {
   const [currentTrackId, setCurrentTrackId] = useState<number | null>(null)
   const [queue, setQueue] = useState<LibraryTrack[]>([])
   const [queueOpen, setQueueOpen] = useState(false)
+  const [toasts, setToasts] = useState<{ id: number; message: string }[]>([])
+  const toastIdRef = useRef(0)
+  const addToast = useCallback((message: string) => {
+    const id = ++toastIdRef.current
+    setToasts((t) => [...t, { id, message }])
+    setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), 2500)
+  }, [])
   const queueBtnRef = useRef<HTMLButtonElement>(null)
   const queuePopoverRef = useRef<HTMLDivElement>(null)
 
@@ -1065,9 +1072,13 @@ export default function App({ activeProfile, onSwitchProfile }: AppProps) {
     [refreshPlaylists, performTrackListsRefresh],
   )
 
-  const addToQueue = useCallback((track: LibraryTrack) => {
-    setQueue((q) => [...q, track])
-  }, [])
+  const addToQueue = useCallback(
+    (track: LibraryTrack) => {
+      setQueue((q) => [...q, track])
+      addToast(`Ajouté à la file : ${track.title}`)
+    },
+    [addToast],
+  )
 
   function removeFromQueue(index: number) {
     setQueue((q) => q.filter((_, i) => i !== index))
@@ -1317,27 +1328,29 @@ export default function App({ activeProfile, onSwitchProfile }: AppProps) {
 
       <main className="main-content">
         {nowPlayingExpanded ? (
-          <NowPlayingView
-            currentTrack={currentTrack}
-            playback={playback}
-            hasNext={hasNext}
-            hasPrevious={hasPrevious}
-            onNext={playNext}
-            onPrevious={playPrevious}
-            shuffle={shuffle}
-            onToggleShuffle={toggleShuffle}
-            queue={queue}
-            upNext={upNext}
-            upNextContextLabel={upNextContextLabel}
-            onClearQueue={clearQueue}
-            onMoveInQueue={moveInQueue}
-            onReorderQueue={reorderQueue}
-            onRemoveFromQueue={removeFromQueue}
-            onPlayFromQueue={playFromQueue}
-            onReorderUpcoming={reorderUpcoming}
-            onRemoveUpcoming={removeFromContext}
-            onPlayUpcoming={playFromUpNext}
-          />
+          <div className="now-playing-enter">
+            <NowPlayingView
+              currentTrack={currentTrack}
+              playback={playback}
+              hasNext={hasNext}
+              hasPrevious={hasPrevious}
+              onNext={playNext}
+              onPrevious={playPrevious}
+              shuffle={shuffle}
+              onToggleShuffle={toggleShuffle}
+              queue={queue}
+              upNext={upNext}
+              upNextContextLabel={upNextContextLabel}
+              onClearQueue={clearQueue}
+              onMoveInQueue={moveInQueue}
+              onReorderQueue={reorderQueue}
+              onRemoveFromQueue={removeFromQueue}
+              onPlayFromQueue={playFromQueue}
+              onReorderUpcoming={reorderUpcoming}
+              onRemoveUpcoming={removeFromContext}
+              onPlayUpcoming={playFromUpNext}
+            />
+          </div>
         ) : (
           <>
             {viewMode === 'library' && showEmptyLibraryCta && (
@@ -1637,6 +1650,14 @@ export default function App({ activeProfile, onSwitchProfile }: AppProps) {
           </>
         )}
       </div>
+
+      <div className="toast-container">
+        {toasts.map((t) => (
+          <div key={t.id} className="toast">
+            {t.message}
+          </div>
+        ))}
+      </div>
         </div>
       )}
 
@@ -1644,7 +1665,14 @@ export default function App({ activeProfile, onSwitchProfile }: AppProps) {
         ref={playback.audioRef}
         onTimeUpdate={playback.handleTimeUpdate}
         onLoadedMetadata={playback.handleLoadedMetadata}
-        onEnded={playNext}
+        onEnded={() => {
+          if (playback.repeatMode === 'one') {
+            playback.seek(0)
+            playback.audioRef.current?.play()
+          } else {
+            playNext()
+          }
+        }}
         onPlay={playback.handlePlay}
         onPause={playback.handlePause}
       />

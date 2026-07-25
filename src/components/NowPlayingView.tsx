@@ -1,5 +1,5 @@
 import { useState, type CSSProperties } from 'react'
-import { ListMusic, Mic2, Pause, Play, SkipBack, SkipForward, Shuffle } from 'lucide-react'
+import { ListMusic, Mic2, Pause, Play, Repeat, Repeat1, SkipBack, SkipForward, Shuffle } from 'lucide-react'
 import { formatDuration } from '../lib/format'
 import type { usePlayback } from '../hooks/usePlayback'
 import type { LibraryTrack } from '../lib/types'
@@ -61,37 +61,35 @@ export default function NowPlayingView({
   onRemoveUpcoming,
   onPlayUpcoming,
 }: NowPlayingViewProps) {
-  const { isPlaying, currentTime, duration, cover, lyrics, activeLyric, togglePlay, seek } = playback
+  const { isPlaying, currentTime, duration, cover, lyrics, activeLyric, repeatMode, togglePlay, seek, cycleRepeat } =
+    playback
   const [rightTab, setRightTab] = useState<'lyrics' | 'queue'>('lyrics')
 
   return (
-    <div style={{ display: 'flex', gap: '2rem', height: '100%', alignItems: 'flex-start' }}>
-      <div style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', paddingTop: '2rem' }}>
+    <div className="now-playing-layout">
+      <div className="now-playing-left">
+        {cover && <img src={cover} alt="" aria-hidden className="now-playing-bg-blur" />}
         {cover ? (
           <img
             src={cover}
             alt=""
-            className="cover-art cover-art-lg"
-            style={{ width: 320, height: 320, viewTransitionName: 'now-playing-cover' }}
+            className="cover-art cover-art-lg now-playing-cover"
+            style={{ viewTransitionName: 'now-playing-cover' } as CSSProperties}
           />
         ) : (
           <div
-            className="cover-art cover-art-lg"
-            style={{ width: 320, height: 320, viewTransitionName: 'now-playing-cover' }}
+            className="cover-art cover-art-lg now-playing-cover"
+            style={{ viewTransitionName: 'now-playing-cover' } as CSSProperties}
           />
         )}
 
-        <div style={{ marginTop: '1.5rem', textAlign: 'center', maxWidth: 420 }}>
-          <p style={{ margin: 0, fontSize: '1.3rem', fontWeight: 600 }}>
-            {currentTrack?.title ?? 'Aucun titre'}
-          </p>
-          <p className="small-text" style={{ margin: '0.2em 0 0', fontSize: '1rem' }}>
-            {currentTrack?.artist ?? ''}
-          </p>
+        <div className="now-playing-meta">
+          <p className="now-playing-title">{currentTrack?.title ?? 'Aucun titre'}</p>
+          <p className="now-playing-artist">{currentTrack?.artist ?? ''}</p>
         </div>
 
-        <div style={{ width: '100%', maxWidth: 420, marginTop: '1.5rem' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5em' }}>
+        <div className="now-playing-controls">
+          <div className="now-playing-seek-row">
             <span className="small-text">{formatDuration(currentTime)}</span>
             <input
               type="range"
@@ -109,11 +107,11 @@ export default function NowPlayingView({
             />
             <span className="small-text">{formatDuration(duration)}</span>
           </div>
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '0.6em', marginTop: '0.75rem' }}>
-            <button onClick={onToggleShuffle} title="Lecture aléatoire" aria-pressed={shuffle}>
+          <div className="now-playing-transport">
+            <button className="player-bar-icon-btn" onClick={onToggleShuffle} title="Lecture aléatoire" aria-pressed={shuffle}>
               <Shuffle size={18} />
             </button>
-            <button onClick={onPrevious} disabled={!hasPrevious} title="Précédent">
+            <button className="player-bar-icon-btn" onClick={onPrevious} disabled={!hasPrevious} title="Précédent">
               <SkipBack size={18} />
             </button>
             <button
@@ -124,15 +122,23 @@ export default function NowPlayingView({
             >
               {isPlaying ? <Pause size={20} /> : <Play size={20} />}
             </button>
-            <button onClick={onNext} disabled={!hasNext} title="Suivant">
+            <button className="player-bar-icon-btn" onClick={onNext} disabled={!hasNext} title="Suivant">
               <SkipForward size={18} />
+            </button>
+            <button
+              className="player-bar-icon-btn"
+              onClick={cycleRepeat}
+              title="Répétition"
+              aria-pressed={repeatMode !== 'off'}
+            >
+              {repeatMode === 'one' ? <Repeat1 size={18} /> : <Repeat size={18} />}
             </button>
           </div>
         </div>
       </div>
 
-      <div style={{ width: 360, flexShrink: 0, paddingTop: '2rem', height: '100%', display: 'flex', flexDirection: 'column' }}>
-        <div style={{ display: 'flex', gap: '0.5em', marginBottom: '0.75em' }}>
+      <div className="now-playing-right">
+        <div className="now-playing-tabs">
           <button
             className={rightTab === 'lyrics' ? 'btn-primary' : undefined}
             onClick={() => setRightTab('lyrics')}
@@ -149,7 +155,7 @@ export default function NowPlayingView({
           </button>
         </div>
 
-        <div className="now-playing-tab-panel" style={{ flex: 1 }}>
+        <div className="now-playing-tab-panel">
           {rightTab === 'lyrics' ? (
             <LyricsPanel lyrics={lyrics} activeLyric={activeLyric} onSeek={seek} />
           ) : (

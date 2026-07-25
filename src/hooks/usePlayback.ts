@@ -39,6 +39,7 @@ export function usePlayback(currentTrack: PlayableTrack | null, resumeState: Res
   const [volume, setVolume] = useState(0.8)
   const [cover, setCover] = useState<string | null>(null)
   const [lyrics, setLyrics] = useState<LyricLine[]>([])
+  const [repeatMode, setRepeatMode] = useState<'off' | 'one' | 'all'>('off')
   // Un seul essai de reprise par lancement d'app — une fois consommé (ou
   // dépassé par une navigation manuelle), tout changement de titre suivant
   // reprend le comportement normal (lecture immédiate).
@@ -146,6 +147,11 @@ export function usePlayback(currentTrack: PlayableTrack | null, resumeState: Res
     setCurrentTime(value)
   }
 
+  // Cycle façon Spotify : off → all → one → off.
+  function cycleRepeat() {
+    setRepeatMode((m) => (m === 'off' ? 'all' : m === 'all' ? 'one' : 'off'))
+  }
+
   // Baisse doucement le volume puis met en pause — appelé quand une pré-écoute
   // ailleurs dans l'app (DuplicatesView) démarre pendant une lecture en cours,
   // pour ne jamais superposer deux sons à une coupure nette. Renvoie true si
@@ -185,9 +191,11 @@ export function usePlayback(currentTrack: PlayableTrack | null, resumeState: Res
     cover,
     lyrics,
     activeLyric,
+    repeatMode,
     togglePlay,
     seek,
     setVolume,
+    cycleRepeat,
     duck,
     unduck,
     handleTimeUpdate: (e: React.SyntheticEvent<HTMLAudioElement>) => setCurrentTime(e.currentTarget.currentTime),

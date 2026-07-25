@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react'
+import { Mic2 } from 'lucide-react'
 import type { LyricLine } from '../lib/lrc'
 
 interface LyricsPanelProps {
@@ -18,7 +19,12 @@ export default function LyricsPanel({ lyrics, activeLyric, onSeek }: LyricsPanel
   }, [activeLyric])
 
   if (lyrics.length === 0) {
-    return <p className="small-text">Pas de paroles disponibles pour ce titre.</p>
+    return (
+      <div className="lyrics-empty">
+        <Mic2 size={32} className="lyrics-empty-icon" />
+        <p className="small-text">Aucune parole disponible</p>
+      </div>
+    )
   }
 
   return (
