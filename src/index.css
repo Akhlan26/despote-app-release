@@ -634,6 +634,28 @@ a {
   border-bottom: 1px solid var(--border-dim);
 }
 
+.track-cell-main {
+  display: flex;
+  flex-direction: column;
+  gap: 0.1em;
+}
+
+.track-cell-title {
+  font-weight: 600;
+  font-size: 0.85rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.track-cell-artist {
+  font-size: 0.75rem;
+  color: var(--text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .card {
   background: var(--bg-elevated);
   border: var(--border-width) solid var(--border);

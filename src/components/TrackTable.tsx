@@ -24,11 +24,11 @@ interface TrackTableProps {
   onDeleteTrack: (trackId: number) => void
 }
 
-// Colonnes physiques réelles du tableau (7 <td> par ligne — le premier <th>
+// Colonnes physiques réelles du tableau (6 <td> par ligne — le premier <th>
 // du <thead> fait colSpan={2} pour couvrir pochette+titre en une seule
 // en-tête) — pour que les lignes d'espacement de la virtualisation couvrent
 // toute la largeur sans casser la grille de colonnes.
-const COLUMN_COUNT = 7
+const COLUMN_COUNT = 6
 
 // Estimation initiale d'une hauteur de ligne (pochette 36px + padding
 // vertical des cellules ~14px + bordure 1px) : affinée automatiquement par
@@ -145,7 +145,6 @@ function TrackTable({
       <thead>
         <tr>
           <th colSpan={2}>Titre</th>
-          <th>Artiste</th>
           <th>Album</th>
           <th style={{ textAlign: 'right' }}>Durée</th>
           <th style={{ textAlign: 'center' }}>Téléchargé</th>
@@ -182,8 +181,12 @@ function TrackTable({
               <td style={{ width: 44, paddingRight: 0 }}>
                 <TrackCover trackId={t.id} downloaded={t.downloaded} playing={t.id === currentTrackId && isPlaying} />
               </td>
-              <td className="track-table-title">{t.title}</td>
-              <td>{t.artist}</td>
+              <td className="track-table-title">
+                <div className="track-cell-main">
+                  <span className="track-cell-title">{t.title}</span>
+                  <span className="track-cell-artist">{t.artist}</span>
+                </div>
+              </td>
               <td>{t.album ?? '—'}</td>
               <td style={{ textAlign: 'right' }}>{formatDuration(t.duration)}</td>
               {/* Pas de couleur codée en dur : hérite de currentColor, donc
