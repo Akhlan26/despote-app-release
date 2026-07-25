@@ -2033,6 +2033,32 @@ a {
   margin-top: 0.7em;
 }
 
+.settings-field-label-mt {
+  margin-top: 1em;
+}
+
+.settings-row-mt {
+  margin-top: 0.8em;
+}
+
+.settings-row-mt-sm {
+  margin-top: 0.4em;
+}
+
+.settings-download-item {
+  margin: 0.3em 0;
+}
+
+.settings-last-progress {
+  display: flex;
+  align-items: center;
+  gap: 0.4em;
+}
+
+.settings-failures-box {
+  margin-top: 0.4em;
+}
+
 /* Nuancier d'accent (Réglages > Apparence) : chaque pastille est un bouton
    carré plein de sa couleur — l'état sélectionné se lit via la coche à
    l'intérieur (rendue dans SettingsView.tsx), pas un contour additionnel. */

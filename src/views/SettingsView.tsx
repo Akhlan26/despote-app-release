@@ -253,7 +253,7 @@ export default function SettingsView(props: SettingsViewProps) {
             </div>
           </div>
 
-          <p className="field-label" style={{ marginTop: '1em' }}>
+          <p className="field-label settings-field-label-mt">
             Couleur des boutons
           </p>
           <div className="settings-row" role="group" aria-label="Couleur des boutons">
@@ -335,7 +335,7 @@ export default function SettingsView(props: SettingsViewProps) {
 
           {connected && (
             <>
-              <div className="settings-row" style={{ marginTop: '0.8em' }}>
+              <div className="settings-row settings-row-mt">
                 <button className="btn-primary" onClick={onImport} disabled={importing}>
                   {importing ? 'Import en cours (peut prendre plusieurs minutes)...' : 'Importer playlists + titres likés'}
                 </button>
@@ -374,7 +374,7 @@ export default function SettingsView(props: SettingsViewProps) {
                 </ul>
               )}
               {syncError && <p className="error-text">Erreur : {syncError}</p>}
-              <div className="settings-row" style={{ marginTop: '0.4em' }}>
+              <div className="settings-row settings-row-mt-sm">
                 <button onClick={onReconcile} disabled={reconciling}>
                   {reconciling ? 'Réconciliation...' : 'Réconciliation complète des titres likés'}
                 </button>
@@ -445,13 +445,13 @@ export default function SettingsView(props: SettingsViewProps) {
             )}
           </div>
           {Object.values(downloadingNow).map((t, i) => (
-            <p key={i} className="small-text" style={{ margin: '0.3em 0' }}>
+            <p key={i} className="small-text settings-download-item">
               <Spinner />
               {t.artist} — {t.title}
             </p>
           ))}
           {failedTracks.length > 0 && (
-            <div className="scroll-box" style={{ marginTop: '0.4em' }}>
+            <div className="scroll-box settings-failures-box">
               {failedTracks.map((f, i) => (
                 <div key={i}>
                   {f.artist} — {f.title} : {f.error}
@@ -460,7 +460,7 @@ export default function SettingsView(props: SettingsViewProps) {
             </div>
           )}
           {lastProgress && (
-            <p className="small-text" style={{ display: 'flex', alignItems: 'center', gap: '0.4em' }}>
+            <p className="small-text settings-last-progress">
               {lastProgress.status === 'completed' && (
                 <>
                   <CheckCircle2 size={14} /> {lastProgress.artist} — {lastProgress.title}
