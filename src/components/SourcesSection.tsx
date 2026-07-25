@@ -131,9 +131,9 @@ export default function SourcesSection({
         </p>
 
         {sources.length > 0 && (
-          <ul className="small-text" style={{ listStyle: 'none', padding: 0 }}>
+          <ul className="small-text sources-list">
             {sources.map((s) => (
-              <li key={s.id} className="settings-row" style={{ justifyContent: 'space-between', margin: '0.3em 0' }}>
+              <li key={s.id} className="settings-row sources-list-row">
                 <span>
                   {s.label} ({s.type === 'folder' ? 'dossier' : 'SFTP'})
                   {s.lastScanAt && ` — dernier scan : ${new Date(s.lastScanAt).toLocaleString('fr-FR')}`}
@@ -167,7 +167,7 @@ export default function SourcesSection({
         {scanError && <p className="error-text">Erreur : {scanError}</p>}
       </div>
 
-      <div className="card" style={{ marginTop: '0.6em' }}>
+      <div className="card sources-form-card">
         <p className="field-label">Ajouter une source</p>
         <div className="settings-row">
           <div className="segmented" role="group" aria-label="Type de source">
@@ -200,17 +200,17 @@ export default function SourcesSection({
           aria-label="Nom de la source"
           value={label}
           onChange={(e) => setLabel(e.target.value)}
-          style={{ marginTop: '0.5em' }}
+          className="sources-mt"
         />
 
         {type === 'folder' ? (
-          <div className="settings-row" style={{ marginTop: '0.5em' }}>
+          <div className="settings-row sources-mt">
             <button onClick={handleChooseFolder}>Choisir un dossier</button>
             {folderPath && <span className="small-text">{folderPath}</span>}
           </div>
         ) : (
           <>
-            <div className="settings-row" style={{ marginTop: '0.5em' }}>
+            <div className="settings-row sources-mt">
               <input
                 type="text"
                 placeholder="Hôte"
@@ -230,10 +230,10 @@ export default function SourcesSection({
                   setPort(e.target.value)
                   setTestedFingerprint(null)
                 }}
-                style={{ width: '5em' }}
+                className="sources-port-input"
               />
             </div>
-            <div className="settings-row" style={{ marginTop: '0.5em' }}>
+            <div className="settings-row sources-mt">
               <input
                 type="text"
                 placeholder="Utilisateur"
@@ -264,9 +264,9 @@ export default function SourcesSection({
                 setRemotePath(e.target.value)
                 setTestedFingerprint(null)
               }}
-              style={{ marginTop: '0.5em' }}
+              className="sources-mt"
             />
-            <div className="settings-row" style={{ marginTop: '0.5em' }}>
+            <div className="settings-row sources-mt">
               <button onClick={handleTestSftp} disabled={testing || !host || !username}>
                 {testing ? 'Test en cours...' : 'Tester la connexion'}
               </button>
@@ -282,7 +282,7 @@ export default function SourcesSection({
 
         {formError && <p className="error-text">Erreur : {formError}</p>}
 
-        <div className="settings-row" style={{ marginTop: '0.5em' }}>
+        <div className="settings-row sources-mt">
           <button className="btn-primary" onClick={handleCreate} disabled={creating}>
             {creating ? 'Ajout...' : 'Ajouter la source'}
           </button>
