@@ -1,6 +1,6 @@
 import { memo, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useVirtualizer } from '@tanstack/react-virtual'
-import { Check, Pause, Play } from 'lucide-react'
+import { Pause, Play } from 'lucide-react'
 import { formatDuration } from '../lib/format'
 import type { LibraryTrack, PlaylistOption } from '../lib/types'
 import TrackMenu from './TrackMenu'
@@ -24,11 +24,11 @@ interface TrackTableProps {
   onDeleteTrack: (trackId: number) => void
 }
 
-// Colonnes physiques réelles du tableau (6 <td> par ligne — le premier <th>
+// Colonnes physiques réelles du tableau (5 <td> par ligne — le premier <th>
 // du <thead> fait colSpan={2} pour couvrir pochette+titre en une seule
 // en-tête) — pour que les lignes d'espacement de la virtualisation couvrent
 // toute la largeur sans casser la grille de colonnes.
-const COLUMN_COUNT = 6
+const COLUMN_COUNT = 5
 
 // Estimation initiale d'une hauteur de ligne (pochette 36px + padding
 // vertical des cellules ~14px + bordure 1px) : affinée automatiquement par
@@ -147,7 +147,6 @@ function TrackTable({
           <th colSpan={2}>Titre</th>
           <th>Album</th>
           <th style={{ textAlign: 'right' }}>Durée</th>
-          <th style={{ textAlign: 'center' }}>Téléchargé</th>
           <th></th>
         </tr>
       </thead>
@@ -189,11 +188,6 @@ function TrackTable({
               </td>
               <td>{t.album ?? '—'}</td>
               <td style={{ textAlign: 'right' }}>{formatDuration(t.duration)}</td>
-              {/* Pas de couleur codée en dur : hérite de currentColor, donc
-                  var(--ink) sur une ligne présélectionnée (cf. .track-table
-                  tr.selected td) plutôt qu'une teinte fixe qui deviendrait
-                  illisible sur son fond accent plein. */}
-              <td style={{ textAlign: 'center' }}>{t.downloaded && <Check size={14} />}</td>
               <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
                 {t.downloaded && (
                   <button

@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Music } from 'lucide-react'
+import { Check, Music } from 'lucide-react'
 
 interface TrackCoverProps {
   trackId: number
@@ -48,6 +48,11 @@ export default function TrackCover({ trackId, downloaded, size = 36, playing = f
       {playing && (
         <span className="player-bar-eq" aria-hidden>
           <i /><i /><i />
+        </span>
+      )}
+      {downloaded && !playing && (
+        <span className="track-cover-dl-check" aria-hidden>
+          <Check size={10} />
         </span>
       )}
     </span>

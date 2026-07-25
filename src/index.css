@@ -954,12 +954,28 @@ a {
   border-width: 1px;
 }
 
-/* Ancre position:relative pour l'égaliseur animé (.player-bar-eq) superposé
-   sur une pochette — TrackCover.tsx (liste + file d'attente) et le bloc "En
-   cours de lecture" de QueuePanel.tsx. */
+/* Ancre position:relative pour l'égaliseur animé (.player-bar-eq) et le
+   badge de téléchargement (.track-cover-dl-check) superposés sur une
+   pochette — TrackCover.tsx (liste + file d'attente) et le bloc "En cours
+   de lecture" de QueuePanel.tsx. */
 .track-cover-wrap {
   position: relative;
   display: inline-flex;
+}
+
+/* Repère "déjà téléchargé" en liste, remplace l'ancienne colonne dédiée
+   (cf. audit design #2) — masqué pendant la lecture (le petit égaliseur
+   .player-bar-eq occupe déjà ce coin). */
+.track-cover-dl-check {
+  position: absolute;
+  bottom: 1px;
+  right: 1px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1px;
+  background: rgba(0, 0, 0, 0.6);
+  color: var(--accent);
 }
 
 /* Pochette de playlist (PlaylistCover), carré responsive : remplit toute la
