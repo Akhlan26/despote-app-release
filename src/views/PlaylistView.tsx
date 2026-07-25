@@ -139,9 +139,9 @@ export default function PlaylistView({
           </div>
         )}
 
-        <div style={{ flex: 1, minWidth: 0 }}>
+        <div className="playlist-view-info">
           {isRenaming ? (
-            <div style={{ display: 'flex', gap: '0.4em', alignItems: 'center' }}>
+            <div className="playlist-view-rename-row">
               <label htmlFor="playlist-view-rename" className="sr-only">
                 Renommer la playlist
               </label>
@@ -157,7 +157,7 @@ export default function PlaylistView({
               <button onClick={onCancelRename}>Annuler</button>
             </div>
           ) : (
-            <h2 style={{ display: 'flex', alignItems: 'center', gap: '0.4em' }}>
+            <h2 className="playlist-view-title-row">
               {playlistInfo.name}
               {canManage && (
                 <>
@@ -207,35 +207,39 @@ export default function PlaylistView({
         </p>
       )}
 
-      {downloadingNow.map((t, i) => (
-        <p key={i} className="small-text" style={{ margin: '0.3em 0' }}>
-          <Spinner />
-          {t.artist} — {t.title}
-        </p>
-      ))}
+      {(downloadingNow.length > 0 || progress) && (
+        <div className="playlist-view-status">
+          {downloadingNow.map((t, i) => (
+            <p key={i} className="small-text">
+              <Spinner />
+              {t.artist} — {t.title}
+            </p>
+          ))}
 
-      {progress && (
-        <p className="small-text" style={{ display: 'flex', alignItems: 'center', gap: '0.4em' }}>
-          {progress.status === 'up-to-date' ? (
-            <>
-              <CheckCircle2 size={14} /> Dossier playlist à jour
-            </>
-          ) : progress.status === 'copied' ? (
-            <>
-              <CheckCircle2 size={14} /> {progress.artist} — {progress.title}
-            </>
-          ) : (
-            <>
-              <XCircle size={14} /> {progress.artist} — {progress.title} ({progress.error})
-            </>
+          {progress && (
+            <p className="small-text">
+              {progress.status === 'up-to-date' ? (
+                <>
+                  <CheckCircle2 size={14} /> Dossier playlist à jour
+                </>
+              ) : progress.status === 'copied' ? (
+                <>
+                  <CheckCircle2 size={14} /> {progress.artist} — {progress.title}
+                </>
+              ) : (
+                <>
+                  <XCircle size={14} /> {progress.artist} — {progress.title} ({progress.error})
+                </>
+              )}
+            </p>
           )}
-        </p>
+        </div>
       )}
 
       {failures.length > 0 && (
         <>
           <button onClick={onDownload}>Réessayer les échecs ({failures.length})</button>
-          <div className="scroll-box" style={{ marginTop: '0.4em', marginBottom: '1rem' }}>
+          <div className="scroll-box playlist-view-failures-box">
             {failures.map((f, i) => (
               <div key={i}>
                 {f.artist} — {f.title} : {f.error}

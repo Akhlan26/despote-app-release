@@ -419,6 +419,45 @@ a {
   flex-shrink: 0;
 }
 
+.playlist-view-info {
+  flex: 1;
+  min-width: 0;
+}
+
+.playlist-view-rename-row {
+  display: flex;
+  gap: 0.4em;
+  align-items: center;
+}
+
+.playlist-view-title-row {
+  display: flex;
+  align-items: center;
+  gap: 0.4em;
+}
+
+.playlist-view-status {
+  margin-top: 0.75rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.3em;
+}
+
+/* Réinitialise la marge par défaut du <p> — l'espacement entre lignes vient
+   déjà du gap du conteneur — et aligne icône + texte (Spinner/CheckCircle2/
+   XCircle) sur chaque ligne de statut. */
+.playlist-view-status p {
+  display: flex;
+  align-items: center;
+  gap: 0.4em;
+  margin: 0;
+}
+
+.playlist-view-failures-box {
+  margin-top: 0.4em;
+  margin-bottom: 1rem;
+}
+
 /* Zone "En cours de lecture" du PlayerBar : pochette + titre/artiste
    ensemble ouvrent la vue agrandie — la pochette elle-même reprend son effet
    de "soulèvement" (ombre accent) au survol, plus marqué que le simple
