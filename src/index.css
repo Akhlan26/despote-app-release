@@ -888,6 +888,37 @@ a {
   margin-top: 1em;
 }
 
+.profile-manage-title {
+  display: flex;
+  align-items: center;
+  gap: 0.5em;
+}
+
+.profile-manage-rename-row {
+  display: flex;
+  gap: 0.5em;
+}
+
+.profile-input-flex {
+  flex: 1;
+}
+
+.profile-pin-section-label {
+  margin-top: 1em;
+  display: flex;
+  align-items: center;
+  gap: 0.4em;
+}
+
+.profile-delete-confirm {
+  color: var(--danger);
+}
+
+.profile-delete-row {
+  display: flex;
+  gap: 0.5em;
+}
+
 .profile-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));

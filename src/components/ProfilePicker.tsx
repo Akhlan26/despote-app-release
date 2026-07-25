@@ -684,7 +684,7 @@ function ManageScreen({
       <button className="profile-picker-back" onClick={onBack}>
         <ArrowLeft size={14} /> Retour
       </button>
-      <h2 style={{ display: 'flex', alignItems: 'center', gap: '0.5em' }}>
+      <h2 className="profile-manage-title">
         <User size={18} /> {profile.name}
       </h2>
 
@@ -705,14 +705,14 @@ function ManageScreen({
       <label htmlFor="manage-profile-name" className="field-label">
         Renommer
       </label>
-      <div style={{ display: 'flex', gap: '0.5em' }}>
-        <input id="manage-profile-name" type="text" value={name} onChange={(e) => setName(e.target.value)} style={{ flex: 1 }} />
+      <div className="profile-manage-rename-row">
+        <input id="manage-profile-name" type="text" value={name} onChange={(e) => setName(e.target.value)} className="profile-input-flex" />
         <button onClick={saveName} disabled={busy || !name.trim() || name.trim() === profile.name}>
           Enregistrer
         </button>
       </div>
 
-      <p className="small-text" style={{ marginTop: '1em', display: 'flex', alignItems: 'center', gap: '0.4em' }}>
+      <p className="small-text profile-pin-section-label">
         <KeyRound size={14} /> {profile.hasPin ? 'Changer le code' : 'Ajouter un code'}
       </p>
       <label htmlFor="manage-profile-pin" className="field-label">
@@ -725,9 +725,9 @@ function ManageScreen({
         placeholder={profile.hasPin ? 'Nouveau code (laisser vide pour retirer)' : 'Nouveau code'}
         value={pin}
         onChange={(e) => setPin(e.target.value)}
-        style={{ width: '100%' }}
+        className="profile-input-full"
       />
-      <label htmlFor="manage-profile-pin-confirm" className="field-label" style={{ marginTop: '0.5em' }}>
+      <label htmlFor="manage-profile-pin-confirm" className="field-label profile-field-label-mt">
         Confirmer
       </label>
       <input
@@ -738,9 +738,9 @@ function ManageScreen({
         value={pinConfirm}
         onChange={(e) => setPinConfirm(e.target.value)}
         disabled={pin.length === 0}
-        style={{ width: '100%' }}
+        className="profile-input-full"
       />
-      <button onClick={savePin} disabled={busy} style={{ marginTop: '0.5em' }}>
+      <button onClick={savePin} disabled={busy} className="profile-submit-btn-mt">
         {pin.length === 0 && profile.hasPin ? 'Retirer le code' : 'Enregistrer le code'}
       </button>
 
@@ -753,8 +753,8 @@ function ManageScreen({
             titres déjà téléchargés restent sur le disque.
           </p>
           {deleteArmed ? (
-            <div style={{ display: 'flex', gap: '0.5em' }}>
-              <button onClick={confirmDelete} disabled={busy} style={{ color: 'var(--danger)' }}>
+            <div className="profile-delete-row">
+              <button onClick={confirmDelete} disabled={busy} className="profile-delete-confirm">
                 <Trash2 size={14} /> Confirmer la suppression
               </button>
               <button onClick={() => setDeleteArmed(false)} disabled={busy}>
