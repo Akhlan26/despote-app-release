@@ -2090,3 +2090,11 @@ a {
   justify-content: center;
   border: var(--border-width) solid var(--border);
 }
+
+/* var(--ink), pas var(--bg) : --ink est la teinte fixe (#0a0a0a) réservée au
+   contenu posé sur un fond --accent plein (cf. .btn-primary, .sidebar-item.active,
+   .segmented button[aria-pressed]) — var(--bg) varie en mode clair (~#f5f0e8)
+   et y serait illisible sur les pastilles saturées. */
+.settings-swatch-check {
+  color: var(--ink);
+}

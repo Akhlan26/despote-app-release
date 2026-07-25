@@ -266,7 +266,7 @@ export default function SettingsView(props: SettingsViewProps) {
                 aria-pressed={themeAccent === a.key}
                 style={{ background: a.color }}
               >
-                {themeAccent === a.key && <Check size={16} color="#0a0a0a" />}
+                {themeAccent === a.key && <Check size={16} className="settings-swatch-check" />}
               </button>
             ))}
           </div>
