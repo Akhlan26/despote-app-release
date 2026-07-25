@@ -858,6 +858,13 @@ a {
   padding: 1rem 0 0.5rem;
 }
 
+.profile-pin-input {
+  text-align: center;
+  font-size: 1.1rem;
+  letter-spacing: 0.3em;
+  width: 10em;
+}
+
 .profile-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));

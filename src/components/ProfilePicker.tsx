@@ -364,7 +364,7 @@ function PinScreen({
           disabled={checking || lockedForSeconds !== null}
           onChange={(e) => setPin(e.target.value)}
           onKeyDown={(e) => e.key === 'Enter' && pin.length >= 4 && submit()}
-          style={{ textAlign: 'center', fontSize: '1.1rem', letterSpacing: '0.3em', width: '10em' }}
+          className="profile-pin-input"
         />
         <button
           className="btn-primary"
