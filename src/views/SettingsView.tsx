@@ -444,12 +444,14 @@ export default function SettingsView(props: SettingsViewProps) {
               <button onClick={onRetryFailed}>Réessayer les échecs ({failedTracks.length})</button>
             )}
           </div>
-          {Object.values(downloadingNow).map((t, i) => (
-            <p key={i} className="small-text settings-download-item">
-              <Spinner />
-              {t.artist} — {t.title}
-            </p>
-          ))}
+          <div className="settings-downloading-list">
+            {Object.values(downloadingNow).map((t, i) => (
+              <div key={i} className="settings-downloading-item">
+                <Spinner />
+                <span className="settings-downloading-name">{t.artist} — {t.title}</span>
+              </div>
+            ))}
+          </div>
           {failedTracks.length > 0 && (
             <div className="scroll-box settings-failures-box">
               {failedTracks.map((f, i) => (

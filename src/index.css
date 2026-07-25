@@ -2045,8 +2045,27 @@ a {
   margin-top: 0.4em;
 }
 
-.settings-download-item {
-  margin: 0.3em 0;
+.settings-downloading-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25em;
+  margin: 0.5em 0;
+}
+
+.settings-downloading-item {
+  display: flex;
+  align-items: center;
+  gap: 0.5em;
+  font-size: 0.8rem;
+  color: var(--text-secondary);
+  overflow: hidden;
+}
+
+.settings-downloading-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 1;
 }
 
 .settings-last-progress {
