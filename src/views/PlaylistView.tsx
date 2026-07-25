@@ -3,6 +3,7 @@ import { ArrowLeft, CheckCircle2, Download, ImageOff, ImagePlus, Pause, Pencil, 
 import { ProgressBar, Spinner } from '../components/Indicators'
 import PlaylistCover from '../components/PlaylistCover'
 import TrackTable from '../components/TrackTable'
+import { formatDuration } from '../lib/format'
 import type { LibraryTrack, PlaylistInfo, PlaylistOption } from '../lib/types'
 
 interface PlaylistProgressInfo {
@@ -125,6 +126,8 @@ export default function PlaylistView({
         : (100 * playlistInfo.downloadedCount) / playlistInfo.trackCount
       : 0
 
+  const totalSeconds = tracks.reduce((acc, t) => acc + (t.duration ?? 0), 0)
+
   return (
     <>
       {onBack && (
@@ -160,7 +163,7 @@ export default function PlaylistView({
             <h2 className="playlist-hero-title">{playlistInfo.name}</h2>
           )}
           <p className="small-text">
-            {tracks.length} titre{tracks.length > 1 ? 's' : ''}
+            {tracks.length} titre{tracks.length > 1 ? 's' : ''} • {formatDuration(totalSeconds)}
           </p>
 
           <div className="playlist-hero-actions">
