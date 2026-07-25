@@ -817,6 +817,10 @@ a {
   line-height: 1.6;
 }
 
+.onboarding-input-full {
+  width: 100%;
+}
+
 .onboarding-back,
 .profile-picker-back {
   background: none;

@@ -185,7 +185,13 @@ export default function OnboardingWizard({ onComplete, onCancel }: OnboardingWiz
             <label htmlFor="onboarding-redirect-uri" className="field-label">
               Adresse de redirection
             </label>
-            <input id="onboarding-redirect-uri" type="text" value={redirectUri} readOnly style={{ width: '100%' }} />
+            <input
+              id="onboarding-redirect-uri"
+              type="text"
+              value={redirectUri}
+              readOnly
+              className="onboarding-input-full"
+            />
             <p>
               <button onClick={handleCopyRedirectUri}>{copied ? 'Copié !' : 'Copier'}</button>{' '}
               <button className="btn-primary" onClick={() => setScreen(4)}>
@@ -217,7 +223,7 @@ export default function OnboardingWizard({ onComplete, onCancel }: OnboardingWiz
               value={clientIdInput}
               onChange={(e) => handleClientIdChange(e.target.value)}
               placeholder="Collez votre Client ID ici"
-              style={{ width: '100%' }}
+              className="onboarding-input-full"
             />
             <p>
               <button onClick={handleValidate} disabled={validating || clientIdInput.trim().length === 0}>
