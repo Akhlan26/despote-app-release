@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { CheckCircle2, CircleDashed, Download, ImageOff, ImagePlus, MoreVertical, Pause, Pencil, Plus, Trash2 } from 'lucide-react'
+import { CheckCircle2, CircleDashed, Download, ImageOff, ImagePlus, LayoutGrid, MoreVertical, Pause, Pencil, Plus, Trash2 } from 'lucide-react'
 import type { PlaylistInfo } from '../lib/types'
 import PlaylistCover from './PlaylistCover'
 
@@ -195,7 +195,10 @@ export default function PlaylistsGrid({
 
       <div className="playlists-grid">
         {realPlaylists.length === 0 && (
-          <p className="small-text">Aucune playlist pour l'instant — importe depuis Spotify ou crée-en une ci-dessus.</p>
+          <div className="empty-state">
+            <LayoutGrid size={40} opacity={0.25} />
+            <p className="small-text">Aucune playlist — importe depuis Spotify ou crée-en une ci-dessus.</p>
+          </div>
         )}
         {realPlaylists.map((p) => {
           const isRenaming = renamingPlaylistId === p.id
