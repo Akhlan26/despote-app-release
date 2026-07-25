@@ -320,7 +320,7 @@ function DedupSideView({
           }}
           onDoubleClick={(e) => e.stopPropagation()}
           title="Pré-écoute (30 s)"
-          style={{ marginTop: '0.4rem' }}
+          className="duplicates-preview-btn"
         >
           {previewing ? <Pause size={14} /> : <Play size={14} />} {previewing ? 'Pause' : 'Écouter'}
         </button>

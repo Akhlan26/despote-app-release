@@ -2033,6 +2033,10 @@ a {
   border-color: var(--border-dim);
 }
 
+.duplicates-preview-btn {
+  margin-top: 0.4rem;
+}
+
 .dedup-actions {
   display: flex;
   flex-wrap: wrap;
