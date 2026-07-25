@@ -99,9 +99,9 @@ export default function QueuePanel({
           <div className="queue-now-playing">
             <span className="track-cover-wrap">
               {cover ? (
-                <img src={cover} alt="" className="cover-art" style={{ width: 40, height: 40 }} />
+                <img src={cover} alt="" className="cover-art queue-now-playing-cover" />
               ) : (
-                <div className="cover-art" style={{ width: 40, height: 40 }} />
+                <div className="cover-art queue-now-playing-cover" />
               )}
               {isPlaying && (
                 <span className="player-bar-eq" aria-hidden>
@@ -109,7 +109,7 @@ export default function QueuePanel({
                 </span>
               )}
             </span>
-            <div style={{ minWidth: 0 }}>
+            <div className="queue-now-playing-meta">
               <p className="queue-track-title">{currentTrack.title}</p>
               <p className="small-text queue-track-artist">{currentTrack.artist}</p>
             </div>

@@ -1346,6 +1346,16 @@ a {
   gap: 0.6em;
 }
 
+.queue-now-playing-cover {
+  width: 40px;
+  height: 40px;
+}
+
+.queue-now-playing-meta {
+  min-width: 0;
+  overflow: hidden;
+}
+
 .queue-track-title {
   margin: 0;
   font-size: 0.85rem;
