@@ -892,6 +892,10 @@ a {
   margin-top: 1em;
 }
 
+.profile-field-btn-mt {
+  margin-top: 0.5em;
+}
+
 .profile-manage-title {
   display: flex;
   align-items: center;

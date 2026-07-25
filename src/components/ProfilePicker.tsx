@@ -746,7 +746,7 @@ function ManageScreen({
         disabled={pin.length === 0}
         className="profile-input-full"
       />
-      <button onClick={savePin} disabled={busy} className="profile-submit-btn-mt">
+      <button onClick={savePin} disabled={busy} className="profile-field-btn-mt">
         {pin.length === 0 && profile.hasPin ? 'Retirer le code' : 'Enregistrer le code'}
       </button>
 
