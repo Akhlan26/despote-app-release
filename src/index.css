@@ -629,6 +629,10 @@ a {
   color: var(--accent);
 }
 
+.track-table tbody tr.active {
+  border-left: 3px solid var(--accent);
+}
+
 .track-table td {
   padding: 0.5em 0.6em;
   border-bottom: 1px solid var(--border-dim);
