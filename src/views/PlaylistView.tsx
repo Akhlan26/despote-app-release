@@ -132,14 +132,14 @@ export default function PlaylistView({
           <ArrowLeft size={16} /> Playlists
         </button>
       )}
-      <div className="playlist-view-header">
+      <div className="playlist-hero">
         {canManage && (
-          <div className="playlist-view-cover">
+          <div className="playlist-hero-cover">
             <PlaylistCover playlistId={playlistInfo.id} coverVersion={playlistInfo.coverVersion} trackIds={coverTrackIds} />
           </div>
         )}
 
-        <div className="playlist-view-info">
+        <div className="playlist-hero-body">
           {isRenaming ? (
             <div className="playlist-view-rename-row">
               <label htmlFor="playlist-view-rename" className="sr-only">
@@ -157,45 +157,43 @@ export default function PlaylistView({
               <button onClick={onCancelRename}>Annuler</button>
             </div>
           ) : (
-            <h2 className="playlist-view-title-row">
-              {playlistInfo.name}
-              {canManage && (
-                <>
-                  <button onClick={onStartRename} title="Renommer">
-                    <Pencil size={14} />
-                  </button>
-                  <button onClick={onChangeCover} title="Changer la pochette">
-                    <ImagePlus size={14} />
-                  </button>
-                  {playlistInfo.coverVersion !== null && (
-                    <button onClick={onRemoveCover} title="Retirer la pochette">
-                      <ImageOff size={14} />
-                    </button>
-                  )}
-                </>
-              )}
-            </h2>
+            <h2 className="playlist-hero-title">{playlistInfo.name}</h2>
           )}
           <p className="small-text">
             {tracks.length} titre{tracks.length > 1 ? 's' : ''}
           </p>
-        </div>
 
-        <div className="playlist-view-actions">
-          {isDownloading ? (
-            <button onClick={onPause}>
-              <Pause size={16} /> Mettre en pause
-            </button>
-          ) : (
-            <button className="btn-primary" onClick={onDownload}>
-              <Download size={16} /> Télécharger
-            </button>
-          )}
-          {canManage && (
-            <button onClick={onDelete} title="Supprimer la playlist">
-              <Trash2 size={16} />
-            </button>
-          )}
+          <div className="playlist-hero-actions">
+            {isDownloading ? (
+              <button onClick={onPause}>
+                <Pause size={16} /> Mettre en pause
+              </button>
+            ) : (
+              <button className="btn-primary" onClick={onDownload}>
+                <Download size={16} /> Télécharger
+              </button>
+            )}
+            {canManage && !isRenaming && (
+              <>
+                <button onClick={onStartRename} title="Renommer">
+                  <Pencil size={14} />
+                </button>
+                <button onClick={onChangeCover} title="Changer la pochette">
+                  <ImagePlus size={14} />
+                </button>
+                {playlistInfo.coverVersion !== null && (
+                  <button onClick={onRemoveCover} title="Retirer la pochette">
+                    <ImageOff size={14} />
+                  </button>
+                )}
+              </>
+            )}
+            {canManage && (
+              <button onClick={onDelete} title="Supprimer la playlist">
+                <Trash2 size={16} />
+              </button>
+            )}
+          </div>
         </div>
       </div>
 

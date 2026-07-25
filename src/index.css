@@ -388,52 +388,53 @@ a {
   margin: 0 0 0.9rem;
 }
 
-/* Header de PlaylistView : nom/renommer à gauche, actions de téléchargement
-   à droite — passe en colonne sur une fenêtre étroite plutôt que de
-   compresser les boutons. */
-.playlist-view-header {
+/* Hero de PlaylistView : grande pochette + nom/actions — passe en colonne
+   sur une fenêtre étroite plutôt que de compresser les boutons. Remplace
+   l'ancien .playlist-view-header (pochette 96px, actions séparées du nom). */
+.playlist-hero {
   display: flex;
+  gap: 1.5rem;
   align-items: flex-start;
-  justify-content: space-between;
-  gap: 1rem;
-  flex-wrap: wrap;
-  margin-bottom: 0.9rem;
-}
-
-.playlist-view-header h2 {
-  margin: 0 0 0.2rem;
+  margin-bottom: 1.5rem;
 }
 
 /* Largeur fixe : PlaylistCover se dimensionne en 100%/aspect-ratio:1 (cf.
-   son commentaire) pour s'adapter à n'importe quel conteneur — ici un header
+   son commentaire) pour s'adapter à n'importe quel conteneur — ici un hero
    de taille fixe, pas une grille flexible comme PlaylistsGrid. */
-.playlist-view-cover {
-  width: 96px;
+.playlist-hero-cover {
+  width: 200px;
   flex-shrink: 0;
 }
 
-.playlist-view-actions {
-  display: flex;
-  align-items: center;
-  gap: 0.5em;
-  flex-shrink: 0;
-}
-
-.playlist-view-info {
+.playlist-hero-body {
   flex: 1;
   min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.4em;
+}
+
+.playlist-hero-title {
+  margin: 0;
+  font-size: 2rem;
+  font-weight: 900;
+  text-transform: uppercase;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.playlist-hero-actions {
+  display: flex;
+  gap: 0.5em;
+  flex-wrap: wrap;
+  margin-top: 0.5em;
 }
 
 .playlist-view-rename-row {
   display: flex;
   gap: 0.4em;
   align-items: center;
-}
-
-.playlist-view-title-row {
-  display: flex;
-  align-items: center;
-  gap: 0.4em;
 }
 
 .playlist-view-status {
