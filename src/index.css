@@ -2114,6 +2114,10 @@ a {
   margin-top: 0.4em;
 }
 
+.settings-spotify-status {
+  margin-top: 1em;
+}
+
 .sources-list {
   list-style: none;
   padding: 0;

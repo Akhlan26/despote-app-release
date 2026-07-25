@@ -314,7 +314,7 @@ export default function SettingsView(props: SettingsViewProps) {
           </div>
           {updateStatus && <p className="small-text">{updateStatusLabel(updateStatus)}</p>}
 
-          <p style={{ marginTop: '1em' }}>Spotify : {connected ? 'connecté' : 'non connecté'}</p>
+          <p className="settings-spotify-status">Spotify : {connected ? 'connecté' : 'non connecté'}</p>
           {!connected && usingExternalSource && (
             <p className="small-text">
               Vous utilisez une source externe (dossier, NAS, SFTP) — connecter Spotify reste
