@@ -525,11 +525,11 @@ function CreateScreen({
         value={name}
         onChange={(e) => setName(e.target.value)}
         autoFocus
-        style={{ width: '100%' }}
+        className="profile-input-full"
       />
 
-      <p className="small-text" style={{ marginTop: '1em' }}>
-        <label style={{ display: 'flex', alignItems: 'center', gap: '0.4em', cursor: 'pointer' }}>
+      <p className="small-text profile-field-mt">
+        <label className="profile-checkbox-label">
           <input type="checkbox" checked={wantsPin} onChange={(e) => setWantsPin(e.target.checked)} />
           Protéger ce profil par un code (recommandé si d'autres personnes utilisent cet ordinateur)
         </label>
@@ -537,7 +537,7 @@ function CreateScreen({
 
       {wantsPin && (
         <>
-          <label htmlFor="create-profile-pin" className="field-label" style={{ marginTop: '0.5em' }}>
+          <label htmlFor="create-profile-pin" className="field-label profile-field-label-mt">
             Code
           </label>
           <input
@@ -547,9 +547,9 @@ function CreateScreen({
             placeholder="Code (4 caractères minimum)"
             value={pin}
             onChange={(e) => setPin(e.target.value)}
-            style={{ width: '100%' }}
+            className="profile-input-full"
           />
-          <label htmlFor="create-profile-pin-confirm" className="field-label" style={{ marginTop: '0.5em' }}>
+          <label htmlFor="create-profile-pin-confirm" className="field-label profile-field-label-mt">
             Confirmer le code
           </label>
           <input
@@ -559,14 +559,14 @@ function CreateScreen({
             placeholder="Confirmer le code"
             value={pinConfirm}
             onChange={(e) => setPinConfirm(e.target.value)}
-            style={{ width: '100%' }}
+            className="profile-input-full"
           />
         </>
       )}
 
       {error && <p className="error-text">{error}</p>}
 
-      <button className="btn-primary" onClick={submit} disabled={creating} style={{ marginTop: '1em' }}>
+      <button className="btn-primary profile-submit-btn-mt" onClick={submit} disabled={creating}>
         {creating ? 'Création...' : 'Créer et continuer'}
       </button>
     </>

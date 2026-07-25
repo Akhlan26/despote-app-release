@@ -865,6 +865,29 @@ a {
   width: 10em;
 }
 
+.profile-input-full {
+  width: 100%;
+}
+
+.profile-field-mt {
+  margin-top: 1em;
+}
+
+.profile-checkbox-label {
+  display: flex;
+  align-items: center;
+  gap: 0.4em;
+  cursor: pointer;
+}
+
+.profile-field-label-mt {
+  margin-top: 0.5em;
+}
+
+.profile-submit-btn-mt {
+  margin-top: 1em;
+}
+
 .profile-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
