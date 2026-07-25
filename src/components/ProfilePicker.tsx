@@ -255,6 +255,12 @@ function GridScreen({
       <p className="small-text">Chaque profil a sa propre bibliothèque, son propre compte Spotify.</p>
 
       <div className="profile-grid">
+        {profiles.length === 0 && (
+          <div className="empty-state">
+            <User size={40} opacity={0.25} />
+            <p className="small-text">Aucun profil — crée-en un pour commencer.</p>
+          </div>
+        )}
         {profiles.map((p) => (
           <div key={p.id} className="profile-tile-wrap">
             <button className="profile-tile" onClick={() => onSelect(p)}>
