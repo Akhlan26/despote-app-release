@@ -1177,6 +1177,21 @@ a {
   transition: width 0.3s;
 }
 
+.progress-bar-wrap {
+  display: flex;
+  align-items: center;
+  gap: 0.5em;
+}
+
+.progress-bar-label {
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  color: var(--text-secondary);
+  flex-shrink: 0;
+  min-width: 3em;
+  text-align: right;
+}
+
 /* File d'attente façon Spotify (cf. QueuePanel.tsx) : "En cours de lecture"
    (piste actuelle) → "Prochain titre" (file manuelle, glissable) → "Suivant
    depuis : <contexte>" (continuation automatique bibliothèque/playlist). */

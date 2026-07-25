@@ -197,7 +197,7 @@ export default function PlaylistView({
         </div>
       </div>
 
-      {playlistInfo.trackCount > 0 && <ProgressBar percent={percent} />}
+      {playlistInfo.trackCount > 0 && <ProgressBar percent={percent} label={`${Math.round(percent)}%`} />}
 
       {errorMessage && (
         <p className="error-text">

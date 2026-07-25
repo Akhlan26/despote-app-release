@@ -1,8 +1,15 @@
-export function ProgressBar({ percent }: { percent: number }) {
+export function ProgressBar({ percent, label }: { percent: number; label?: string }) {
   const clamped = Math.min(100, Math.max(0, percent))
-  return (
+  const track = (
     <div className="progress-track">
       <div className="progress-fill" style={{ width: `${clamped}%` }} />
+    </div>
+  )
+  if (!label) return track
+  return (
+    <div className="progress-bar-wrap">
+      {track}
+      <span className="progress-bar-label">{label}</span>
     </div>
   )
 }
