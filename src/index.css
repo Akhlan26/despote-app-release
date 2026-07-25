@@ -1358,7 +1358,7 @@ a {
 
 .queue-track-title {
   margin: 0;
-  font-size: 0.85rem;
+  font-size: 0.82rem;
   font-weight: 600;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1367,6 +1367,9 @@ a {
 
 .queue-track-artist {
   margin: 0.15em 0 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .queue-list {
@@ -1424,11 +1427,11 @@ a {
 
 .queue-track-label {
   flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 0.05em;
   min-width: 0;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 0.85rem;
 }
 
 .queue-item-readonly .queue-track-label {

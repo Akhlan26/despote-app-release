@@ -150,7 +150,8 @@ export default function QueuePanel({
                 <GripVertical size={14} className="queue-grip" />
                 <TrackCover trackId={t.id} downloaded={t.downloaded} size={32} />
                 <span className="queue-track-label">
-                  {t.title} <span className="small-text">— {t.artist}</span>
+                  <span className="queue-track-title">{t.title}</span>
+                  <span className="queue-track-artist small-text">{t.artist}</span>
                 </span>
                 <button className="queue-item-action" onClick={() => onMove(i, -1)} disabled={i === 0} title="Monter">
                   <ChevronUp size={13} />
@@ -200,7 +201,8 @@ export default function QueuePanel({
                 <GripVertical size={14} className="queue-grip" />
                 <TrackCover trackId={t.id} downloaded={t.downloaded} size={32} />
                 <span className="queue-track-label">
-                  {t.title} <span className="small-text">— {t.artist}</span>
+                  <span className="queue-track-title">{t.title}</span>
+                  <span className="queue-track-artist small-text">{t.artist}</span>
                 </span>
                 <button className="queue-item-action" onClick={() => onRemoveUpcoming(t.id)} title="Retirer">
                   <X size={13} />
