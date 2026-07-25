@@ -31,20 +31,20 @@ function DownloadStatus({ trackCount, downloadedCount }: { trackCount: number; d
   if (trackCount === 0) return null
   if (downloadedCount === 0) {
     return (
-      <span className="small-text" style={{ display: 'flex', alignItems: 'center', gap: '0.3em' }}>
+      <span className="small-text playlist-dl-status">
         <CircleDashed size={14} /> Non téléchargée
       </span>
     )
   }
   if (downloadedCount === trackCount) {
     return (
-      <span className="small-text" style={{ display: 'flex', alignItems: 'center', gap: '0.3em', fontWeight: 700 }}>
+      <span className="small-text playlist-dl-status downloaded">
         <CheckCircle2 size={14} /> Téléchargée
       </span>
     )
   }
   return (
-    <span className="small-text" style={{ display: 'flex', alignItems: 'center', gap: '0.3em' }}>
+    <span className="small-text playlist-dl-status">
       <Download size={14} /> {downloadedCount}/{trackCount}
     </span>
   )
@@ -94,7 +94,7 @@ function PlaylistCardMenu({
   }
 
   return (
-    <div ref={menuRef} style={{ position: 'relative' }}>
+    <div ref={menuRef} className="playlist-card-menu-wrap">
       <button onClick={() => setOpen((v) => !v)} title="Plus d'options" aria-haspopup="menu" aria-expanded={open}>
         <MoreVertical size={16} />
       </button>
@@ -193,13 +193,7 @@ export default function PlaylistsGrid({
         </button>
       </div>
 
-      <div
-        style={{
-          display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fill, minmax(160px, 1fr))',
-          gap: '1.25rem',
-        }}
-      >
+      <div className="playlists-grid">
         {realPlaylists.length === 0 && (
           <p className="small-text">Aucune playlist pour l'instant — importe depuis Spotify ou crée-en une ci-dessus.</p>
         )}

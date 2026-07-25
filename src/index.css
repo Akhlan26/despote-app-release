@@ -1061,6 +1061,12 @@ a {
   color: var(--text-secondary);
 }
 
+.playlists-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+  gap: 1.25rem;
+}
+
 /* Barre de création de playlist (PlaylistsGrid), au-dessus de la grille —
    même geste que l'ancien formulaire de Réglages, juste déplacé au bon
    endroit. */
@@ -1130,6 +1136,20 @@ a {
   align-items: center;
   justify-content: space-between;
   gap: 0.4em;
+}
+
+.playlist-dl-status {
+  display: flex;
+  align-items: center;
+  gap: 0.3em;
+}
+
+.playlist-dl-status.downloaded {
+  font-weight: 700;
+}
+
+.playlist-card-menu-wrap {
+  position: relative;
 }
 
 .playlist-card-menu-popover {
