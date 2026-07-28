@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react'
-import { Mic2 } from 'lucide-react'
+import { useEffect, useMemo, useState } from 'react'
+import { Mic2, LayoutGrid, List } from 'lucide-react'
 import { Spinner } from './Indicators'
+import ArtistImage from './ArtistImage'
 import { formatIpcError } from '../lib/format'
 import type { ArtistSummary } from '../../electron/library/artistAlbum'
 
@@ -17,11 +18,22 @@ type LoadState =
 // bibliothèque (module 04). Se recharge elle-même à chaque montage (comme
 // ArtistView/AlbumView) — lecture SQL locale, pas d'appel réseau ni de cache à
 // invalider, donc pas besoin d'un état partagé dans App.tsx comme `playlists`.
-// Pas de pochette (une mosaïque façon PlaylistCover coûterait un appel IPC par
-// artiste affiché ici, contrairement à une seule playlist ouverte) : un simple
-// avatar générique suffit pour une page de navigation.
+// Portrait via ArtistImage (TheAudioDB, cf. son commentaire) : un seul appel
+// despote-media par tuile, résolu/caché côté main process — zéro IPC dédié
+// ici, chaque <img> se débrouille seule (lazy loading natif).
+// Recherche insensible à la casse ET aux accents ("beyonce" trouve "Beyoncé").
+// Volontairement PAS normalizeArtist (dedupEngine.ts) : celle-ci découpe sur
+// "&"/"feat." et trie les tokens pour comparer deux noms en ENTIER — utile au
+// dédoublonnage, mais elle casserait une recherche par sous-chaîne, qui est le
+// besoin ici.
+function normalizeForSearch(s: string): string {
+  return s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase()
+}
+
 export default function ArtistsGrid({ onSelectArtist }: ArtistsGridProps) {
   const [state, setState] = useState<LoadState>({ status: 'loading' })
+  const [viewMode, setViewMode] = useState<'tiles' | 'list'>('tiles')
+  const [search, setSearch] = useState('')
 
   useEffect(() => {
     window.despote
@@ -29,6 +41,16 @@ export default function ArtistsGrid({ onSelectArtist }: ArtistsGridProps) {
       .then((artists) => setState({ status: 'ready', artists }))
       .catch((err) => setState({ status: 'error', message: formatIpcError(err) }))
   }, [])
+
+  // Filtrage côté client (pas de nouvel appel IPC par frappe, donc pas de
+  // debounce non plus) : listArtists renvoie déjà la liste ENTIÈRE en une
+  // fois, contrairement à la bibliothèque de titres qui est paginée en SQL.
+  const visibleArtists = useMemo(() => {
+    if (state.status !== 'ready') return []
+    const needle = normalizeForSearch(search.trim())
+    if (!needle) return state.artists
+    return state.artists.filter((a) => normalizeForSearch(a.name).includes(needle))
+  }, [state, search])
 
   if (state.status === 'loading') {
     return (
@@ -43,28 +65,91 @@ export default function ArtistsGrid({ onSelectArtist }: ArtistsGridProps) {
     return <p className="error-text">Erreur : {state.message}</p>
   }
 
+  if (state.artists.length === 0) {
+    return (
+      <div className="empty-state">
+        <Mic2 size={40} opacity={0.25} />
+        <p className="small-text">Aucun artiste — importe ta bibliothèque depuis Spotify ou une source.</p>
+      </div>
+    )
+  }
+
   return (
-    <div className="playlists-grid">
-      {state.artists.length === 0 && (
+    <>
+      <div className="playlist-hero-actions">
+        <label htmlFor="artists-search" className="sr-only">
+          Rechercher un artiste
+        </label>
+        <input
+          id="artists-search"
+          type="text"
+          placeholder="Rechercher un artiste..."
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          className="library-search-input"
+        />
+        <button onClick={() => setViewMode('tiles')} aria-pressed={viewMode === 'tiles'} title="Vue tuiles">
+          <LayoutGrid size={16} />
+        </button>
+        <button onClick={() => setViewMode('list')} aria-pressed={viewMode === 'list'} title="Vue liste">
+          <List size={16} />
+        </button>
+      </div>
+
+      {visibleArtists.length === 0 && (
         <div className="empty-state">
-          <Mic2 size={40} opacity={0.25} />
-          <p className="small-text">Aucun artiste — importe ta bibliothèque depuis Spotify ou une source.</p>
+          <p className="small-text">Aucun artiste ne correspond à « {search.trim()} ».</p>
         </div>
       )}
-      {state.artists.map((a) => (
-        <div key={a.id} className="card playlist-card">
-          <button className="playlist-card-main" onClick={() => onSelectArtist(a.id, a.name)}>
-            <div className="cover-art playlist-cover-placeholder">
-              <Mic2 size={36} />
+
+      {viewMode === 'tiles' && visibleArtists.length > 0 && (
+        <div className="playlists-grid">
+          {visibleArtists.map((a) => (
+            <div key={a.id} className="card playlist-card">
+              <button className="playlist-card-main" onClick={() => onSelectArtist(a.id, a.name)}>
+                <ArtistImage artistId={a.id} size={160} alt="" />
+                <p className="playlist-card-name">{a.name}</p>
+                <span className="small-text">
+                  {a.trackCount} titre{a.trackCount > 1 ? 's' : ''} • {a.downloadedCount} téléchargé
+                  {a.downloadedCount > 1 ? 's' : ''}
+                </span>
+              </button>
             </div>
-            <p className="playlist-card-name">{a.name}</p>
-            <span className="small-text">
-              {a.trackCount} titre{a.trackCount > 1 ? 's' : ''} • {a.downloadedCount} téléchargé
-              {a.downloadedCount > 1 ? 's' : ''}
-            </span>
-          </button>
+          ))}
         </div>
-      ))}
-    </div>
+      )}
+
+      {viewMode === 'list' && visibleArtists.length > 0 && (
+        <table className="track-table">
+          <colgroup>
+            <col style={{ width: 44 }} />
+            <col />
+            <col style={{ width: 90 }} />
+            <col style={{ width: 110 }} />
+          </colgroup>
+          <thead>
+            <tr>
+              <th colSpan={2}>Artiste</th>
+              <th style={{ textAlign: 'right' }}>Titres</th>
+              <th style={{ textAlign: 'right' }}>Téléchargés</th>
+            </tr>
+          </thead>
+          <tbody>
+            {visibleArtists.map((a) => (
+              <tr key={a.id} onClick={() => onSelectArtist(a.id, a.name)}>
+                <td style={{ width: 44, paddingRight: 0 }}>
+                  <ArtistImage artistId={a.id} size={40} alt="" />
+                </td>
+                <td className="track-table-title">
+                  <span className="track-cell-title">{a.name}</span>
+                </td>
+                <td style={{ textAlign: 'right' }}>{a.trackCount}</td>
+                <td style={{ textAlign: 'right' }}>{a.downloadedCount}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </>
   )
 }

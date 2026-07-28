@@ -11,6 +11,8 @@ import {
   type SpotifyAlbumTrackSimplified,
 } from '../spotify/api'
 import { upsertTrack } from '../import/spotifyImport'
+import { normalizeArtist } from './dedupEngine'
+import { getTrackCoverFile } from './tracks'
 import { getActiveProfile } from '../profiles/activeProfile'
 import { getProfileDataDir } from '../profiles/profileStore'
 
@@ -365,6 +367,226 @@ export async function getSpotifyCoverFile(srcUrl: string): Promise<{ path: strin
   }
 
   const res = await fetch(srcUrl)
+  if (!res.ok) return null
+  const buffer = Buffer.from(await res.arrayBuffer())
+  await fs.mkdir(dir, { recursive: true })
+  await fs.writeFile(cachedPath, buffer)
+  return { path: cachedPath, contentType: res.headers.get('content-type') ?? 'image/jpeg' }
+}
+
+// Portrait d'artiste (complément non-Spotify) : TheAudioDB, base
+// communautaire libre et gratuite — marche pour TOUT artiste local ayant un
+// nom, y compris sans lien Spotify (spotify_artist_id NULL). Premier pas
+// concret vers la "solution hors connexion Spotify" actée en backlog le
+// 27/07/2026 (cf. Journal du module) : contrairement aux pochettes d'album,
+// un portrait d'artiste ne dépend d'aucun identifiant Spotify, seulement du
+// nom déjà en base.
+//
+// Clé "2" = clé de test PARTAGÉE documentée par TheAudioDB elle-même pour un
+// usage léger — pas un secret, jamais dérivée d'une saisie utilisateur, donc
+// pas de wizard BYOC nécessaire ici contrairement au Client ID Spotify (voir
+// CLAUDE.md pour le raisonnement équivalent sur le Client ID). Nommée en
+// const plutôt qu'inline pour qu'une future clé personnelle (usage plus
+// intensif) ne soit qu'un remplacement de valeur, pas un refactor.
+const THEAUDIODB_API_KEY = '2'
+
+interface TheAudioDbSearchResult {
+  artists: { strArtistThumb?: string | null }[] | null
+}
+
+// Chaque source avale sa propre erreur réseau (renvoie null plutôt que de
+// jeter) : une panne/un timeout sur UNE source ne doit jamais empêcher
+// d'essayer la suivante dans fetchArtistImageUrl (chaîne de repli via `??`).
+async function fetchFromTheAudioDb(artistName: string): Promise<string | null> {
+  try {
+    const res = await fetch(
+      `https://www.theaudiodb.com/api/v1/json/${THEAUDIODB_API_KEY}/search.php?s=${encodeURIComponent(artistName)}`,
+    )
+    if (!res.ok) return null
+    const body = (await res.json()) as TheAudioDbSearchResult
+    return body.artists?.[0]?.strArtistThumb ?? null
+  } catch {
+    return null
+  }
+}
+
+// Deuxième source (repli si TheAudioDB n'a rien) : MusicBrainz → Wikidata →
+// Wikimedia Commons. Chaîne à trois sauts, mais c'est le prix de l'EXACTITUDE :
+// MusicBrainz résout le nom vers un MBID (identifiant stable et désambiguïsé),
+// d'où on suit la relation `wikidata` puis la propriété P18 (image) — jamais
+// une recherche par nom brut.
+//
+// Une recherche Wikipedia par nom brut (`page/summary/<nom>`, essayée puis
+// RETIRÉE le 28/07/2026) était activement dangereuse ici : testé en pratique,
+// `page/summary/Spoon` renvoie l'ustensile de cuisine — le groupe Spoon, bien
+// présent dans la bibliothèque, aurait affiché une photo de cuillère à soupe.
+// Un mauvais portrait est pire que pas de portrait ; la chaîne MBID ci-dessous
+// n'a pas ce problème.
+//
+// Politique MusicBrainz : 1 requête/seconde par client, appliquée strictement
+// et sanctionnée sans préavis. Une grille d'artistes déclenche autant de
+// résolutions que de tuiles visibles EN PARALLÈLE — d'où la sérialisation
+// obligatoire ci-dessous (throttleMusicBrainz), sans laquelle cette source
+// nous ferait bloquer dès le premier affichage d'une bibliothèque un peu
+// fournie. Seuls les appels musicbrainz.org sont concernés : Wikidata et
+// Commons n'imposent pas cette limite.
+const MUSICBRAINZ_MIN_INTERVAL_MS = 1100
+
+// User-Agent descriptif et identifiable : exigé par MusicBrainz (un UA
+// générique ou absent est refusé), fourni par courtoisie à Wikidata/Commons.
+const EXTERNAL_API_USER_AGENT = 'DespoteHiFi/0.2 ( https://github.com/Akhlan26/despote-app )'
+
+// File d'attente à un seul créneau : chaque tâche attend la fin de la
+// précédente PLUS l'intervalle minimal, succès ou échec (un échec ne doit pas
+// libérer la porte plus tôt qu'un succès — sinon une rafale d'erreurs
+// contourne le throttle au pire moment). Promesse chaînée plutôt qu'une
+// dépendance de rate-limiting : ~10 lignes pour le seul besoin réel ici.
+let musicBrainzGate: Promise<unknown> = Promise.resolve()
+
+function throttleMusicBrainz<T>(task: () => Promise<T>): Promise<T> {
+  const run = musicBrainzGate.then(task, task)
+  const openNextGate = () => new Promise((resolve) => setTimeout(resolve, MUSICBRAINZ_MIN_INTERVAL_MS))
+  musicBrainzGate = run.then(openNextGate, openNextGate)
+  return run
+}
+
+async function musicBrainzJson<T>(url: string): Promise<T | null> {
+  return throttleMusicBrainz(async () => {
+    const res = await fetch(url, { headers: { 'User-Agent': EXTERNAL_API_USER_AGENT } })
+    if (!res.ok) return null
+    return (await res.json()) as T
+  })
+}
+
+async function fetchFromMusicBrainz(artistName: string): Promise<string | null> {
+  try {
+    const search = await musicBrainzJson<{ artists?: { id: string; name: string }[] }>(
+      `https://musicbrainz.org/ws/2/artist/?query=artist:${encodeURIComponent(artistName)}&fmt=json&limit=1`,
+    )
+    // Comparaison du NOM renvoyé, pas du `score` : vérifié en pratique le
+    // 28/07/2026, MusicBrainz attribue `score: 100` à « XYZZY » pour la
+    // requête « Zzzz Inexistant Xyzzy » — son score est une pertinence
+    // relative au jeu de résultats, jamais une preuve de correspondance
+    // exacte. Filtrer dessus ne protégeait donc RIEN (première version de ce
+    // code, corrigée avant livraison). normalizeArtist (dedupEngine.ts) est
+    // déjà la normalisation de référence du projet pour comparer deux noms
+    // d'artiste — réutilisée telle quelle plutôt qu'une variante maison.
+    const candidate = search?.artists?.[0]
+    const mbid = candidate && normalizeArtist(candidate.name) === normalizeArtist(artistName) ? candidate.id : null
+    if (!mbid) return null
+
+    const artist = await musicBrainzJson<{ relations?: { type: string; url?: { resource?: string } }[] }>(
+      `https://musicbrainz.org/ws/2/artist/${mbid}?inc=url-rels&fmt=json`,
+    )
+    const wikidataUrl = artist?.relations?.find((r) => r.type === 'wikidata')?.url?.resource
+    const qid = wikidataUrl?.split('/').pop()
+    if (!qid || !/^Q\d+$/.test(qid)) return null
+
+    const entity = await fetch(`https://www.wikidata.org/wiki/Special:EntityData/${qid}.json`, {
+      headers: { 'User-Agent': EXTERNAL_API_USER_AGENT },
+    })
+    if (!entity.ok) return null
+    const data = (await entity.json()) as {
+      entities?: Record<string, { claims?: { P18?: { mainsnak?: { datavalue?: { value?: string } } }[] } }>
+    }
+    const fileName = data.entities?.[qid]?.claims?.P18?.[0]?.mainsnak?.datavalue?.value
+    if (!fileName) return null
+
+    // Special:FilePath résout un nom de fichier Commons vers l'image réelle
+    // (redirection suivie par le fetch du cache disque). width=640 : évite de
+    // télécharger un original en 5000px pour une vignette de 160px.
+    return `https://commons.wikimedia.org/wiki/Special:FilePath/${encodeURIComponent(fileName.replace(/ /g, '_'))}?width=640`
+  } catch {
+    return null
+  }
+}
+
+async function fetchArtistImageUrl(artistName: string): Promise<string | null> {
+  return (await fetchFromTheAudioDb(artistName)) ?? (await fetchFromMusicBrainz(artistName))
+}
+
+function artistImageCacheDir(): string {
+  return path.join(getProfileDataDir(getActiveProfile().id), 'artist-image-cache')
+}
+
+// Dernier recours, 100% LOCAL et hors ligne : la pochette d'un titre de cet
+// artiste déjà téléchargé. Aucune base externe ne couvre les artistes
+// autoproduits/confidentiels — vérifié en pratique le 28/07/2026 sur
+// « Gregorio Franco » (absent de TheAudioDB, aucune entrée Wikidata donc
+// aucune image atteignable par la chaîne MusicBrainz) — alors que sa propre
+// jaquette d'album est déjà sur le disque. getTrackCoverFile (tracks.ts) fait
+// déjà extraction + cache + gestion des formats : réutilisé tel quel, zéro
+// ligne d'extraction dupliquée ici.
+//
+// Rend cette fonctionnalité utile même pour un profil 100% local, sans compte
+// Spotify ni réseau — cf. le backlog "solution hors connexion Spotify" du
+// 27/07/2026 (Journal du module).
+async function localCoverForArtist(
+  db: Database.Database,
+  artistId: number,
+): Promise<{ path: string; contentType: string } | null> {
+  const rows = db
+    .prepare(
+      `SELECT id FROM tracks
+       WHERE artist_id = ? AND file_path IS NOT NULL
+       ORDER BY id LIMIT 5`,
+    )
+    .all(artistId) as { id: number }[]
+
+  // Plusieurs candidats : un titre peut très bien n'avoir aucune pochette
+  // embarquée alors qu'un autre du même artiste en a une. Plafonné à 5 pour
+  // ne pas parcourir toute la discographie locale d'un artiste très fourni
+  // quand aucun de ses fichiers n'a de jaquette.
+  for (const { id } of rows) {
+    const cover = await getTrackCoverFile(id)
+    if (cover) return cover
+  }
+  return null
+}
+
+// Même schéma en deux temps que getSpotifyCoverFile : l'URL résolue est mise
+// en cache dans api_cache (TTL 7j, y compris quand aucune source n'a rien
+// pour cet artiste — payload `null` — pour ne pas les requêter en boucle),
+// les octets de l'image dans un cache disque séparé, servis par la route
+// despote-media 'artist-image' (cf. main.ts). Échec total (aucune source, ni
+// même une pochette locale) → null : le renderer retombe sur l'icône
+// générique (ArtistImage.tsx), jamais une erreur bloquante — un portrait
+// d'artiste n'est qu'une décoration, pas une donnée requise.
+export async function getArtistImageFile(artistId: number): Promise<{ path: string; contentType: string } | null> {
+  const db = getDb()
+  const row = db.prepare('SELECT name FROM artists WHERE id = ?').get(artistId) as { name: string } | undefined
+  if (!row) return null
+
+  const cacheKey = `artist-image-url:${artistId}`
+  const cached = readCache<string | null>(db, cacheKey)
+  let imageUrl: string | null
+  if (cached?.isFresh) {
+    imageUrl = cached.payload
+  } else {
+    try {
+      imageUrl = await fetchArtistImageUrl(row.name)
+    } catch {
+      imageUrl = cached?.payload ?? null
+    }
+    writeCache(db, cacheKey, imageUrl)
+  }
+  // Repli local tenté à CHAQUE appel quand aucune source externe n'a donné
+  // d'URL (y compris sur un cache frais valant `null`) : sans réseau, sans
+  // attente, et un titre de cet artiste peut avoir été téléchargé depuis le
+  // dernier passage — le mettre derrière le TTL de 7j retarderait l'affichage
+  // sans rien économiser.
+  if (!imageUrl) return localCoverForArtist(db, artistId)
+
+  const dir = artistImageCacheDir()
+  const cachedPath = path.join(dir, `${artistId}.jpg`)
+  try {
+    await fs.access(cachedPath)
+    return { path: cachedPath, contentType: 'image/jpeg' }
+  } catch {
+    // pas encore en cache
+  }
+
+  const res = await fetch(imageUrl)
   if (!res.ok) return null
   const buffer = Buffer.from(await res.arrayBuffer())
   await fs.mkdir(dir, { recursive: true })

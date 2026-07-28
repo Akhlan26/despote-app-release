@@ -75,6 +75,7 @@ import {
   enqueueGhostTrackDownload,
   resolveAlbumSpotifyId,
   getSpotifyCoverFile,
+  getArtistImageFile,
   getLocalSpotifyTrackIds,
   syncAllArtistDiscographies,
   isDiscographySyncing,
@@ -1208,6 +1209,22 @@ app.whenReady().then(async () => {
         return new Response(Readable.toWeb(stream) as unknown as ReadableStream, {
           status: 200,
           headers: { 'Content-Type': cover.contentType },
+        })
+      }
+
+      // Route portrait d'artiste (complément non-Spotify, TheAudioDB) :
+      // despote-media://artist-image/<artistId>. Résolution + cache disque
+      // gérés par getArtistImageFile (cf. artistAlbum.ts) — même schéma que
+      // la route 'cover' ci-dessus.
+      if (url.host === 'artist-image') {
+        const artistId = Number(url.pathname.replace(/^\//, ''))
+        if (!Number.isInteger(artistId)) return new Response('Introuvable', { status: 404 })
+        const image = await getArtistImageFile(artistId)
+        if (!image) return new Response('Introuvable', { status: 404 })
+        const stream = fsSync.createReadStream(image.path)
+        return new Response(Readable.toWeb(stream) as unknown as ReadableStream, {
+          status: 200,
+          headers: { 'Content-Type': image.contentType },
         })
       }
 

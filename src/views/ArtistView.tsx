@@ -3,6 +3,7 @@ import { ArrowLeft, Download, LayoutGrid, List, Play, RefreshCw } from 'lucide-r
 import { formatIpcError } from '../lib/format'
 import { Spinner } from '../components/Indicators'
 import SpotifyCover from '../components/SpotifyCover'
+import ArtistImage from '../components/ArtistImage'
 import type { SpotifyArtistAlbum } from '../../electron/spotify/api'
 import type { LibraryTrack } from '../lib/types'
 
@@ -139,35 +140,40 @@ export default function ArtistView({ artistId, artistName, onBack, onOpenAlbum, 
         <ArrowLeft size={16} /> Retour
       </button>
 
-      <div className="playlist-hero-body">
-        <h2 className="playlist-hero-title">{artistName}</h2>
-        {state.status === 'ready' && (
-          <div className="playlist-hero-actions">
-            <button onClick={() => load(true)} disabled={refreshing} title="Actualiser depuis Spotify">
-              {refreshing ? <Spinner /> : <RefreshCw size={16} />} Actualiser
-            </button>
-            <button
-              onClick={() => setViewMode('tiles')}
-              aria-pressed={viewMode === 'tiles'}
-              title="Vue tuiles"
-            >
-              <LayoutGrid size={16} />
-            </button>
-            <button onClick={() => setViewMode('list')} aria-pressed={viewMode === 'list'} title="Vue liste">
-              <List size={16} />
-            </button>
-            {hasMultiEditionGroups && (
-              <label className="small-text edition-toggle">
-                <input
-                  type="checkbox"
-                  checked={showAllEditions}
-                  onChange={(e) => setShowAllEditions(e.target.checked)}
-                />{' '}
-                Afficher toutes les éditions
-              </label>
-            )}
-          </div>
-        )}
+      <div className="playlist-hero">
+        <div className="playlist-hero-cover">
+          <ArtistImage artistId={artistId} size={160} alt="" />
+        </div>
+        <div className="playlist-hero-body">
+          <h2 className="playlist-hero-title">{artistName}</h2>
+          {state.status === 'ready' && (
+            <div className="playlist-hero-actions">
+              <button onClick={() => load(true)} disabled={refreshing} title="Actualiser depuis Spotify">
+                {refreshing ? <Spinner /> : <RefreshCw size={16} />} Actualiser
+              </button>
+              <button
+                onClick={() => setViewMode('tiles')}
+                aria-pressed={viewMode === 'tiles'}
+                title="Vue tuiles"
+              >
+                <LayoutGrid size={16} />
+              </button>
+              <button onClick={() => setViewMode('list')} aria-pressed={viewMode === 'list'} title="Vue liste">
+                <List size={16} />
+              </button>
+              {hasMultiEditionGroups && (
+                <label className="small-text edition-toggle">
+                  <input
+                    type="checkbox"
+                    checked={showAllEditions}
+                    onChange={(e) => setShowAllEditions(e.target.checked)}
+                  />{' '}
+                  Afficher toutes les éditions
+                </label>
+              )}
+            </div>
+          )}
+        </div>
       </div>
 
       {state.status === 'ready' && state.stale && (
