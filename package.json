@@ -1,6 +1,6 @@
 {
   "name": "despote-hifi",
-  "version": "0.2.3",
+  "version": "0.2.4",
   "private": true,
   "description": "Bibliothèque musicale personnelle — usage strictement privé",
   "main": "dist-electron/main.js",
