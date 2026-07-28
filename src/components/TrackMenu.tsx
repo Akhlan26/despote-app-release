@@ -57,7 +57,13 @@ export default function TrackMenu({
 
   return (
     <div ref={menuRef} style={{ position: 'relative', display: 'inline-block' }}>
-      <button onClick={() => setOpen((v) => !v)} title="Plus d'options" aria-haspopup="menu" aria-expanded={open}>
+      <button
+        className="track-row-icon-btn"
+        onClick={() => setOpen((v) => !v)}
+        title="Plus d'options"
+        aria-haspopup="menu"
+        aria-expanded={open}
+      >
         <MoreVertical size={16} />
       </button>
 
@@ -70,7 +76,7 @@ export default function TrackMenu({
             top: '100%',
             right: 0,
             zIndex: 10,
-            minWidth: 200,
+            minWidth: 170,
             padding: '0.4em',
             marginTop: '0.2em',
           }}
@@ -81,7 +87,7 @@ export default function TrackMenu({
               onAddToQueue(track)
               setOpen(false)
             }}
-            style={{ display: 'flex', alignItems: 'center', gap: '0.5em', width: '100%', textAlign: 'left', border: 'none', background: 'none' }}
+            style={{ display: 'flex', alignItems: 'center', gap: '0.5em', width: '100%', textAlign: 'left', border: 'none', background: 'none', padding: '0.3em 0.5em' }}
           >
             <Plus size={14} /> Ajouter à la file
           </button>
@@ -93,7 +99,7 @@ export default function TrackMenu({
                 onDownload()
                 setOpen(false)
               }}
-              style={{ display: 'flex', alignItems: 'center', gap: '0.5em', width: '100%', textAlign: 'left', border: 'none', background: 'none' }}
+              style={{ display: 'flex', alignItems: 'center', gap: '0.5em', width: '100%', textAlign: 'left', border: 'none', background: 'none', padding: '0.3em 0.5em' }}
             >
               <Download size={14} /> Télécharger ce titre
             </button>
@@ -106,7 +112,7 @@ export default function TrackMenu({
                 onRemoveFromPlaylist()
                 setOpen(false)
               }}
-              style={{ display: 'flex', alignItems: 'center', gap: '0.5em', width: '100%', textAlign: 'left', border: 'none', background: 'none' }}
+              style={{ display: 'flex', alignItems: 'center', gap: '0.5em', width: '100%', textAlign: 'left', border: 'none', background: 'none', padding: '0.3em 0.5em' }}
             >
               <Trash2 size={14} /> Retirer de cette playlist
             </button>
@@ -118,7 +124,7 @@ export default function TrackMenu({
               onDelete()
               setOpen(false)
             }}
-            style={{ display: 'flex', alignItems: 'center', gap: '0.5em', width: '100%', textAlign: 'left', border: 'none', background: 'none', color: 'var(--danger)' }}
+            style={{ display: 'flex', alignItems: 'center', gap: '0.5em', width: '100%', textAlign: 'left', border: 'none', background: 'none', color: 'var(--danger)', padding: '0.3em 0.5em' }}
           >
             <Trash2 size={14} /> Supprimer ce titre
           </button>
@@ -137,7 +143,7 @@ export default function TrackMenu({
                       onAddToPlaylist(p.id, track.id)
                       setOpen(false)
                     }}
-                    style={{ display: 'block', width: '100%', textAlign: 'left', border: 'none', background: 'none', paddingLeft: '1.6em' }}
+                    style={{ display: 'block', width: '100%', textAlign: 'left', border: 'none', background: 'none', padding: '0.3em 0.5em', paddingLeft: '1.6em' }}
                   >
                     {p.name}
                   </button>

@@ -47,9 +47,9 @@ interface PlayerBarProps {
 // — petit détail, mais c'est exactement le genre de chose qui fait qu'un
 // lecteur a l'air soigné plutôt qu'assemblé au minimum.
 function VolumeIcon({ volume }: { volume: number }) {
-  if (volume === 0) return <VolumeX size={16} className="small-text" />
-  if (volume < 0.5) return <Volume1 size={16} className="small-text" />
-  return <Volume2 size={16} className="small-text" />
+  if (volume === 0) return <VolumeX size={16} />
+  if (volume < 0.5) return <Volume1 size={16} />
+  return <Volume2 size={16} />
 }
 
 export default function PlayerBar({
@@ -67,6 +67,10 @@ export default function PlayerBar({
   const [showLyrics, setShowLyrics] = useState(false)
   const lyricsBtnRef = useRef<HTMLButtonElement>(null)
   const lyricsPopoverRef = useRef<HTMLDivElement>(null)
+  // Dernier volume non-nul connu : alimenté à chaque changement de volume
+  // (curseur OU mute) pour que réappuyer sur l'icône restaure toujours le
+  // niveau où était la musique, pas une valeur figée au moment du mute.
+  const lastVolumeRef = useRef(0.8)
   const {
     isPlaying,
     currentTime,
@@ -81,6 +85,14 @@ export default function PlayerBar({
     setVolume,
     cycleRepeat,
   } = playback
+
+  useEffect(() => {
+    if (volume > 0) lastVolumeRef.current = volume
+  }, [volume])
+
+  function toggleMute() {
+    setVolume(volume > 0 ? 0 : lastVolumeRef.current)
+  }
 
   // Ferme le popover paroles au clic en dehors (bouton + panneau), même
   // pattern que TrackMenu.tsx / le popover file d'attente dans App.tsx.
@@ -238,7 +250,14 @@ export default function PlayerBar({
             <Mic2 size={16} />
           </button>
         )}
-        <VolumeIcon volume={volume} />
+        <button
+          className="player-bar-icon-btn"
+          onClick={toggleMute}
+          title={volume === 0 ? 'Réactiver le son' : 'Muet'}
+          aria-pressed={volume === 0}
+        >
+          <VolumeIcon volume={volume} />
+        </button>
         <input
           type="range"
           aria-label="Volume"

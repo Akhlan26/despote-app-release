@@ -12,11 +12,15 @@ import DuplicatesView from './components/DuplicatesView'
 import SettingsView from './views/SettingsView'
 import SourcesSection from './components/SourcesSection'
 import PlaylistView from './views/PlaylistView'
+import ArtistView from './views/ArtistView'
+import AlbumView, { type AlbumMeta } from './views/AlbumView'
+import type { SpotifyArtistAlbum } from '../electron/spotify/api'
 import { usePlayback, type ResumeState } from './hooks/usePlayback'
 import { useMediaSession } from './hooks/useMediaSession'
 import { useTheme } from './hooks/useTheme'
 import { useYoutubeCookiesBrowser } from './hooks/useYoutubeCookiesBrowser'
 import { shuffleArray } from './lib/shuffle'
+import { formatIpcError } from './lib/format'
 import { withViewTransition } from './lib/viewTransition'
 import type { LibraryTrack, PlaylistInfo, PlaylistOption } from './lib/types'
 import type { UpdateStatus } from '../electron/preload'
@@ -72,6 +76,10 @@ export default function App({ activeProfile, onSwitchProfile }: AppProps) {
   const [backupActionError, setBackupActionError] = useState<string | null>(null)
   const [restoreInProgress, setRestoreInProgress] = useState(false)
   const [restoreMessage, setRestoreMessage] = useState<string | null>(null)
+  // Choix Fusionner/Remplacer/Annuler affiché quand runRestore renvoie
+  // needs-confirmation (profil actif non vide) — remplace l'ancien
+  // window.confirm() binaire, cf. l'overlay juste avant <Sidebar>.
+  const [restoreChoice, setRestoreChoice] = useState<{ filePath: string; message: string } | null>(null)
   const [sources, setSources] = useState<Awaited<ReturnType<typeof window.despote.listSources>>>([])
   const [scanningSourceId, setScanningSourceId] = useState<number | null>(null)
   const [sourceScanProgress, setSourceScanProgress] = useState<Parameters<
@@ -106,6 +114,15 @@ export default function App({ activeProfile, onSwitchProfile }: AppProps) {
     null,
   )
   const [reconcileError, setReconcileError] = useState<string | null>(null)
+  const [syncingDiscographies, setSyncingDiscographies] = useState(false)
+  const [syncDiscographiesResult, setSyncDiscographiesResult] = useState<{
+    reason: 'done' | 'rate-limited' | 'already-running'
+    total: number
+    synced: number
+    skipped: number
+    retryAfterSeconds?: number
+  } | null>(null)
+  const [syncDiscographiesError, setSyncDiscographiesError] = useState<string | null>(null)
   // Affiché juste après un import déclenché depuis l'état vide de la
   // bibliothèque (pas depuis Réglages → réimporter, pour ne pas relancer ce
   // choix à chaque réimport d'un utilisateur déjà installé).
@@ -131,7 +148,9 @@ export default function App({ activeProfile, onSwitchProfile }: AppProps) {
   // StopReason 'error' dans downloadManager.ts. Sans ce message, l'utilisateur
   // ne voyait rien du tout quand ce cas se produisait.
   const [finishedErrorMessage, setFinishedErrorMessage] = useState<string | null>(null)
-  const [failedTracks, setFailedTracks] = useState<{ title: string; artist: string; error: string }[]>([])
+  const [failedTracks, setFailedTracks] = useState<
+    { spotifyId: string; title: string; artist: string; error: string }[]
+  >([])
   // Plusieurs titres à la fois (CONCURRENT_DOWNLOADS=3 côté main process) :
   // une roue par titre réellement en cours, pas un seul indicateur global.
   const [downloadingNow, setDownloadingNow] = useState<Record<number, { title: string; artist: string }>>({})
@@ -245,6 +264,15 @@ export default function App({ activeProfile, onSwitchProfile }: AppProps) {
   const [viewMode, setViewMode] = useState<ViewMode>('library')
   const [viewPlaylistId, setViewPlaylistId] = useState<number | null>(null)
   const [playlistViewTracks, setPlaylistViewTracks] = useState<LibraryTrack[]>([])
+  // Module 04 — Pages Artiste/Album. viewArtistId sert aussi de repère pour
+  // "Retour" depuis la page Album (cf. handleOpenAlbumFromLocal ci-dessous,
+  // qui le remet à null) : si on vient de la discographie, il est déjà posé,
+  // "Retour" y ramène ; sinon il est null et "Retour" va à la bibliothèque.
+  const [viewArtistId, setViewArtistId] = useState<number | null>(null)
+  const [viewArtistName, setViewArtistName] = useState('')
+  const [viewAlbumSpotifyId, setViewAlbumSpotifyId] = useState<string | null>(null)
+  const [viewAlbumFallbackName, setViewAlbumFallbackName] = useState('')
+  const [viewAlbumMeta, setViewAlbumMeta] = useState<AlbumMeta | null>(null)
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
   const [nowPlayingExpanded, setNowPlayingExpanded] = useState(false)
 
@@ -808,15 +836,17 @@ export default function App({ activeProfile, onSwitchProfile }: AppProps) {
 
   async function handleImport(promptDownloadChoice = false) {
     setImportError(null)
+    setSyncResult(null) // sinon l'ancien résultat de sync reste affiché sous le nouveau, laissant croire à un réimport de tout
+    setSyncError(null)
     setImporting(true)
     try {
       const result = await window.despote.importFromSpotify()
       setImportResult(result)
       refreshPlaylists()
-      refreshLibraryTracks(librarySearch, librarySortBy, librarySortDir)
+      performTrackListsRefresh()
       if (promptDownloadChoice && result.totalTracksInLibrary > 0) setPostImportChoiceOpen(true)
     } catch (err) {
-      setImportError(err instanceof Error ? err.message : String(err))
+      setImportError(formatIpcError(err))
     } finally {
       setImporting(false)
     }
@@ -843,19 +873,17 @@ export default function App({ activeProfile, onSwitchProfile }: AppProps) {
     setRestoreMessage(null)
     setRestoreInProgress(true)
     try {
-      // Premier appel sans confirmation : le sélecteur de fichier s'ouvre, et
-      // si la bibliothèque actuelle n'est pas vide, main.ts renvoie
+      // Premier appel avec mode=null : le sélecteur de fichier s'ouvre, et si
+      // la bibliothèque actuelle n'est pas vide, main.ts renvoie
       // 'needs-confirmation' avec un message qui nomme le profil d'origine
-      // du backup s'il diffère de l'actif (cf. main.ts::backup:restore) —
-      // affiché tel quel plutôt qu'un texte générique qui l'aurait masqué.
-      let result = await window.despote.restoreBackup(false)
+      // du backup s'il diffère de l'actif (cf. main.ts::backup:restore). Le
+      // choix Fusionner/Remplacer/Annuler s'affiche alors (restoreChoice) au
+      // lieu de continuer ici — handleRestoreChoice reprend la suite.
+      const result = await window.despote.restoreBackup(null)
       if (result.canceled) return
       if (result.code === 'needs-confirmation') {
-        const confirmed = window.confirm(
-          result.error ?? 'Ta bibliothèque actuelle sera remplacée par celle du fichier de sauvegarde — pas fusionnée. Continuer ?',
-        )
-        if (!confirmed) return
-        result = await window.despote.restoreBackup(true, result.filePath)
+        setRestoreChoice({ filePath: result.filePath!, message: result.error ?? 'Ta bibliothèque actuelle contient déjà des titres.' })
+        return
       }
       if (!result.success) {
         setRestoreMessage(`Erreur : ${result.error ?? 'échec de la restauration.'}`)
@@ -863,7 +891,37 @@ export default function App({ activeProfile, onSwitchProfile }: AppProps) {
       }
       setRestoreMessage('Bibliothèque restaurée. Reconnecte-toi à Spotify si besoin.')
       refreshPlaylists()
-      refreshLibraryTracks(librarySearch, librarySortBy, librarySortDir)
+      performTrackListsRefresh()
+    } finally {
+      setRestoreInProgress(false)
+    }
+  }
+
+  async function handleRestoreChoice(mode: 'overwrite' | 'merge') {
+    const filePath = restoreChoice?.filePath
+    setRestoreChoice(null)
+    if (!filePath) return
+    setRestoreInProgress(true)
+    try {
+      const result = await window.despote.restoreBackup(mode, filePath)
+      if (!result.success) {
+        setRestoreMessage(`Erreur : ${result.error ?? 'échec de la restauration.'}`)
+        return
+      }
+      if (result.merge) {
+        const m = result.merge
+        const duplicatesHint =
+          m.duplicateCandidateCount > 0
+            ? ` ${m.duplicateCandidateCount} doublon(s) potentiel(s) détecté(s) — vois la section Doublons ci-dessus pour les passer en revue.`
+            : ''
+        setRestoreMessage(
+          `Fusion terminée : ${m.tracksAdded} titre(s) ajouté(s), ${m.tracksMatched} déjà présent(s), ${m.playlistsAdded} playlist(s) ajoutée(s).${duplicatesHint}`,
+        )
+      } else {
+        setRestoreMessage('Bibliothèque restaurée. Reconnecte-toi à Spotify si besoin.')
+      }
+      refreshPlaylists()
+      performTrackListsRefresh()
     } finally {
       setRestoreInProgress(false)
     }
@@ -871,14 +929,16 @@ export default function App({ activeProfile, onSwitchProfile }: AppProps) {
 
   async function handleSync() {
     setSyncError(null)
+    setImportResult(null) // sinon l'ancien résultat d'import complet reste affiché au-dessus du nouveau
+    setImportError(null)
     setSyncing(true)
     try {
       const result = await window.despote.syncIncremental()
       setSyncResult(result)
       refreshPlaylists()
-      refreshLibraryTracks(librarySearch, librarySortBy, librarySortDir)
+      performTrackListsRefresh()
     } catch (err) {
-      setSyncError(err instanceof Error ? err.message : String(err))
+      setSyncError(formatIpcError(err))
     } finally {
       setSyncing(false)
     }
@@ -890,11 +950,25 @@ export default function App({ activeProfile, onSwitchProfile }: AppProps) {
     try {
       const result = await window.despote.reconcileLikedTracks()
       setReconcileResult(result)
-      refreshLibraryTracks(librarySearch, librarySortBy, librarySortDir)
+      performTrackListsRefresh()
     } catch (err) {
-      setReconcileError(err instanceof Error ? err.message : String(err))
+      setReconcileError(formatIpcError(err))
     } finally {
       setReconciling(false)
+    }
+  }
+
+  async function handleSyncDiscographies() {
+    setSyncDiscographiesError(null)
+    setSyncDiscographiesResult(null)
+    setSyncingDiscographies(true)
+    try {
+      const result = await window.despote.syncAllDiscographies()
+      setSyncDiscographiesResult(result)
+    } catch (err) {
+      setSyncDiscographiesError(formatIpcError(err))
+    } finally {
+      setSyncingDiscographies(false)
     }
   }
 
@@ -990,6 +1064,18 @@ export default function App({ activeProfile, onSwitchProfile }: AppProps) {
 
   async function handleRetryFailed() {
     await window.despote.retryFailedDownloads()
+    refreshDownloadStatus()
+    refreshFailedTracks()
+  }
+
+  async function handleRetryFailedTrack(spotifyId: string) {
+    await window.despote.retryFailedTrack(spotifyId)
+    refreshDownloadStatus()
+    refreshFailedTracks()
+  }
+
+  async function handleIgnoreFailedTrack(spotifyId: string) {
+    await window.despote.ignoreFailedTrack(spotifyId)
     refreshDownloadStatus()
     refreshFailedTracks()
   }
@@ -1155,6 +1241,55 @@ export default function App({ activeProfile, onSwitchProfile }: AppProps) {
     })
   }
 
+  // Module 04 — Pages Artiste/Album. Nom passé directement par l'appelant
+  // (déjà dans la ligne cliquée côté TrackTable) : zéro aller-retour IPC
+  // juste pour l'affichage du header.
+  function handleOpenArtist(artistId: number, artistName: string) {
+    withViewTransition(() => {
+      setViewMode('artist')
+      setViewArtistId(artistId)
+      setViewArtistName(artistName)
+      setNowPlayingExpanded(false)
+    })
+  }
+
+  function openAlbumBySpotifyId(spotifyAlbumId: string, fallbackName: string, meta: AlbumMeta | null) {
+    withViewTransition(() => {
+      setViewMode('album')
+      setViewAlbumSpotifyId(spotifyAlbumId)
+      setViewAlbumFallbackName(fallbackName)
+      setViewAlbumMeta(meta)
+      setNowPlayingExpanded(false)
+    })
+  }
+
+  // Depuis la grille de la page Artiste : la réponse de fetchArtistAlbums a
+  // déjà tout (pochette/année/type) — pas d'appel supplémentaire.
+  function handleOpenAlbumFromDiscography(album: SpotifyArtistAlbum) {
+    openAlbumBySpotifyId(album.id, album.name, {
+      images: album.images,
+      releaseDate: album.release_date,
+      albumType: album.album_type,
+    })
+  }
+
+  // Depuis un titre déjà local (TrackTable/PlaylistView) : on n'a que l'id
+  // local de l'album, à résoudre en id Spotify (cf. resolveAlbumSpotifyId,
+  // artistAlbum.ts) avant de pouvoir charger sa page — null si cet album n'a
+  // jamais été importé avec ses métadonnées Spotify (ex. source 100% locale,
+  // module 03), auquel cas il n'y a simplement rien à afficher.
+  // viewArtistId remis à null : "Retour" depuis AlbumView doit revenir à la
+  // bibliothèque, pas à un ancien passage sur une page Artiste sans rapport.
+  async function handleOpenAlbumFromLocal(albumId: number, albumName: string) {
+    setViewArtistId(null)
+    const spotifyAlbumId = await window.despote.resolveAlbumSpotifyId(albumId)
+    if (!spotifyAlbumId) {
+      addToast(`Pas de données Spotify pour l'album "${albumName}".`)
+      return
+    }
+    openAlbumBySpotifyId(spotifyAlbumId, albumName, null)
+  }
+
   const activePlaylistInfo = playlists.find((p) => p.id === viewPlaylistId) ?? null
 
   // TrackTable est mémoïsé (memo) pour survivre aux ~4 rendus/seconde de la
@@ -1315,6 +1450,22 @@ export default function App({ activeProfile, onSwitchProfile }: AppProps) {
         </div>
       )}
 
+      {restoreChoice && (
+        <div className="onboarding-overlay">
+          <div className="onboarding-card card">
+            <h2>Restaurer une sauvegarde</h2>
+            <p>{restoreChoice.message}</p>
+            <div className="settings-row">
+              <button className="btn-primary" onClick={() => handleRestoreChoice('merge')}>
+                Fusionner
+              </button>
+              <button onClick={() => handleRestoreChoice('overwrite')}>Remplacer</button>
+              <button onClick={() => setRestoreChoice(null)}>Annuler</button>
+            </div>
+          </div>
+        </div>
+      )}
+
       <Sidebar
         viewMode={viewMode}
         viewPlaylistId={viewPlaylistId}
@@ -1415,28 +1566,30 @@ export default function App({ activeProfile, onSwitchProfile }: AppProps) {
             )}
 
             {viewMode === 'library' && !showEmptyLibraryCta && !showGetStartedCta && (
-              <>
+              <div className="library-view">
                 <h2>Tous les titres</h2>
-                <label htmlFor="library-search" className="sr-only">
-                  Rechercher un titre, artiste ou album
-                </label>
-                <input
-                  id="library-search"
-                  type="text"
-                  placeholder="Rechercher un titre, artiste ou album..."
-                  value={librarySearch}
-                  onChange={(e) => setLibrarySearch(e.target.value)}
-                  style={{ width: '20em' }}
-                />{' '}
-                <select value={librarySortBy} onChange={(e) => setLibrarySortBy(e.target.value as typeof librarySortBy)}>
-                  <option value="added_at">Date d'ajout</option>
-                  <option value="title">Titre</option>
-                  <option value="artist">Artiste</option>
-                  <option value="album">Album</option>
-                </select>{' '}
-                <button onClick={() => setLibrarySortDir((d) => (d === 'asc' ? 'desc' : 'asc'))}>
-                  {librarySortDir === 'asc' ? '↑ Croissant' : '↓ Décroissant'}
-                </button>
+                <div className="library-toolbar">
+                  <label htmlFor="library-search" className="sr-only">
+                    Rechercher un titre, artiste ou album
+                  </label>
+                  <input
+                    id="library-search"
+                    type="text"
+                    placeholder="Rechercher un titre, artiste ou album..."
+                    value={librarySearch}
+                    onChange={(e) => setLibrarySearch(e.target.value)}
+                    className="library-search-input"
+                  />
+                  <select value={librarySortBy} onChange={(e) => setLibrarySortBy(e.target.value as typeof librarySortBy)}>
+                    <option value="added_at">Date d'ajout</option>
+                    <option value="title">Titre</option>
+                    <option value="artist">Artiste</option>
+                    <option value="album">Album</option>
+                  </select>
+                  <button onClick={() => setLibrarySortDir((d) => (d === 'asc' ? 'desc' : 'asc'))}>
+                    {librarySortDir === 'asc' ? '↑ Croissant' : '↓ Décroissant'}
+                  </button>
+                </div>
                 <p className="small-text">
                   {libraryTracks.length} résultat{libraryTracks.length > 1 ? 's' : ''}
                 </p>
@@ -1451,8 +1604,10 @@ export default function App({ activeProfile, onSwitchProfile }: AppProps) {
                   onAddToPlaylist={handleAddTrackToPlaylist}
                   onDownloadTrack={handleDownloadTrack}
                   onDeleteTrack={handleDeleteTrack}
+                  onOpenArtist={handleOpenArtist}
+                  onOpenAlbum={handleOpenAlbumFromLocal}
                 />
-              </>
+              </div>
             )}
 
             {viewMode === 'playlist' && viewPlaylistId !== null && activePlaylistInfo && (
@@ -1471,6 +1626,8 @@ export default function App({ activeProfile, onSwitchProfile }: AppProps) {
                 onRemoveFromPlaylist={viewPlaylistId !== 0 ? handleRemoveFromCurrentPlaylist : undefined}
                 onDownloadTrack={handleDownloadTrack}
                 onDeleteTrack={handleDeleteTrack}
+                onOpenArtist={handleOpenArtist}
+                onOpenAlbum={handleOpenAlbumFromLocal}
                 isDownloading={(playlistDownloadingNow[viewPlaylistId]?.length ?? 0) > 0}
                 downloadingNow={playlistDownloadingNow[viewPlaylistId] ?? []}
                 progress={playlistProgress[viewPlaylistId]}
@@ -1521,6 +1678,24 @@ export default function App({ activeProfile, onSwitchProfile }: AppProps) {
               </>
             )}
 
+            {viewMode === 'artist' && viewArtistId !== null && (
+              <ArtistView
+                artistId={viewArtistId}
+                artistName={viewArtistName}
+                onBack={() => goToView('library')}
+                onOpenAlbum={handleOpenAlbumFromDiscography}
+              />
+            )}
+
+            {viewMode === 'album' && viewAlbumSpotifyId !== null && (
+              <AlbumView
+                albumSpotifyId={viewAlbumSpotifyId}
+                fallbackName={viewAlbumFallbackName}
+                meta={viewAlbumMeta}
+                onBack={() => (viewArtistId !== null ? goToView('artist') : goToView('library'))}
+              />
+            )}
+
             {viewMode === 'duplicates' && (
               <DuplicatesView
                 onMerged={handleMerged}
@@ -1566,6 +1741,10 @@ export default function App({ activeProfile, onSwitchProfile }: AppProps) {
                 reconcileResult={reconcileResult}
                 reconcileError={reconcileError}
                 onReconcile={handleReconcileLikedTracks}
+                syncingDiscographies={syncingDiscographies}
+                syncDiscographiesResult={syncDiscographiesResult}
+                syncDiscographiesError={syncDiscographiesError}
+                onSyncDiscographies={handleSyncDiscographies}
                 downloadStatus={downloadStatus}
                 lastProgress={lastProgress}
                 finishedReason={finishedReason}
@@ -1579,6 +1758,8 @@ export default function App({ activeProfile, onSwitchProfile }: AppProps) {
                 onOpenMusicFolder={handleOpenMusicFolder}
                 onOpenErrorLog={handleOpenErrorLog}
                 onRetryFailed={handleRetryFailed}
+                onRetryFailedTrack={handleRetryFailedTrack}
+                onIgnoreFailedTrack={handleIgnoreFailedTrack}
                 backupStatus={backupStatus}
                 backupInProgress={backupInProgress}
                 backupActionError={backupActionError}

@@ -292,18 +292,29 @@ a {
 }
 
 .sidebar-collapse-btn {
-  border: none;
+  border: var(--border-width) solid transparent;
   background: none;
   box-shadow: none;
   color: var(--text-secondary);
   padding: 0.3em;
   flex-shrink: 0;
+  transition: transform 0.16s cubic-bezier(0.2, 0, 0, 1), box-shadow 0.16s cubic-bezier(0.2, 0, 0, 1),
+    background-color 0.16s ease, border-color 0.16s ease, color 0.16s ease;
 }
 
+/* Même arbitrage que .track-row-icon-btn : rien au repos, bordure+ombre
+   réduite (2px) réservées au survol. */
 .sidebar-collapse-btn:hover:not(:disabled) {
-  box-shadow: none;
-  transform: none;
+  border-color: var(--border);
+  background: var(--bg-elevated);
   color: var(--text);
+  box-shadow: 2px 2px 0 0 rgba(var(--shadow-rgb), 0.85);
+  transform: translate(-1px, -1px);
+}
+
+.sidebar-collapse-btn:active:not(:disabled) {
+  transform: translate(0, 0);
+  box-shadow: 1px 1px 0 0 rgba(var(--shadow-rgb), 0.85);
 }
 
 .sidebar-logo {
@@ -388,6 +399,36 @@ a {
   margin: 0 0 0.9rem;
 }
 
+/* Barre de recherche + tri flottante de "Tous les titres" (seule vue avec une
+   recherche) : reste visible en scrollant une bibliothèque de plusieurs
+   milliers de titres, sur le même principe sticky que l'en-tête du tableau
+   juste en dessous (cf. .track-table thead th). */
+.library-toolbar {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.6em;
+  padding: 0.75rem 0;
+  background: var(--bg);
+  border-bottom: var(--border-width) solid var(--border-dim);
+}
+
+.library-search-input {
+  width: 20em;
+  max-width: 100%;
+}
+
+/* Repli de l'en-tête du tableau sous .library-toolbar au lieu de se
+   superposer à elle (deux sticky top:0 empilés recouvriraient exactement le
+   même point) — hauteur approximée, à ajuster si le contenu de la barre
+   change. */
+.library-view .track-table thead th {
+  top: 3.75rem;
+}
+
 /* Hero de PlaylistView : grande pochette + nom/actions — passe en colonne
    sur une fenêtre étroite plutôt que de compresser les boutons. Remplace
    l'ancien .playlist-view-header (pochette 96px, actions séparées du nom). */
@@ -429,6 +470,7 @@ a {
   gap: 0.5em;
   flex-wrap: wrap;
   margin-top: 0.5em;
+  margin-bottom: 1rem;
 }
 
 .playlist-view-rename-row {
@@ -576,18 +618,28 @@ a {
 }
 
 .player-bar-icon-btn {
-  border: none;
+  border: var(--border-width) solid transparent;
   background: none;
   box-shadow: none;
   padding: 0.35em;
   color: var(--text-secondary);
+  transition: transform 0.16s cubic-bezier(0.2, 0, 0, 1), box-shadow 0.16s cubic-bezier(0.2, 0, 0, 1),
+    background-color 0.16s ease, border-color 0.16s ease, color 0.16s ease;
 }
 
+/* Même arbitrage que .track-row-icon-btn : rien au repos, bordure+ombre
+   réduite (2px) réservées au survol. */
 .player-bar-icon-btn:hover:not(:disabled) {
-  background: var(--bg-hover);
+  border-color: var(--border);
+  background: var(--bg-elevated);
   color: var(--text);
-  transform: none;
-  box-shadow: none;
+  box-shadow: 2px 2px 0 0 rgba(var(--shadow-rgb), 0.85);
+  transform: translate(-1px, -1px);
+}
+
+.player-bar-icon-btn:active:not(:disabled) {
+  transform: translate(0, 0);
+  box-shadow: 1px 1px 0 0 rgba(var(--shadow-rgb), 0.85);
 }
 
 .player-bar-icon-btn:disabled {
@@ -615,11 +667,17 @@ a {
   width: 100%;
   border-collapse: collapse;
   font-size: 0.85rem;
+  table-layout: fixed;
 }
 
 .track-table thead th {
   position: sticky;
   top: 0;
+  /* Sans z-index explicite, les lignes du tbody (plus tard dans le DOM, même
+     niveau d'empilement "auto") se peignent PAR-DESSUS l'en-tête sticky
+     pendant le scroll — pochette et ombre dure des boutons de ligne passaient
+     devant le texte de l'en-tête. */
+  z-index: 1;
   background: var(--bg-elevated);
   text-align: left;
   padding: 0.5em 0.6em;
@@ -658,6 +716,23 @@ a {
   border-bottom-color: var(--accent);
 }
 
+/* var(--text-secondary) (couleur par défaut de .track-row-icon-btn ci-dessous)
+   passe mal sur le fond accent plein de .selected — même repli que le texte
+   du titre juste au-dessus (--ink), pas une couleur inventée pour l'occasion. */
+.track-table tbody tr.selected .track-row-icon-btn {
+  color: var(--ink);
+}
+
+/* Au survol, .track-row-icon-btn pose sa propre carte (bg-elevated + bordure)
+   par-dessus le fond accent de la ligne — le repli --ink ci-dessus n'a donc
+   plus lieu d'être là, et sans cet override il gagnerait quand même (3
+   classes + 2 types, plus spécifique que .track-row-icon-btn:hover tout
+   court) : l'icône resterait noire sur la petite carte sombre du survol en
+   mode sombre, quasi invisible. */
+.track-table tbody tr.selected .track-row-icon-btn:hover:not(:disabled) {
+  color: var(--text);
+}
+
 /* Titre en cours de lecture SANS présélection dessus (l'utilisateur a cliqué
    ailleurs) : fond normal, juste le titre teinté — les barres animées sur la
    pochette (cf. .player-bar-eq, réutilisé par TrackCover.tsx) restent le
@@ -678,18 +753,99 @@ a {
   border-bottom: 1px solid var(--border-dim);
 }
 
+/* Lire/Pause + "..." (TrackMenu) : bordé+ombré en permanence PAR LIGNE,
+   répété sur toute une liste, est du bruit plutôt que du brutalisme — même
+   arbitrage que .player-bar-icon-btn (icônes de transport secondaires),
+   traitement "lourd" réservé à .btn-primary. Le repos reste donc nu ;
+   bordure+ombre ne reviennent qu'au survol (règle suivante). */
+.track-row-icon-btn {
+  /* Bordure transparente (pas "none") : réserve déjà l'espace de la bordure
+     visible au survol, sans quoi son apparition ferait grossir le bouton de
+     2×var(--border-width) et décalerait l'icône voisine (bug classique de
+     bordure qui n'apparaît qu'au survol). */
+  border: var(--border-width) solid transparent;
+  background: none;
+  box-shadow: none;
+  padding: 0.35em;
+  color: var(--text-secondary);
+  transition: transform 0.16s cubic-bezier(0.2, 0, 0, 1), box-shadow 0.16s cubic-bezier(0.2, 0, 0, 1),
+    background-color 0.16s ease, border-color 0.16s ease, color 0.16s ease;
+}
+
+/* Ombre dure + bordure réservées au survol (pas au repos) : sur une liste de
+   mille lignes, un bouton bordé+ombré en permanence PAR LIGNE est du bruit
+   (cf. commentaire au-dessus avant refonte) ; l'ombre n'apparaît qu'à
+   l'interaction, réduite à 2px (au lieu des 4px de --shadow) pour ne jamais
+   déborder la hauteur d'une ligne ni empiéter sur la suivante. */
+.track-row-icon-btn:hover:not(:disabled) {
+  border-color: var(--border);
+  background: var(--bg-elevated);
+  color: var(--text);
+  box-shadow: 2px 2px 0 0 rgba(var(--shadow-rgb), 0.85);
+  transform: translate(-1px, -1px);
+}
+
+.track-row-icon-btn:active:not(:disabled) {
+  transform: translate(0, 0);
+  box-shadow: 1px 1px 0 0 rgba(var(--shadow-rgb), 0.85);
+}
+
+/* Aller au début/à la fin d'une longue liste (TrackTable.tsx, playlists comme
+   "Tous les titres") : ancrés à droite au-dessus du lecteur — même repli de
+   hauteur approximatif que .toast-container, à ajuster si .player-bar change
+   de hauteur. */
+.scroll-jump-buttons {
+  position: fixed;
+  right: 2rem;
+  bottom: 6rem;
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35em;
+}
+
+/* Discret plutôt que lourd : bordure fine + ombre réduite en permanence
+   (repère visuel minimal, ce bouton flotte sans ligne de repère contrairement
+   à un bouton de ligne), un peu plus marquée au survol. */
+.scroll-jump-btn {
+  width: 1.9rem;
+  height: 1.9rem;
+  padding: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-width: 1px;
+  color: var(--text-secondary);
+  box-shadow: 2px 2px 0 0 rgba(var(--shadow-rgb), 0.55);
+}
+
+.scroll-jump-btn:hover:not(:disabled) {
+  color: var(--text);
+  box-shadow: 3px 3px 0 0 rgba(var(--shadow-rgb), 0.85);
+  transform: translate(-1px, -1px);
+}
+
 .track-cell-main {
   display: flex;
   flex-direction: column;
   gap: 0.1em;
+  /* Sans ça, un enfant flex en nowrap garde sa largeur intrinsèque (bug connu
+     de flexbox) et repousse la colonne Titre au lieu de s'enrouler dans la
+     largeur fixée par .track-table colgroup. */
+  min-width: 0;
 }
 
+/* Enroule sur plusieurs lignes (jusqu'à 3) au lieu de déborder du tableau —
+   un titre extrême (parenthèses, hidden tracks...) prend plus de hauteur de
+   ligne plutôt que de pousser toute la mise en page hors de l'écran. */
 .track-cell-title {
   font-weight: 600;
   font-size: 0.85rem;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 
 .track-cell-artist {
@@ -1044,6 +1200,9 @@ a {
   object-fit: cover;
   background: var(--bg-hover);
   flex-shrink: 0;
+  max-width: 100%;
+  height: auto;
+  aspect-ratio: 1 / 1;
   transition: transform 0.16s cubic-bezier(0.2, 0, 0, 1), box-shadow 0.16s cubic-bezier(0.2, 0, 0, 1);
 }
 
@@ -1206,9 +1365,6 @@ a {
 .playlist-card-name {
   margin: 0;
   font-weight: 600;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
   width: 100%;
 }
 
@@ -1322,13 +1478,23 @@ a {
    NowPlayingView, où QueuePanel est réutilisé sans ce plafond. */
 .queue-popover .queue-panel {
   max-height: 28rem;
-  overflow: hidden;
+  /* overflow-y (pas hidden) : la file peut dépasser 28rem, il faut pouvoir
+     scroller jusqu'au bout plutôt que rogner le reste en silence. Barre
+     masquée pour la même raison que .lyrics-panel/.now-playing-tab-panel —
+     molette/glisser natifs conservés. */
+  overflow-y: auto;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
   /* .card pose margin-bottom:1rem (pensé pour un card "posé" en flux normal,
      cf. l'onglet File de NowPlayingView) — dans le popover, ce même
      margin-bottom pousse le wrapper .queue-popover 1rem plus bas sans que
      rien ne le remplisse, ce qui décale le bas visible du panneau vers le
      haut par rapport à .lyrics-popover (contour direct, sans marge parasite). */
   margin-bottom: 0;
+}
+
+.queue-popover .queue-panel::-webkit-scrollbar {
+  display: none;
 }
 
 /* Même contour brutaliste que .queue-popover ci-dessus (position/marge/
@@ -1392,7 +1558,7 @@ a {
 }
 
 .queue-clear-btn {
-  border: none;
+  border: var(--border-width) solid transparent;
   background: none;
   box-shadow: none;
   color: var(--text-secondary);
@@ -1401,12 +1567,23 @@ a {
   text-transform: uppercase;
   letter-spacing: 0.04em;
   flex-shrink: 0;
+  transition: transform 0.16s cubic-bezier(0.2, 0, 0, 1), box-shadow 0.16s cubic-bezier(0.2, 0, 0, 1),
+    background-color 0.16s ease, border-color 0.16s ease, color 0.16s ease;
 }
 
+/* Même arbitrage que .track-row-icon-btn : rien au repos, bordure+ombre
+   réduite (2px) réservées au survol. */
 .queue-clear-btn:hover:not(:disabled) {
-  box-shadow: none;
-  transform: none;
+  border-color: var(--border);
+  background: var(--bg-elevated);
   color: var(--danger);
+  box-shadow: 2px 2px 0 0 rgba(var(--shadow-rgb), 0.85);
+  transform: translate(-1px, -1px);
+}
+
+.queue-clear-btn:active:not(:disabled) {
+  transform: translate(0, 0);
+  box-shadow: 1px 1px 0 0 rgba(var(--shadow-rgb), 0.85);
 }
 
 .queue-now-playing {
@@ -1453,6 +1630,9 @@ a {
   gap: 0.4em;
   padding: 0.3em 0.4em;
   border-top: 2px solid transparent;
+  /* Même trame que .track-table tbody tr (grille visible) — sans ça la
+     liste n'a aucun repère de rangée, contrairement au reste de l'appli. */
+  border-bottom: 1px solid var(--border-dim);
   cursor: pointer;
   transition: background-color 0.1s ease;
 }
@@ -1508,18 +1688,29 @@ a {
 }
 
 .queue-item-action {
-  border: none;
+  border: var(--border-width) solid transparent;
   background: none;
   box-shadow: none;
   padding: 0.2em;
   flex-shrink: 0;
   color: var(--text-secondary);
+  transition: transform 0.16s cubic-bezier(0.2, 0, 0, 1), box-shadow 0.16s cubic-bezier(0.2, 0, 0, 1),
+    background-color 0.16s ease, border-color 0.16s ease, color 0.16s ease;
 }
 
+/* Même arbitrage que .track-row-icon-btn (répété par ligne dans la file) :
+   rien au repos, bordure+ombre réduite (2px) réservées au survol. */
 .queue-item-action:hover:not(:disabled) {
-  box-shadow: none;
-  transform: none;
+  border-color: var(--border);
+  background: var(--bg-elevated);
   color: var(--accent);
+  box-shadow: 2px 2px 0 0 rgba(var(--shadow-rgb), 0.85);
+  transform: translate(-1px, -1px);
+}
+
+.queue-item-action:active:not(:disabled) {
+  transform: translate(0, 0);
+  box-shadow: 1px 1px 0 0 rgba(var(--shadow-rgb), 0.85);
 }
 
 .queue-item-action:disabled {
@@ -1589,6 +1780,49 @@ a {
 .queue-panel::-webkit-scrollbar-thumb:hover,
 .now-playing-tab-panel::-webkit-scrollbar-thumb:hover {
   background: var(--text-secondary);
+}
+
+/* .now-playing-tab-panel porte le SEUL scroll utile de l'onglet "File"
+   (QueuePanel n'a pas son propre overflow, cf. plus haut). Essayé en piste
+   fine mais visible (8px, thumb --text-secondary) comme ailleurs (sidebar,
+   main-content) : sur cette build (Electron/Chromium + rendu natif des
+   scrollbars Windows), ::-webkit-scrollbar n'est pas pris en compte sur cet
+   élément et c'est la scrollbar SYSTÈME (grise, avec flèches) qui s'affiche
+   à la place — pire que l'ancien masquage par la bordure de .card, et hors
+   de tout contrôle CSS. On revient donc au même traitement que
+   .lyrics-panel juste à côté (scrollbar native masquée, molette/glisser
+   natifs conservés) : les deux onglets ont un comportement identique et
+   aucun widget système ne vient casser l'esthétique brutaliste custom. */
+.now-playing-tab-panel {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.now-playing-tab-panel::-webkit-scrollbar {
+  display: none;
+}
+
+/* Dans l'onglet "File" de la vue "En cours de lecture", QueuePanel ne doit
+   pas se présenter comme une carte flottante (bordure+ombre+fond de .card) :
+   ça le fait ressortir comme un bloc greffé, sans rapport avec .lyrics-panel
+   juste à côté (même onglet, pas de carte). On retire donc le style de carte
+   ici et on reprend EXACTEMENT le padding de .lyrics-panel pour que les deux
+   onglets s'alignent au pixel près en basculant de l'un à l'autre. Scopé à
+   .now-playing-tab-panel : le popover (.queue-popover .queue-panel, plus
+   haut) garde sa carte, nécessaire là où rien d'autre ne cadre le panneau
+   flottant. */
+.now-playing-tab-panel .queue-panel {
+  background: none;
+  border: none;
+  box-shadow: none;
+  padding: 0.5em 0.25em;
+  margin-bottom: 0;
+}
+
+/* Redondant avec l'onglet actif ("File", déjà visible juste au-dessus) —
+   cf. .lyrics-panel qui n'a pas non plus de titre dans ce contexte. */
+.now-playing-tab-panel .queue-panel-title {
+  display: none;
 }
 
 .now-playing-layout {
@@ -2173,8 +2407,75 @@ a {
   gap: 0.4em;
 }
 
-.settings-failures-box {
+/* Panneau "Échecs" (Réglages > Téléchargement) : une carte par titre plutôt
+   qu'un mur de texte brut (l'ancien rendu concaténait artiste/titre/erreur
+   sans séparation visuelle — illisible dès que plusieurs titres partageaient
+   le même message d'erreur, cf. incident Musixmatch 401 du 25/07/2026). Même
+   trame de séparation que .queue-item (bordure basse, pas d'ombre par ligne). */
+.failed-tracks-list {
+  max-height: 20em;
+  overflow-y: auto;
   margin-top: 0.4em;
+  border: var(--border-width) solid var(--border-dim);
+  border-radius: var(--radius);
+}
+
+.failed-track-row {
+  display: flex;
+  align-items: center;
+  gap: 0.6em;
+  padding: 0.5em 0.7em;
+  border-bottom: 1px solid var(--border-dim);
+}
+
+.failed-track-row:last-child {
+  border-bottom: none;
+}
+
+.failed-track-row:hover {
+  background: var(--bg-hover);
+}
+
+.failed-track-info {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.1em;
+}
+
+.failed-track-title {
+  font-weight: 600;
+  font-size: 0.85rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.failed-track-artist {
+  font-size: 0.75rem;
+  color: var(--text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.failed-track-error {
+  font-size: 0.72rem;
+  color: var(--danger);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.failed-track-actions {
+  display: flex;
+  gap: 0.3em;
+  flex-shrink: 0;
+}
+
+.failed-track-actions button {
+  padding: 0.35em;
 }
 
 /* Nuancier d'accent (Réglages > Apparence) : chaque pastille est un bouton
@@ -2196,4 +2497,66 @@ a {
    et y serait illisible sur les pastilles saturées. */
 .settings-swatch-check {
   color: var(--ink);
+}
+
+/* Module 04 — Pages Artiste/Album. Nom d'artiste/album cliquable dans
+   TrackTable (au lieu d'un <span>/texte nu) : reset complet du traitement
+   "bouton" par défaut (fond/ombre/translate au survol, cf. button:hover tout
+   en haut du fichier) pour rester visuellement un texte de cellule normal,
+   seul un soulignement au survol signale que c'est cliquable. display:block +
+   overflow:hidden reproduit la troncature déjà en place sur
+   .track-cell-artist (colonne à largeur fixe, cf. colgroup de TrackTable). */
+.track-cell-link {
+  display: block;
+  width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  background: none;
+  border: none;
+  box-shadow: none;
+  padding: 0;
+  margin: 0;
+  font-family: inherit;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.track-cell-link:hover:not(:disabled) {
+  background: none;
+  transform: none;
+  box-shadow: none;
+  text-decoration: underline;
+}
+
+/* Bandeau cache périmé (page Artiste/Album hors ligne, doc §5) : ni une
+   erreur (.error-text, rouge) ni anodin (.small-text seul) — bordure
+   pointillée neutre, juste assez de poids visuel pour signaler "ce n'est pas
+   la donnée la plus fraîche" sans alarmer. */
+.stale-banner {
+  border: var(--border-width) dashed var(--border-dim);
+  padding: 0.5em 0.8em;
+  margin-bottom: 1rem;
+}
+
+/* Tracklist de la page Album : mêmes règles que .track-table (bordures,
+   en-tête sticky) mais les lignes ne sont pas cliquables (pas de lecture/
+   sélection ici, juste présent vs fantôme) — annule le curseur pointeur
+   hérité de .track-table tbody tr pour ne pas suggérer une interaction
+   absente. */
+.album-track-table tbody tr {
+  cursor: default;
+}
+
+/* Titre "fantôme" (connu via l'API, jamais téléchargé localement) : atténué
+   plutôt que masqué — c'est tout l'intérêt de la page (voir ce qui manque),
+   le bouton Télécharger juste à droite reste pleinement visible (pas
+   d'opacité sur .track-row-icon-btn lui-même, cf. la règle suivante). */
+.album-track-ghost {
+  opacity: 0.65;
+}
+
+.album-track-ghost .track-row-icon-btn {
+  opacity: 1;
 }

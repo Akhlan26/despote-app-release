@@ -25,9 +25,43 @@ function msToSeconds(ms: number): number {
 // Exportées pour reuse par sources/scanImport.ts (module 03) : même logique
 // d'upsert artiste/album qu'un import Spotify, la provenance de la piste ne
 // change rien à comment ranger son artiste/album.
-export function upsertArtist(db: Database.Database, name: string): number {
-  db.prepare('INSERT INTO artists (name) VALUES (?) ON CONFLICT(name) DO NOTHING').run(name)
-  return (db.prepare('SELECT id FROM artists WHERE name = ?').get(name) as { id: number }).id
+//
+// spotifyArtistId (module 04) : `artists.name` n'est plus UNIQUE depuis la
+// migration v5 (deux artistes homonymes réels ne doivent plus fusionner,
+// cf. 04_MODULE_PAGES_ARTISTE_ALBUM.md §2) — un simple `ON CONFLICT(name)`
+// n'est donc plus valide (aucune contrainte à cibler, SQLite refuse
+// l'instruction). Priorité à l'id Spotify (vraie identité) quand il est
+// connu : deux artistes de même nom mais d'id Spotify différents restent
+// deux lignes distinctes. Sans id Spotify (import 100% local, module 03),
+// dedup par nom comme avant — c'est la seule identité disponible dans ce cas,
+// même limite qu'avant ce module.
+export function upsertArtist(db: Database.Database, name: string, spotifyArtistId: string | null = null): number {
+  if (spotifyArtistId) {
+    const byId = db.prepare('SELECT id FROM artists WHERE spotify_artist_id = ?').get(spotifyArtistId) as
+      | { id: number }
+      | undefined
+    if (byId) return byId.id
+
+    // Reprend une ligne existante du même nom SANS id Spotify (déjà créée
+    // par un import antérieur à ce module, ou par une source locale) plutôt
+    // que de dupliquer la même personne réelle en deux lignes.
+    const byName = db.prepare('SELECT id FROM artists WHERE name = ? AND spotify_artist_id IS NULL').get(name) as
+      | { id: number }
+      | undefined
+    if (byName) {
+      db.prepare('UPDATE artists SET spotify_artist_id = ? WHERE id = ?').run(spotifyArtistId, byName.id)
+      return byName.id
+    }
+
+    return Number(
+      db.prepare('INSERT INTO artists (name, spotify_artist_id) VALUES (?, ?)').run(name, spotifyArtistId)
+        .lastInsertRowid,
+    )
+  }
+
+  const existing = db.prepare('SELECT id FROM artists WHERE name = ?').get(name) as { id: number } | undefined
+  if (existing) return existing.id
+  return Number(db.prepare('INSERT INTO artists (name) VALUES (?)').run(name).lastInsertRowid)
 }
 
 export function upsertAlbum(db: Database.Database, artistId: number, title: string): number {
@@ -68,11 +102,20 @@ function isMergedAway(db: Database.Database, spotifyId: string): boolean {
 
 // Renvoie l'id du titre, ou null si ce spotify_id a été fusionné (doublon
 // absorbé) — dans ce cas l'appelant ne l'ajoute ni aux likés ni à une playlist.
-function upsertTrack(db: Database.Database, track: SpotifyTrack, addedAt: string): number | null {
+// Exportée (module 04) : library/artistAlbum.ts la réutilise telle quelle
+// pour créer la ligne tracks d'un titre fantôme mis en téléchargement — même
+// garde merged-away, même remplissage de spotify_metadata_json, pas de code
+// dupliqué.
+export function upsertTrack(db: Database.Database, track: SpotifyTrack, addedAt: string): number | null {
   if (isMergedAway(db, track.id)) return null
 
   const artistName = track.artists[0]?.name ?? 'Artiste inconnu'
-  const artistId = upsertArtist(db, artistName)
+  // spotify_artist_id passé ici (module 04) : c'est le point d'entrée réel de
+  // TOUT import Spotify (playlists, titres likés, sync) — sans ça, la
+  // migration v5 n'aurait de valeur que pour les données déjà là au moment
+  // de la migration, et chaque import suivant recommencerait à fusionner des
+  // homonymes par nom comme avant.
+  const artistId = upsertArtist(db, artistName, track.artists[0]?.id ?? null)
   const albumId = upsertAlbum(db, artistId, track.album.name)
 
   db.prepare(

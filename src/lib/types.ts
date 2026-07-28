@@ -7,6 +7,10 @@ export interface LibraryTrack {
   addedAt: string
   downloaded: boolean
   filePath: string | null
+  // Module 04 (Pages Artiste/Album) : ids locaux pour naviguer vers la page
+  // artiste/album depuis une ligne déjà affichée (TrackTable).
+  artistId: number
+  albumId: number | null
 }
 
 export interface PlaylistInfo {

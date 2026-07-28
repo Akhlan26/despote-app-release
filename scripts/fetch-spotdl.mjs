@@ -8,16 +8,19 @@ import { fileURLToPath } from 'node:url'
 // package.json) pour que l'utilisateur final n'ait rien à installer
 // lui-même (voir CLAUDE.md). En dev, spotdlRunner.ts continue d'utiliser
 // `python -m spotdl` (inchangé) : ce script ne concerne que `npm run dist`.
-const SPOTDL_VERSION = '4.5.0'
+const SPOTDL_VERSION = '4.5.2'
 const DOWNLOAD_URL = `https://github.com/spotDL/spotify-downloader/releases/download/v${SPOTDL_VERSION}/spotdl-${SPOTDL_VERSION}-win32.exe`
 
 // Épinglée après la première exécution de ce script (empreinte de l'exe
-// officiel téléchargé le 16/07/2026) : détecte un asset corrompu ou substitué
+// officiel téléchargé le 25/07/2026) : détecte un asset corrompu ou substitué
 // à une future exécution (nouvelle machine, CI, cache vidé) — un binaire tiers
 // exécuté avec les mêmes privilèges que l'utilisateur mérite cette vérification,
 // même en HTTPS (protège contre une release GitHub compromise après coup, pas
 // seulement un MITM réseau).
-const EXPECTED_SHA256 = '55286c6dccf6adc973e0888a34e69db1a45cce67d2fab231feb785605f499bfc'
+// MAJ 25/07/2026 : 4.5.0 -> 4.5.2 (4.5.1 plantait au démarrage sur Python 3.10 -
+// yt-dlp levait son avertissement de dépréciation comme une erreur fatale,
+// corrigé en 4.5.2 ; providers Piped/AZLyrics/Bandcamp de nouveau fonctionnels).
+const EXPECTED_SHA256 = '4490ae3b38c4321173e17975a9990a130cf9a9aea8132ee2978afecefbeeb477'
 // Audit 22/07/2026 : validation déjà en place (voir sha256File / download()
 // ci-dessous) — vérifiée sur le fichier déjà présent et sur le téléchargement
 // frais, échec = fichier supprimé + exit(1). Rien à ajouter ici.

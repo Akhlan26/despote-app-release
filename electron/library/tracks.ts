@@ -19,6 +19,12 @@ export interface LibraryTrack {
   addedAt: string
   downloaded: boolean
   filePath: string | null
+  // Module 04 (Pages Artiste/Album) : ids locaux pour naviguer depuis une
+  // ligne déjà affichée (TrackTable) sans requête supplémentaire — artistId
+  // toujours présent (artist_id NOT NULL), albumId absent seulement pour un
+  // titre sans album associé (album_id nullable, cf. schema.ts).
+  artistId: number
+  albumId: number | null
 }
 
 export type TrackSortBy = 'added_at' | 'title' | 'artist' | 'album'
@@ -63,7 +69,8 @@ export function getTracks(options: GetTracksOptions = {}): LibraryTrack[] {
     .prepare(
       `SELECT
          t.id AS id, t.title AS title, a.name AS artist, al.title AS album,
-         t.duration_seconds AS duration, t.added_at AS addedAt, t.file_path AS filePath
+         t.duration_seconds AS duration, t.added_at AS addedAt, t.file_path AS filePath,
+         t.artist_id AS artistId, t.album_id AS albumId
        FROM tracks t
        JOIN artists a ON a.id = t.artist_id
        LEFT JOIN albums al ON al.id = t.album_id
@@ -79,6 +86,8 @@ export function getTracks(options: GetTracksOptions = {}): LibraryTrack[] {
     duration: number | null
     addedAt: string
     filePath: string | null
+    artistId: number
+    albumId: number | null
   }[]
 
   return rows.map((r) => ({ ...r, downloaded: r.filePath !== null }))
@@ -97,7 +106,8 @@ export function getPlaylistTrackList(playlistId: number): LibraryTrack[] {
           .prepare(
             `SELECT
                t.id AS id, t.title AS title, a.name AS artist, al.title AS album,
-               t.duration_seconds AS duration, lt.added_at AS addedAt, t.file_path AS filePath
+               t.duration_seconds AS duration, lt.added_at AS addedAt, t.file_path AS filePath,
+               t.artist_id AS artistId, t.album_id AS albumId
              FROM liked_tracks lt
              JOIN tracks t ON t.id = lt.track_id
              JOIN artists a ON a.id = t.artist_id
@@ -112,12 +122,15 @@ export function getPlaylistTrackList(playlistId: number): LibraryTrack[] {
           duration: number | null
           addedAt: string
           filePath: string | null
+          artistId: number
+          albumId: number | null
         }[])
       : (db
           .prepare(
             `SELECT
                t.id AS id, t.title AS title, a.name AS artist, al.title AS album,
-               t.duration_seconds AS duration, t.added_at AS addedAt, t.file_path AS filePath
+               t.duration_seconds AS duration, t.added_at AS addedAt, t.file_path AS filePath,
+               t.artist_id AS artistId, t.album_id AS albumId
              FROM playlist_tracks pt
              JOIN tracks t ON t.id = pt.track_id
              JOIN artists a ON a.id = t.artist_id
@@ -133,6 +146,8 @@ export function getPlaylistTrackList(playlistId: number): LibraryTrack[] {
           duration: number | null
           addedAt: string
           filePath: string | null
+          artistId: number
+          albumId: number | null
         }[])
 
   return rows.map((r) => ({ ...r, downloaded: r.filePath !== null }))

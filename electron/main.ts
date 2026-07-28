@@ -24,6 +24,8 @@ import {
   isDownloading,
   getMusicRoot,
   retryFailedTracks,
+  retryFailedTrack,
+  ignoreFailedTrack,
   getFailedTracks,
   getSpotifyIdsForTracks,
   enqueueAndPrioritize,
@@ -32,7 +34,7 @@ import {
 } from './download/downloadManager'
 import { killActiveSpotdlProcesses } from './download/spotdlRunner'
 import { runBackup, getBackupStatus, setBackupDir, getBackupDir, maybeAutoBackup } from './backup/export'
-import { runRestore } from './backup/restore'
+import { runRestore, type RestoreMode } from './backup/restore'
 import {
   listSources,
   createSource,
@@ -65,7 +67,18 @@ import {
   type SortDir,
 } from './library/tracks'
 import { findDuplicates, dismissPair } from './library/dedup'
-import { seedTrack, seedPlaylistWithTracks } from '../tests/testSeed'
+import {
+  getArtistDiscography,
+  getAlbumTracks,
+  enqueueGhostTrackDownload,
+  resolveAlbumSpotifyId,
+  getSpotifyCoverFile,
+  getLocalSpotifyTrackIds,
+  syncAllArtistDiscographies,
+  isDiscographySyncing,
+  ArtistNotLinkedError,
+} from './library/artistAlbum'
+import { seedTrack, seedPlaylistWithTracks, seedOauthToken, seedManyTracks } from '../tests/testSeed'
 import {
   createPlaylist,
   renamePlaylist,
@@ -486,8 +499,23 @@ ipcMain.handle('db:health', () => {
 ipcMain.handle('auth:status', () => ({ connected: isConnected() }))
 
 ipcMain.handle('auth:login', async () => {
-  await login()
-  return { connected: isConnected() }
+  try {
+    await login()
+    return { connected: isConnected() }
+  } finally {
+    // login() ouvre le navigateur système (shell.openExternal, cf. son
+    // commentaire) : la fenêtre perd le focus OS au profit du navigateur
+    // pendant toute la connexion, succès ou échec. Sur Windows, rien ne le
+    // lui rendait ensuite — la fenêtre restait visuellement au premier plan
+    // (curseur clignotant dans un champ) sans avoir réellement le focus
+    // clavier OS (verrou anti-vol de focus de Windows), rendant la saisie
+    // silencieusement inopérante jusqu'à un changement de focus OS légitime
+    // quelconque (alt-tab, raccourci de capture d'écran...).
+    if (mainWindow) {
+      if (mainWindow.isMinimized()) mainWindow.restore()
+      mainWindow.focus()
+    }
+  }
 })
 
 ipcMain.handle('auth:logout', () => {
@@ -642,6 +670,56 @@ ipcMain.handle('dedup:merge', (_event, keepId: unknown, dropId: unknown, fileAct
   mergeTracks(assertId(keepId, 'keepId'), assertId(dropId, 'dropId'), fileAction === 'trash' ? 'trash' : 'keep'),
 )
 
+// Module 04 (Pages Artiste/Album). spotify_track_id/spotify_album_id ne
+// transitent jamais que comme des id opaques (jamais un chemin, une URL, ni
+// de SQL libre) — validés ici contre le format réel des id Spotify (22
+// caractères base62) avant tout usage, même principe que assertId ci-dessus.
+const SPOTIFY_ID_PATTERN = /^[A-Za-z0-9]{22}$/
+const assertSpotifyId = (v: unknown, label: string): string => {
+  if (typeof v !== 'string' || !SPOTIFY_ID_PATTERN.test(v)) throw new Error(`${label} invalide : ${String(v)}`)
+  return v
+}
+
+// ArtistNotLinkedError est un cas attendu (artiste jamais importé avec ses
+// métadonnées Spotify), pas une exception — renvoyé en résultat balisé plutôt
+// que jeté à travers l'IPC, même convention que profiles:activate (reason).
+ipcMain.handle('artist:getDiscography', async (_event, artistId: unknown, forceRefresh?: unknown) => {
+  try {
+    const result = await getArtistDiscography(assertId(artistId, 'artistId'), forceRefresh === true)
+    return { ok: true as const, ...result }
+  } catch (err) {
+    if (err instanceof ArtistNotLinkedError) return { ok: false as const, reason: 'not-linked' as const }
+    throw err
+  }
+})
+
+// Synchronisation groupée des discographies (cf. artistAlbum.ts) : garde
+// anti-double-lancement ici, au niveau IPC — même convention que
+// download:start/isDownloading, pas à l'intérieur de la fonction elle-même.
+ipcMain.handle('artist:syncAllDiscographies', () => {
+  if (isDiscographySyncing()) {
+    return Promise.resolve({ reason: 'already-running' as const, total: 0, synced: 0, skipped: 0 })
+  }
+  return syncAllArtistDiscographies()
+})
+
+ipcMain.handle('album:getTracks', (_event, albumSpotifyId: unknown, forceRefresh?: unknown) =>
+  getAlbumTracks(assertSpotifyId(albumSpotifyId, 'albumSpotifyId'), forceRefresh === true),
+)
+
+ipcMain.handle('download:enqueueGhostTrack', (_event, spotifyTrackId: unknown) =>
+  enqueueGhostTrackDownload(assertSpotifyId(spotifyTrackId, 'spotifyTrackId')),
+)
+
+// Résolution locale → Spotify pour ouvrir directement la page d'un album déjà
+// présent en bibliothèque (clic depuis TrackTable/PlaylistView) : null si cet
+// album n'a jamais été importé avec ses métadonnées Spotify (source 100%
+// locale, ex. module 03) — l'appelant affiche alors un message plutôt que de
+// naviguer vers une page qui ne pourrait rien charger.
+ipcMain.handle('album:resolveSpotifyId', (_event, albumId: unknown) => resolveAlbumSpotifyId(assertId(albumId, 'albumId')))
+
+ipcMain.handle('library:getLocalSpotifyTrackIds', () => getLocalSpotifyTrackIds())
+
 // Canaux de seed E2E (Playwright, tests/dedup.spec.ts) : créent des titres/
 // playlists synthétiques pour tester dédoublonnage/fusion sans vrai import
 // Spotify (OAuth indisponible en test). Double garde : app.isPackaged est
@@ -655,6 +733,8 @@ if (!app.isPackaged && process.env.DESPOTE_E2E_SEED === '1') {
   ipcMain.handle('test:seedPlaylist', (_event, name: unknown, trackIds: unknown) =>
     seedPlaylistWithTracks(name, trackIds),
   )
+  ipcMain.handle('test:seedOauthToken', (_event, token: unknown) => seedOauthToken(token))
+  ipcMain.handle('test:seedManyTracks', (_event, count: unknown) => seedManyTracks(count))
 }
 
 // Étape 10 : reprise de la dernière lecture au lancement + préférences
@@ -724,6 +804,19 @@ ipcMain.handle('download:start', () => {
 ipcMain.handle('download:retryFailed', () => ({ retried: retryFailedTracks() }))
 
 ipcMain.handle('download:listFailed', () => getFailedTracks())
+
+// Actions par ligne du panneau d'échecs (bouton dédié par titre, en plus du
+// "Réessayer les échecs (N)" groupé ci-dessus) : ids Spotify uniquement, déjà
+// renvoyés par download:listFailed — jamais un id interne à revalider ici.
+ipcMain.handle('download:retryFailedTrack', (_event, spotifyId: string) => {
+  if (typeof spotifyId !== 'string' || !spotifyId) return
+  retryFailedTrack(spotifyId)
+})
+
+ipcMain.handle('download:ignoreFailedTrack', (_event, spotifyId: string) => {
+  if (typeof spotifyId !== 'string' || !spotifyId) return
+  ignoreFailedTrack(spotifyId)
+})
 
 // Étape 10 : quand le contexte de lecture (bibliothèque/playlist en cours de
 // lecture) contient des titres pas encore téléchargés, on les télécharge en
@@ -812,15 +905,16 @@ ipcMain.handle('backup:openFolder', async () => {
   const error = await shell.openPath(dir)
   if (error) throw new Error(error)
 })
-// Premier appel sans confirmOverwrite ni filePath : ouvre le sélecteur,
-// renvoie 'needs-confirmation' avec le message de runRestore (nomme le
-// profil d'origine s'il diffère de l'actif — finding #3 du rituel des 5
-// failles, 06_MODULE_SAUVEGARDE.md) sans rien écraser. Le renderer affiche
-// ce message puis rappelle avec confirmOverwrite=true ET le filePath reçu,
-// pour ne rouvrir le sélecteur qu'une seule fois. confirmOverwrite reste
-// revérifié côté main dans runRestore, jamais pris au mot seul (même
-// principe que profiles:activate qui revérifie le PIN).
-ipcMain.handle('backup:restore', async (_event, confirmOverwrite: unknown, filePath?: unknown) => {
+// Premier appel avec mode=null et sans filePath : ouvre le sélecteur, renvoie
+// 'needs-confirmation' avec le message de runRestore (nomme le profil
+// d'origine s'il diffère de l'actif — finding #3 du rituel des 5 failles,
+// 06_MODULE_SAUVEGARDE.md) sans rien écraser. Le renderer affiche le choix
+// Fusionner/Remplacer/Annuler puis rappelle avec le mode choisi ET le
+// filePath reçu, pour ne rouvrir le sélecteur qu'une seule fois. mode reste
+// revalidé côté main ci-dessous, jamais pris au mot seul (même principe que
+// profiles:activate qui revérifie le PIN).
+ipcMain.handle('backup:restore', async (_event, modeInput: unknown, filePath?: unknown) => {
+  const mode: RestoreMode | null = modeInput === 'overwrite' || modeInput === 'merge' ? modeInput : null
   let file: string
   if (typeof filePath === 'string') {
     file = filePath
@@ -834,7 +928,7 @@ ipcMain.handle('backup:restore', async (_event, confirmOverwrite: unknown, fileP
     if (picked.canceled || picked.filePaths.length === 0) return { success: false as const, canceled: true as const }
     file = picked.filePaths[0]
   }
-  const outcome = await runRestore(file, confirmOverwrite === true, getActiveProfile().name)
+  const outcome = await runRestore(file, mode, getActiveProfile().name)
   return { ...outcome, filePath: file }
 })
 
@@ -1073,6 +1167,26 @@ app.whenReady().then(async () => {
         const playlistId = Number(url.pathname.replace(/^\//, ''))
         if (!Number.isInteger(playlistId)) return new Response('Introuvable', { status: 404 })
         const cover = await getPlaylistCoverFile(playlistId)
+        if (!cover) return new Response('Introuvable', { status: 404 })
+        const stream = fsSync.createReadStream(cover.path)
+        return new Response(Readable.toWeb(stream) as unknown as ReadableStream, {
+          status: 200,
+          headers: { 'Content-Type': cover.contentType },
+        })
+      }
+
+      // Route pochette Spotify (artiste/album, module 04) :
+      // despote-media://spotify-cover/x?src=<url encodée>. L'URL réelle vient
+      // du renderer (image renvoyée par l'API Spotify, publique, pas un
+      // secret) mais getSpotifyCoverFile revalide qu'elle correspond
+      // exactement à la forme d'une URL de pochette Spotify avant tout fetch
+      // — cf. son commentaire dans library/artistAlbum.ts pour le
+      // raisonnement complet (CSP + invariant "jamais d'appel réseau externe
+      // depuis le renderer").
+      if (url.host === 'spotify-cover') {
+        const src = url.searchParams.get('src')
+        if (!src) return new Response('Introuvable', { status: 404 })
+        const cover = await getSpotifyCoverFile(src)
         if (!cover) return new Response('Introuvable', { status: 404 })
         const stream = fsSync.createReadStream(cover.path)
         return new Response(Readable.toWeb(stream) as unknown as ReadableStream, {

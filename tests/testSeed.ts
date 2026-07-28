@@ -94,6 +94,66 @@ export async function seedTrack(raw: unknown): Promise<SeedTrackResult> {
   return { trackId, filePath }
 }
 
+// Pour le test manuel #6 de 01_MODULE_DEDOUBLONNAGE.md (bibliothèque 5000+
+// pistes, analyse de doublons < 2 s) : une boucle de seedTrack() (un aller-
+// retour IPC par titre) serait elle-même plus lente que ce qu'on cherche à
+// mesurer. Une seule transaction, artiste dédié par titre (pas de fan-out de
+// paires candidates accidentel — l'objectif est l'échelle brute, pas un
+// scénario de doublons).
+//
+// Durées pseudo-aléatoires étalées sur 60-480 s (plage réaliste d'une
+// bibliothèque réelle), PAS un cycle court répété : le blocking par bucket de
+// 5 s (dedupEngine.ts) suppose des durées dispersées comme de vrais morceaux
+// — un cycle de peu de valeurs distinctes concentre artificiellement des
+// centaines de titres dans les mêmes buckets, un scénario pathologique que
+// personne n'a en pratique, pas une mesure de perf honnête. RNG à graine fixe
+// (LCG maison, déterministe) plutôt que Math.random() : un résultat de test
+// reproductible d'un run à l'autre.
+function seededRandom(seed: number): () => number {
+  let s = seed
+  return () => {
+    s = (s * 1103515245 + 12345) & 0x7fffffff
+    return s / 0x7fffffff
+  }
+}
+
+// Mots piochés pour composer des titres variés (pas un simple suffixe
+// numérique sur un préfixe commun) : "QA Perf Track 123"/"QA Perf Track 124"
+// partagent un long préfixe identique, que le fuzzy-match (conçu pour
+// pardonner de petites variations, ex. "Remastered") juge artificiellement
+// très proches — ça gonflerait le nombre de paires candidates au-delà de ce
+// qu'une bibliothèque réelle (titres réellement différents) produirait.
+const TITLE_WORDS = [
+  'Midnight', 'Ocean', 'Fire', 'Shadow', 'Golden', 'Broken', 'Electric', 'Silent',
+  'Wild', 'Neon', 'Crystal', 'Velvet', 'Northern', 'Distant', 'Hollow', 'Radiant',
+  'Iron', 'Paper', 'Winter', 'Echo', 'Amber', 'Frozen', 'Falling', 'Burning',
+]
+
+function pick<T>(rand: () => number, arr: T[]): T {
+  return arr[Math.floor(rand() * arr.length)]
+}
+
+export function seedManyTracks(rawCount: unknown): { seeded: number } {
+  const count = typeof rawCount === 'number' && Number.isInteger(rawCount) && rawCount > 0 ? rawCount : 0
+  if (count === 0) throw new Error('count invalide.')
+  const db = getDb()
+  const rand = seededRandom(42)
+  const insertArtist = db.prepare('INSERT INTO artists (name) VALUES (?)')
+  const insertTrack = db.prepare(
+    'INSERT INTO tracks (artist_id, title, duration_seconds) VALUES (?, ?, ?)',
+  )
+  const tx = db.transaction(() => {
+    for (let i = 0; i < count; i++) {
+      const artistId = Number(insertArtist.run(`QA Perf Artist ${i}`).lastInsertRowid)
+      const duration = 60 + Math.floor(rand() * 420)
+      const title = `${pick(rand, TITLE_WORDS)} ${pick(rand, TITLE_WORDS)} ${pick(rand, TITLE_WORDS)}`
+      insertTrack.run(artistId, title, duration)
+    }
+  })
+  tx()
+  return { seeded: count }
+}
+
 function assertIdArray(v: unknown): number[] {
   if (!Array.isArray(v) || !v.every((x) => typeof x === 'number' && Number.isInteger(x) && x >= 0)) {
     throw new Error('Liste de track ids invalide.')
@@ -104,6 +164,22 @@ function assertIdArray(v: unknown): number[] {
 function assertNonEmptyString(v: unknown, label: string): string {
   if (typeof v !== 'string' || !v.trim()) throw new Error(`${label} invalide.`)
   return v
+}
+
+// Pour le test manuel #1 de 06_MODULE_SAUVEGARDE.md ("zéro refresh_token dans
+// un export") : sans compte Spotify réel connecté en test (OAuth
+// indisponible ici, cf. testSeed.ts en-tête), oauth_tokens reste vide et le
+// test grep serait vide de sens (rien à trouver). Insère une fausse ligne
+// pour vérifier que buildBackupData() (export.ts) l'exclut vraiment, pas
+// seulement "il n'y avait rien à fuiter".
+export function seedOauthToken(rawToken: unknown): void {
+  const token = assertNonEmptyString(rawToken, 'token')
+  getDb()
+    .prepare(
+      `INSERT INTO oauth_tokens (provider, refresh_token) VALUES ('spotify', ?)
+       ON CONFLICT(provider) DO UPDATE SET refresh_token = excluded.refresh_token`,
+    )
+    .run(token)
 }
 
 // Crée une playlist synthétique contenant les titres donnés, dans l'ordre

@@ -1,4 +1,4 @@
-import { Check, CheckCircle2, CopyCheck, XCircle } from 'lucide-react'
+import { Ban, Check, CheckCircle2, CopyCheck, RotateCcw, XCircle } from 'lucide-react'
 import { ProgressBar, Spinner } from '../components/Indicators'
 import SourcesSection from '../components/SourcesSection'
 import { THEME_ACCENTS, type ThemeAccent, type ThemeMode } from '../hooks/useTheme'
@@ -45,6 +45,7 @@ interface DownloadProgressInfo {
 }
 
 interface FailedTrack {
+  spotifyId: string
   title: string
   artist: string
   error: string
@@ -104,6 +105,17 @@ interface SettingsViewProps {
   reconcileError: string | null
   onReconcile: () => void
 
+  syncingDiscographies: boolean
+  syncDiscographiesResult: {
+    reason: 'done' | 'rate-limited' | 'already-running'
+    total: number
+    synced: number
+    skipped: number
+    retryAfterSeconds?: number
+  } | null
+  syncDiscographiesError: string | null
+  onSyncDiscographies: () => void
+
   downloadStatus: {
     pending: number
     failed: number
@@ -123,6 +135,8 @@ interface SettingsViewProps {
   onOpenMusicFolder: () => void
   onOpenErrorLog: () => void
   onRetryFailed: () => void
+  onRetryFailedTrack: (spotifyId: string) => void
+  onIgnoreFailedTrack: (spotifyId: string) => void
 
   backupStatus: {
     lastBackupAt: string | null
@@ -199,6 +213,10 @@ export default function SettingsView(props: SettingsViewProps) {
     reconcileResult,
     reconcileError,
     onReconcile,
+    syncingDiscographies,
+    syncDiscographiesResult,
+    syncDiscographiesError,
+    onSyncDiscographies,
     downloadStatus,
     lastProgress,
     finishedReason,
@@ -212,6 +230,8 @@ export default function SettingsView(props: SettingsViewProps) {
     onOpenMusicFolder,
     onOpenErrorLog,
     onRetryFailed,
+    onRetryFailedTrack,
+    onIgnoreFailedTrack,
     backupStatus,
     backupInProgress,
     backupActionError,
@@ -385,6 +405,25 @@ export default function SettingsView(props: SettingsViewProps) {
                 </p>
               )}
               {reconcileError && <p className="error-text">Erreur : {reconcileError}</p>}
+              <div className="settings-row settings-row-mt-sm">
+                <button onClick={onSyncDiscographies} disabled={syncingDiscographies}>
+                  {syncingDiscographies ? 'Synchronisation...' : 'Synchroniser les discographies (Pages Artiste)'}
+                </button>
+              </div>
+              <p className="small-text">
+                Pré-charge la discographie de chaque artiste connu depuis Spotify, en une seule fois — évite qu'ouvrir
+                une page Artiste jamais visitée déclenche un appel réseau à chaque clic (endpoint au quota serré).
+              </p>
+              {syncDiscographiesResult && (
+                <p className="small-text">
+                  {syncDiscographiesResult.reason === 'already-running' && 'Une synchronisation est déjà en cours.'}
+                  {syncDiscographiesResult.reason === 'done' &&
+                    `Terminé : ${syncDiscographiesResult.synced} synchronisé(s), ${syncDiscographiesResult.skipped} déjà à jour ou ignoré(s), sur ${syncDiscographiesResult.total} artiste(s).`}
+                  {syncDiscographiesResult.reason === 'rate-limited' &&
+                    `Limite Spotify atteinte après ${syncDiscographiesResult.synced} artiste(s) synchronisé(s) sur ${syncDiscographiesResult.total} — réessayez dans ${formatWaitDuration(syncDiscographiesResult.retryAfterSeconds ?? 0)}. Les artistes déjà synchronisés sont conservés, relancer reprendra là où ça s'est arrêté.`}
+                </p>
+              )}
+              {syncDiscographiesError && <p className="error-text">Erreur : {syncDiscographiesError}</p>}
             </>
           )}
         </div>
@@ -453,10 +492,27 @@ export default function SettingsView(props: SettingsViewProps) {
             ))}
           </div>
           {failedTracks.length > 0 && (
-            <div className="scroll-box settings-failures-box">
-              {failedTracks.map((f, i) => (
-                <div key={i}>
-                  {f.artist} — {f.title} : {f.error}
+            <div className="failed-tracks-list">
+              {failedTracks.map((f) => (
+                <div key={f.spotifyId} className="failed-track-row">
+                  <div className="failed-track-info">
+                    <span className="failed-track-title">{f.title}</span>
+                    <span className="failed-track-artist">{f.artist}</span>
+                    <span className="failed-track-error" title={f.error}>
+                      {f.error}
+                    </span>
+                  </div>
+                  <div className="failed-track-actions">
+                    <button onClick={() => onRetryFailedTrack(f.spotifyId)} title="Réessayer ce titre">
+                      <RotateCcw size={14} />
+                    </button>
+                    <button
+                      onClick={() => onIgnoreFailedTrack(f.spotifyId)}
+                      title="Ignorer ce titre (ne sera plus jamais retenté, même après un nouvel import Spotify)"
+                    >
+                      <Ban size={14} />
+                    </button>
+                  </div>
                 </div>
               ))}
             </div>

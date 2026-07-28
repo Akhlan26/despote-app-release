@@ -4,6 +4,7 @@
 // rester testable directement avec `node` (cf. backupErrors.test.ts), comme
 // dedupEngine.ts/downloadErrors.ts.
 
+import { existsSync } from 'node:fs'
 import type Database from 'better-sqlite3-multiple-ciphers'
 
 // Incrémenté manuellement le jour où une migration change la FORME des
@@ -140,4 +141,279 @@ export function isProfileEmpty(db: Database.Database): boolean {
   const artists = db.prepare('SELECT COUNT(*) AS c FROM artists').get() as { c: number }
   const playlists = db.prepare('SELECT COUNT(*) AS c FROM playlists').get() as { c: number }
   return artists.c === 0 && playlists.c === 0
+}
+
+export interface MergeResult {
+  artistsAdded: number
+  albumsAdded: number
+  tracksAdded: number
+  tracksMatched: number
+  tracksSkippedTombstoned: number
+  playlistsAdded: number
+  playlistsMatched: number
+  likedTracksAdded: number
+  dedupDismissalsAdded: number
+  filesUnreachable: number
+}
+
+// Fusionne le contenu d'un backup dans le profil ACTIF, sans rien effacer —
+// contrairement à applyRestore ci-dessus (qui vide la bibliothèque puis
+// réécrit les ids littéraux du backup, ce qui ne marche QUE parce que les
+// tables sont vides). Ici elles ne le sont jamais : chaque ligne obtient un
+// NOUVEL id auto-incrémenté, sauf correspondance EXACTE déjà locale (nom
+// d'artiste/album, spotify_id de titre ou de playlist) — même règle
+// d'identité que upsertArtist/upsertAlbum/upsertTrack/upsertPlaylist
+// (import/spotifyImport.ts), réimplémentée en ligne ici : ce module reste
+// PUR (voir l'en-tête du fichier, aucun import de getDb()/Electron), donc
+// pas d'import direct de ces helpers-là.
+//
+// Le SEUL rapprochement automatique de titres est une correspondance
+// spotify_id exacte (même objet Spotify, pas un "candidat") : même
+// titre/artiste avec spotify_id différent ou absent crée deux lignes
+// distinctes, qui remontent ensuite dans findDuplicates() (module 01) pour
+// une revue humaine — jamais de fusion floue automatique (invariant
+// CLAUDE.md "jamais d'auto-merge dédup, validation manuelle obligatoire").
+//
+// app_state n'est JAMAIS touché par une fusion (contrairement à
+// applyRestore) : le spotify_client_id/theme/playback d'un tiers ne doit
+// jamais écraser ceux du profil actif — même classe de risque que
+// l'incident Opera GX (un réglage valide sur une machine, silencieusement
+// cassant sur une autre).
+export function applyMerge(db: Database.Database, data: BackupData): MergeResult {
+  const result: MergeResult = {
+    artistsAdded: 0,
+    albumsAdded: 0,
+    tracksAdded: 0,
+    tracksMatched: 0,
+    tracksSkippedTombstoned: 0,
+    playlistsAdded: 0,
+    playlistsMatched: 0,
+    likedTracksAdded: 0,
+    dedupDismissalsAdded: 0,
+    filesUnreachable: 0,
+  }
+
+  const tx = db.transaction(() => {
+    // Un chemin venu du backup d'un tiers pointe presque toujours vers SON
+    // disque, pas celui-ci — vérifié avant d'être écrit, sinon un titre
+    // "fusionné" se retrouverait marqué téléchargé pour un fichier absent
+    // (aucun mécanisme de relink fantôme n'existe aujourd'hui, cf. Journal
+    // des écarts de 06_MODULE_SAUVEGARDE.md).
+    const checkPath = (path: string | null): string | null => {
+      if (path === null) return null
+      if (!existsSync(path)) {
+        result.filesUnreachable++
+        return null
+      }
+      return path
+    }
+    // file_path est en plus UNIQUE : un chemin par ailleurs valide (ex.
+    // racine réseau partagée) mais déjà pris par un autre titre local doit
+    // quand même laisser la ligne se créer, juste sans ce champ précis.
+    const localFilePaths = new Set(
+      (db.prepare('SELECT file_path FROM tracks WHERE file_path IS NOT NULL').all() as { file_path: string }[]).map(
+        (r) => r.file_path,
+      ),
+    )
+    const checkTrackFilePath = (path: string | null): string | null => {
+      const checked = checkPath(path)
+      if (checked === null) return null
+      if (localFilePaths.has(checked)) {
+        result.filesUnreachable++
+        return null
+      }
+      localFilePaths.add(checked)
+      return checked
+    }
+
+    // --- artists : identité par nom (comme upsertArtist) ---
+    // Select-puis-insert plutôt qu'un ON CONFLICT(name) : artists.name n'est
+    // plus UNIQUE depuis la migration v5 (module 04 — deux artistes
+    // homonymes réels ne doivent plus fusionner), donc plus aucune contrainte
+    // à cibler pour ON CONFLICT. Le backup n'exporte pas spotify_artist_id
+    // (BackupData.artists ne porte que {id, name}) : la fusion reste donc
+    // par nom ici, même limite qu'avant ce module — le rattrapage paresseux
+    // (resolveSpotifyArtistId, artistAlbum.ts) reliera l'artiste à son id
+    // Spotify au premier affichage de sa page, depuis spotify_metadata_json
+    // déjà présent sur les tracks fusionnés.
+    const artistIdMap = new Map<number, number>()
+    const selectArtistByName = db.prepare('SELECT id FROM artists WHERE name = ?')
+    const insertArtist = db.prepare('INSERT INTO artists (name) VALUES (?)')
+    for (const a of data.artists) {
+      const existing = selectArtistByName.get(a.name) as { id: number } | undefined
+      let artistRowId: number
+      if (existing) {
+        artistRowId = existing.id
+      } else {
+        artistRowId = Number(insertArtist.run(a.name).lastInsertRowid)
+        result.artistsAdded++
+      }
+      artistIdMap.set(a.id, artistRowId)
+    }
+
+    // --- albums : identité par (artist_id, title) (comme upsertAlbum) ---
+    const albumIdMap = new Map<number, number>()
+    const insertAlbum = db.prepare(
+      'INSERT INTO albums (artist_id, title, cover_path) VALUES (?, ?, ?) ON CONFLICT(artist_id, title) DO NOTHING',
+    )
+    const selectAlbum = db.prepare('SELECT id FROM albums WHERE artist_id = ? AND title = ?')
+    const enrichAlbumCover = db.prepare('UPDATE albums SET cover_path = COALESCE(cover_path, ?) WHERE id = ?')
+    for (const al of data.albums) {
+      const artistId = artistIdMap.get(al.artist_id)
+      if (artistId === undefined) continue // backup incohérent (artiste absent) : ignoré défensivement
+      const cover = checkPath(al.cover_path)
+      const info = insertAlbum.run(artistId, al.title, cover)
+      let albumRowId: number
+      if (info.changes > 0) {
+        albumRowId = Number(info.lastInsertRowid)
+        result.albumsAdded++
+      } else {
+        albumRowId = (selectAlbum.get(artistId, al.title) as { id: number }).id
+        enrichAlbumCover.run(cover, albumRowId)
+      }
+      albumIdMap.set(al.id, albumRowId)
+    }
+
+    // --- tracks : seule correspondance automatique = spotify_id exact ---
+    const trackIdMap = new Map<number, number>()
+    const isTombstoned = db.prepare('SELECT 1 FROM merged_spotify_ids WHERE spotify_id = ?')
+    const insertTrack = db.prepare(
+      `INSERT INTO tracks (album_id, artist_id, title, duration_seconds, file_path, lyrics_path, spotify_id, added_at, spotify_metadata_json)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(spotify_id) DO NOTHING`,
+    )
+    const selectTrackBySpotifyId = db.prepare('SELECT id FROM tracks WHERE spotify_id = ?')
+    const enrichTrack = db.prepare(
+      `UPDATE tracks SET
+         file_path = COALESCE(file_path, ?),
+         lyrics_path = COALESCE(lyrics_path, ?),
+         spotify_metadata_json = COALESCE(spotify_metadata_json, ?)
+       WHERE id = ?`,
+    )
+    for (const t of data.tracks) {
+      if (t.spotify_id !== null && isTombstoned.get(t.spotify_id)) {
+        result.tracksSkippedTombstoned++
+        continue // absorbé par une fusion de doublons locale : ne pas ressusciter
+      }
+      const albumId = t.album_id !== null ? albumIdMap.get(t.album_id) ?? null : null
+      const artistId = artistIdMap.get(t.artist_id)
+      if (artistId === undefined) continue // backup incohérent (artiste absent) : ignoré défensivement
+
+      const filePath = checkTrackFilePath(t.file_path)
+      const lyricsPath = filePath !== null ? checkPath(t.lyrics_path) : null
+
+      const info = insertTrack.run(
+        albumId,
+        artistId,
+        t.title,
+        t.duration_seconds,
+        filePath,
+        lyricsPath,
+        t.spotify_id,
+        t.added_at,
+        t.spotify_metadata_json,
+      )
+      let trackRowId: number
+      if (info.changes > 0) {
+        trackRowId = Number(info.lastInsertRowid)
+        result.tracksAdded++
+      } else {
+        // Conflit possible seulement si spotify_id n'était pas null (SQLite
+        // tolère plusieurs NULL sur une colonne UNIQUE) : même titre Spotify
+        // déjà présent localement, identité non ambiguë.
+        trackRowId = (selectTrackBySpotifyId.get(t.spotify_id) as { id: number }).id
+        enrichTrack.run(filePath, lyricsPath, t.spotify_metadata_json, trackRowId)
+        result.tracksMatched++
+      }
+      trackIdMap.set(t.id, trackRowId)
+    }
+
+    // --- playlists : identité par spotify_id exact (comme upsertPlaylist) ---
+    const playlistIdMap = new Map<number, number>()
+    // position dans data.playlist_tracks est relative à CETTE playlist telle
+    // qu'indexée par le backup (0-based) — correcte telle quelle pour une
+    // playlist nouvellement créée (rien à décaler), mais collisionnerait avec
+    // l'ordre local existant d'une playlist déjà présente (matched) : décalage
+    // = position locale la plus haute + 1 au moment de la fusion, jamais 0
+    // pour ce cas. playlist_tracks.position n'a pas de contrainte UNIQUE (cf.
+    // db/schema.ts) donc rien ne planterait sans ce décalage — seul l'ordre
+    // affiché deviendrait incohérent (positions à égalité entre un titre
+    // local et un titre fusionné).
+    const positionOffset = new Map<number, number>()
+    const maxLocalPosition = db.prepare(
+      'SELECT COALESCE(MAX(position), -1) AS m FROM playlist_tracks WHERE playlist_id = ?',
+    )
+    const insertPlaylist = db.prepare(
+      `INSERT INTO playlists (name, spotify_id, created_at, cover_path) VALUES (?, ?, ?, ?)
+       ON CONFLICT(spotify_id) DO NOTHING`,
+    )
+    const selectPlaylistBySpotifyId = db.prepare('SELECT id FROM playlists WHERE spotify_id = ?')
+    const enrichPlaylistCover = db.prepare('UPDATE playlists SET cover_path = COALESCE(cover_path, ?) WHERE id = ?')
+    for (const p of data.playlists) {
+      const cover = checkPath(p.cover_path)
+      const info = insertPlaylist.run(p.name, p.spotify_id, p.created_at, cover)
+      let playlistRowId: number
+      if (info.changes > 0) {
+        playlistRowId = Number(info.lastInsertRowid)
+        result.playlistsAdded++
+        positionOffset.set(playlistRowId, 0) // rien de local à décaler
+      } else {
+        playlistRowId = (selectPlaylistBySpotifyId.get(p.spotify_id) as { id: number }).id
+        enrichPlaylistCover.run(cover, playlistRowId)
+        result.playlistsMatched++
+        positionOffset.set(playlistRowId, (maxLocalPosition.get(playlistRowId) as { m: number }).m + 1)
+      }
+      playlistIdMap.set(p.id, playlistRowId)
+    }
+    // Pas de dédup de playlists par nom (playlists.name n'est pas UNIQUE) :
+    // deux playlists locales/backup homonymes coexisteront après fusion —
+    // limitation connue, à afficher côté UI plutôt qu'à bricoler un
+    // rapprochement flou par nom.
+
+    // --- playlist_tracks : ré-application des liens, jamais l'ordre existant écrasé ---
+    const insertPlaylistTrack = db.prepare(
+      'INSERT INTO playlist_tracks (playlist_id, track_id, position) VALUES (?, ?, ?) ON CONFLICT(playlist_id, track_id) DO NOTHING',
+    )
+    for (const pt of data.playlist_tracks) {
+      const playlistId = playlistIdMap.get(pt.playlist_id)
+      const trackId = trackIdMap.get(pt.track_id)
+      if (playlistId === undefined || trackId === undefined) continue // titre tombstoné ou backup incohérent
+      insertPlaylistTrack.run(playlistId, trackId, pt.position + (positionOffset.get(playlistId) ?? 0))
+    }
+
+    // --- liked_tracks : garde la date de like locale si déjà liké ---
+    const insertLiked = db.prepare(
+      'INSERT INTO liked_tracks (track_id, added_at) VALUES (?, ?) ON CONFLICT(track_id) DO NOTHING',
+    )
+    for (const l of data.liked_tracks) {
+      const trackId = trackIdMap.get(l.track_id)
+      if (trackId === undefined) continue
+      const info = insertLiked.run(trackId, l.added_at)
+      if (info.changes > 0) result.likedTracksAdded++
+    }
+
+    // --- dedup_dismissals : remap puis même règle d'ordre que dismissPair ---
+    const insertDismissal = db.prepare(
+      'INSERT OR IGNORE INTO dedup_dismissals (track_a, track_b, dismissed_at) VALUES (?, ?, ?)',
+    )
+    for (const d of data.dedup_dismissals) {
+      const a = trackIdMap.get(d.track_a)
+      const b = trackIdMap.get(d.track_b)
+      if (a === undefined || b === undefined || a === b) continue
+      const info = insertDismissal.run(Math.min(a, b), Math.max(a, b), d.dismissed_at)
+      if (info.changes > 0) result.dedupDismissalsAdded++
+    }
+
+    // --- merged_spotify_ids : union simple, pas de FK à remapper ---
+    const insertMerged = db.prepare('INSERT OR IGNORE INTO merged_spotify_ids (spotify_id, merged_at) VALUES (?, ?)')
+    for (const m of data.merged_spotify_ids) {
+      insertMerged.run(m.spotify_id, m.merged_at)
+    }
+
+    // app_state : délibérément jamais touché en fusion — voir le commentaire
+    // au-dessus de cette fonction.
+  })
+  tx()
+
+  return result
 }

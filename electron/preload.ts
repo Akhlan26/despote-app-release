@@ -2,8 +2,10 @@ import { contextBridge, ipcRenderer } from 'electron'
 import type { AppStateKey } from './library/appState'
 import type { TrackSortBy, SortDir } from './library/tracks'
 import type { DedupCandidate } from './library/dedup'
+import type { MergeResult } from './backup/backupFormat'
 import type { SourceSummary, SourceType, SourceConfig } from './sources/sourceStore'
 import type { ScanProgress, ScanSummary } from './sources/scanImport'
+import type { SpotifyArtistAlbum, SpotifyAlbumTrackSimplified } from './spotify/api'
 
 export type { SourceSummary, SourceType, SourceConfig, ScanProgress, ScanSummary }
 
@@ -145,8 +147,10 @@ const despoteApi = {
   openErrorLog: (): Promise<void> => ipcRenderer.invoke('app:openErrorLog'),
 
   retryFailedDownloads: (): Promise<{ retried: number }> => ipcRenderer.invoke('download:retryFailed'),
-  listFailedDownloads: (): Promise<{ title: string; artist: string; error: string }[]> =>
+  listFailedDownloads: (): Promise<{ spotifyId: string; title: string; artist: string; error: string }[]> =>
     ipcRenderer.invoke('download:listFailed'),
+  retryFailedTrack: (spotifyId: string): Promise<void> => ipcRenderer.invoke('download:retryFailedTrack', spotifyId),
+  ignoreFailedTrack: (spotifyId: string): Promise<void> => ipcRenderer.invoke('download:ignoreFailedTrack', spotifyId),
 
   listPlaylists: (): Promise<
     { id: number; name: string; trackCount: number; downloadedCount: number; coverVersion: number | null }[]
@@ -203,6 +207,8 @@ const despoteApi = {
       addedAt: string
       downloaded: boolean
       filePath: string | null
+      artistId: number
+      albumId: number | null
     }[]
   > => ipcRenderer.invoke('library:getTracks', options),
 
@@ -218,6 +224,8 @@ const despoteApi = {
       addedAt: string
       downloaded: boolean
       filePath: string | null
+      artistId: number
+      albumId: number | null
     }[]
   > => ipcRenderer.invoke('library:getPlaylistTrackList', playlistId),
 
@@ -251,6 +259,35 @@ const despoteApi = {
   mergeDuplicate: (keepId: number, dropId: number, fileAction: 'trash' | 'keep'): Promise<void> =>
     ipcRenderer.invoke('dedup:merge', keepId, dropId, fileAction),
 
+  // Module 04 — Pages Artiste/Album. getArtistDiscography renvoie un résultat
+  // balisé (ok: false, reason: 'not-linked') plutôt que de jeter : cas attendu
+  // (artiste jamais importé avec ses métadonnées Spotify), pas une erreur
+  // IPC générique — cf. le commentaire du handler dans main.ts.
+  getArtistDiscography: (
+    artistId: number,
+    forceRefresh?: boolean,
+  ): Promise<
+    | ({ ok: true } & { albums: SpotifyArtistAlbum[]; fetchedAt: string; stale: boolean })
+    | { ok: false; reason: 'not-linked' }
+  > => ipcRenderer.invoke('artist:getDiscography', artistId, forceRefresh),
+  getAlbumTracks: (
+    albumSpotifyId: string,
+    forceRefresh?: boolean,
+  ): Promise<{ tracks: SpotifyAlbumTrackSimplified[]; fetchedAt: string; stale: boolean }> =>
+    ipcRenderer.invoke('album:getTracks', albumSpotifyId, forceRefresh),
+  syncAllDiscographies: (): Promise<{
+    reason: 'done' | 'rate-limited' | 'already-running'
+    total: number
+    synced: number
+    skipped: number
+    retryAfterSeconds?: number
+  }> => ipcRenderer.invoke('artist:syncAllDiscographies'),
+  enqueueGhostTrackDownload: (spotifyTrackId: string): Promise<{ enqueued: boolean }> =>
+    ipcRenderer.invoke('download:enqueueGhostTrack', spotifyTrackId),
+  resolveAlbumSpotifyId: (albumId: number): Promise<string | null> =>
+    ipcRenderer.invoke('album:resolveSpotifyId', albumId),
+  getLocalSpotifyTrackIds: (): Promise<string[]> => ipcRenderer.invoke('library:getLocalSpotifyTrackIds'),
+
   // Seed E2E (tests/dedup.spec.ts) — voir la garde côté main.ts
   // (!app.isPackaged && DESPOTE_E2E_SEED=1). Pas besoin de regarder cette
   // garde ici : sans handler enregistré côté main (donc en dehors de ce mode
@@ -265,6 +302,8 @@ const despoteApi = {
   }): Promise<{ trackId: number; filePath: string | null }> => ipcRenderer.invoke('test:seedTrack', input),
   __e2eSeedPlaylist: (name: string, trackIds: number[]): Promise<number> =>
     ipcRenderer.invoke('test:seedPlaylist', name, trackIds),
+  __e2eSeedOauthToken: (token: string): Promise<void> => ipcRenderer.invoke('test:seedOauthToken', token),
+  __e2eSeedManyTracks: (count: number): Promise<{ seeded: number }> => ipcRenderer.invoke('test:seedManyTracks', count),
 
   enqueueAndPrioritize: (trackIds: number[]): Promise<{ enqueued: number }> =>
     ipcRenderer.invoke('download:enqueueAndPrioritize', trackIds),
@@ -313,10 +352,16 @@ const despoteApi = {
     ipcRenderer.invoke('backup:chooseDestination'),
   openBackupFolder: (): Promise<void> => ipcRenderer.invoke('backup:openFolder'),
   restoreBackup: (
-    confirmOverwrite: boolean,
+    mode: 'overwrite' | 'merge' | null,
     filePath?: string,
-  ): Promise<{ success: boolean; error?: string; code?: string; canceled?: boolean; filePath?: string }> =>
-    ipcRenderer.invoke('backup:restore', confirmOverwrite, filePath),
+  ): Promise<{
+    success: boolean
+    error?: string
+    code?: string
+    canceled?: boolean
+    filePath?: string
+    merge?: MergeResult & { duplicateCandidateCount: number }
+  }> => ipcRenderer.invoke('backup:restore', mode, filePath),
 
   listSources: (): Promise<SourceSummary[]> => ipcRenderer.invoke('sources:list'),
   chooseSourceFolder: (): Promise<{ chosen: boolean; path?: string }> => ipcRenderer.invoke('sources:chooseFolder'),

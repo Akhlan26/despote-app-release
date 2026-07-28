@@ -2,7 +2,9 @@ import { Heart, LayoutGrid, Music, PanelLeftClose, PanelLeftOpen, Settings } fro
 
 // 'duplicates' : vue de gestion des doublons, atteinte depuis Réglages (pas
 // d'entrée de sidebar dédiée), mais reste un viewMode à part entière côté App.
-export type ViewMode = 'library' | 'playlist' | 'playlists-grid' | 'duplicates' | 'settings'
+// 'artist'/'album' (module 04) : même principe, atteintes en cliquant un nom
+// d'artiste/album déjà affiché (TrackTable), jamais depuis la sidebar.
+export type ViewMode = 'library' | 'playlist' | 'playlists-grid' | 'duplicates' | 'settings' | 'artist' | 'album'
 
 interface SidebarProps {
   viewMode: ViewMode

@@ -184,6 +184,10 @@ export async function resetStaleDownloads(): Promise<void> {
   }
 }
 
+// Exclut les titres ignorés (ignored_downloads) : sans ça, ré-importer/sync
+// la bibliothèque Spotify (qui ne touche jamais à cette table, cf. son
+// commentaire dans migrations.ts) puis remettre en file les titres non
+// téléchargés remettrait tout seul un titre qu'on vient d'ignorer.
 export function enqueuePendingTracks(): number {
   const db = getDb()
   const result = db
@@ -191,6 +195,7 @@ export function enqueuePendingTracks(): number {
       `INSERT INTO download_queue (spotify_track_id)
        SELECT spotify_id FROM tracks
        WHERE file_path IS NULL AND spotify_id IS NOT NULL
+         AND spotify_id NOT IN (SELECT spotify_id FROM ignored_downloads)
        ON CONFLICT(spotify_track_id) DO NOTHING`,
     )
     .run()
@@ -247,6 +252,7 @@ export function retryFailedTracks(): number {
 }
 
 export interface FailedTrackInfo {
+  spotifyId: string
   title: string
   artist: string
   error: string
@@ -256,7 +262,7 @@ export function getFailedTracks(): FailedTrackInfo[] {
   const db = getDb()
   return db
     .prepare(
-      `SELECT t.title AS title, a.name AS artist, q.last_error AS error
+      `SELECT q.spotify_track_id AS spotifyId, t.title AS title, a.name AS artist, q.last_error AS error
        FROM download_queue q
        JOIN tracks t ON t.spotify_id = q.spotify_track_id
        JOIN artists a ON a.id = t.artist_id
@@ -264,6 +270,32 @@ export function getFailedTracks(): FailedTrackInfo[] {
        ORDER BY q.id`,
     )
     .all() as FailedTrackInfo[]
+}
+
+// Retente UN SEUL titre en échec (bouton par ligne, panneau "Échecs") — même
+// remise à zéro des tentatives que retryFailedTracks (action groupée), sans
+// toucher au reste de la queue.
+export function retryFailedTrack(spotifyId: string): void {
+  const db = getDb()
+  db.prepare(
+    "UPDATE download_queue SET status = 'pending', attempts = 0, last_error = NULL WHERE spotify_track_id = ? AND status = 'failed'",
+  ).run(spotifyId)
+}
+
+// Ignore définitivement un titre en échec : retiré de la queue tout de suite
+// (disparaît du panneau) ET consigné dans ignored_downloads pour qu'un futur
+// enqueuePendingTracks (y compris après un ré-import/sync Spotify) ne le
+// remette jamais en attente tout seul. Transaction : les deux écritures
+// doivent réussir ensemble, sinon un titre pourrait disparaître du panneau
+// sans être réellement ignoré (ou l'inverse).
+export function ignoreFailedTrack(spotifyId: string): void {
+  const db = getDb()
+  db.transaction(() => {
+    db.prepare('INSERT INTO ignored_downloads (spotify_id) VALUES (?) ON CONFLICT(spotify_id) DO NOTHING').run(
+      spotifyId,
+    )
+    db.prepare('DELETE FROM download_queue WHERE spotify_track_id = ?').run(spotifyId)
+  })()
 }
 
 export function getQueueSummary(): QueueSummary {

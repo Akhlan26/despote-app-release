@@ -60,7 +60,11 @@ const PATTERNS: [RegExp, DownloadErrorCode, string][] = [
   // seules des erreurs de paroles sont visibles — d'où un message qui ne
   // prétend pas que l'audio a réussi.
   [
-    /megalobiz|searching for an lrc|failed to find lyrics/i,
+    // "Got status code 401 for <titre> [Musixmatch]" (jeton fournisseur de
+    // paroles expiré/invalide côté spotDL) : constaté en pratique noyant le
+    // panneau "Échecs" du même message brut répété pour chaque titre, sans
+    // rapport avec l'audio lui-même.
+    /megalobiz|searching for an lrc|failed to find lyrics|\[(musixmatch|genius)\]/i,
     'lyrics-failed',
     "La recherche de paroles a échoué et aucun fichier audio n'a été produit — réessaie ce titre.",
   ],

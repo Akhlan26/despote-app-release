@@ -41,7 +41,7 @@ async function connect(
 
   try {
     await client.connect({
-      host: config.host,
+      host: config.host.trim().replace(/^[a-z]+:\/\//i, '').replace(/\/+$/, ''),
       port: config.port,
       username: config.username,
       password,

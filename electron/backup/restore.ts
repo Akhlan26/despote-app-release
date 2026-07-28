@@ -1,10 +1,21 @@
 import fs from 'node:fs/promises'
 import { getDb } from '../db/connection'
 import { logError } from '../lib/errorLog'
+import { findDuplicates } from '../library/dedup'
 import { BackupFailureError } from './backupErrors'
-import { SCHEMA_VERSION, type BackupData, isBackupData, applyRestore, isProfileEmpty } from './backupFormat'
+import {
+  SCHEMA_VERSION,
+  type BackupData,
+  type MergeResult,
+  isBackupData,
+  applyRestore,
+  applyMerge,
+  isProfileEmpty,
+} from './backupFormat'
 
 export { isProfileEmpty }
+
+export type RestoreMode = 'overwrite' | 'merge'
 
 // Parse ET valide la forme AVANT de toucher la moindre table : un JSON
 // tronqué/corrompu doit échouer ici, pas au milieu d'une transaction de
@@ -42,6 +53,7 @@ export interface RestoreResult {
   success: boolean
   error?: string
   code?: string
+  merge?: MergeResult & { duplicateCandidateCount: number }
 }
 
 // activeProfileName est fourni par l'appelant (main.ts, via getActiveProfile())
@@ -49,9 +61,15 @@ export interface RestoreResult {
 // le backup vient d'un AUTRE profil que celui actuellement actif (finding #3
 // du rituel des 5 failles — cf. Journal des écarts) ; ne bloque rien à lui
 // seul, needs-confirmation protège déjà contre l'écrasement.
+//
+// mode null : premier appel, avant tout choix utilisateur. Sur un profil
+// vierge, écraser ou fusionner ne change rien (rien à fusionner AVEC) —
+// applyRestore direct, aucun choix à proposer. Sur un profil non vide,
+// renvoie needs-confirmation ; le renderer présente alors le choix
+// Fusionner/Remplacer/Annuler et rappelle avec le mode choisi.
 export async function runRestore(
   filePath: string,
-  confirmOverwrite: boolean,
+  mode: RestoreMode | null,
   activeProfileName: string,
 ): Promise<RestoreResult> {
   let data: BackupData
@@ -73,18 +91,24 @@ export async function runRestore(
   }
 
   const db = getDb()
-  if (!confirmOverwrite && !isProfileEmpty(db)) {
+  const profileEmpty = isProfileEmpty(db)
+  if (mode === null && !profileEmpty) {
     const mismatch = data.profile_name !== activeProfileName
     return {
       success: false,
       code: 'needs-confirmation',
       error: mismatch
-        ? `Cette sauvegarde vient du profil « ${data.profile_name} » — le profil actif est « ${activeProfileName} ». Elle sera remplacée, pas fusionnée.`
-        : 'Ta bibliothèque actuelle sera remplacée, pas fusionnée.',
+        ? `Cette sauvegarde vient du profil « ${data.profile_name} » — le profil actif est « ${activeProfileName} ».`
+        : 'Ta bibliothèque actuelle contient déjà des titres.',
     }
   }
 
   try {
+    if (mode === 'merge' && !profileEmpty) {
+      const merged = applyMerge(db, data)
+      const duplicateCandidateCount = findDuplicates().length
+      return { success: true, merge: { ...merged, duplicateCandidateCount } }
+    }
     applyRestore(db, data)
     return { success: true }
   } catch (err) {

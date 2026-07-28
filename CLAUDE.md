@@ -9,12 +9,22 @@ App Electron + React, desktop Windows, bibliothèque musicale personnelle. Usage
 strictement privé — soi + cercle proche (≤ 25 comptes Spotify en mode Development),
 aucune distribution publique/store. **v0.1.0 livrée** : MVP Phase 1 terminé
 (import Spotify OAuth, download spotDL, bibliothèque triable/recherchable, lecteur
-+ paroles .lrc, playlists, file d'attente). **Phase 2 quasi terminée** ; modules
++ paroles .lrc, playlists, file d'attente). **Phase 2 terminée** ; modules
 01 (dédoublonnage), 06 (sauvegarde/restauration), 02 (sync incrémentale +
-migrations) et 03 (sources légitimes) **clôturés** (20/07–21/07). Reste :
-07 (outillage, transversal, non urgent) — 04/05 sont hors périmètre Phase 2
-(`docs/00_PHASE2_INDEX.md` §C). Tests manuels différés de 01/02/03/06 restent à
-exécuter avant toute distribution à un tiers. Passer une copie à un ami
+migrations), 03 (sources légitimes) et 07 (outillage) **clôturés** (20/07–21/07,
+07 le 27/07 ; 02 et 06 rouverts puis re-clôturés le 25/07 — bugs trouvés aux
+tests manuels, corrigés ; 06 a gagné la fusion à la restauration,
+Fusionner/Remplacer/Annuler). Prochain sur la liste : 04/05, hors périmètre
+Phase 2 (`docs/00_PHASE2_INDEX.md` §C), séquencés 04 puis 05. **26/07–27/07 :
+tests manuels automatisables de 01/03/06/07 automatisés, exécutés et
+re-vérifiés pour de vrai** (trouvé + corrigé au passage : un bug de perf dédup
+à 5000 titres, un bug d'ordre de playlist après fusion). **Ce chantier est
+clos pour l'instant** — ne restent différés que ce qui exige un vrai compte
+Spotify (02 en entier, 01#7), un vrai serveur SFTP (03#1/#2/#6) ou un Alt+F4
+minuté (01#4, 06#6/#8) — à exécuter avant toute distribution à un tiers (01#1
+groupé avec ces deux derniers dans le doc du module mais sans dépendance
+apparente aux deux : divergence signalée, pas tranchée, cf. Journal de
+`07_OUTILLAGE_AUDIT.md`). Passer une copie à un ami
 est OK : chacun son instance, sa `despote.db`, son compte + Client ID Spotify (wizard BYOC).
 
 ## Invariants non négociables (liste sèche)

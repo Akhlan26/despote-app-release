@@ -1,6 +1,6 @@
 # Module 01 — Dédoublonnage fuzzy-match
 
-> **Statut : ✅ clôturé** (20/07/2026) — moteur, migration, fusion transactionnelle, IPC, UI de revue livrés, build/typecheck verts. Gates de clôture passées cette session : `/security-gate` (RAS), `/code-review-gate` (RAS), `/e2e-electron` (4/4, tests §5 #2/#3/#5/#8), rituel des 5 failles (§8 de `DESPOTE_PHASE1.md`, fait). Tests manuels §5 #1/#4/#6/#7 non ré-exécutés explicitement — clôturé sur décision explicite de l'utilisateur plutôt que bloqué en attente. Ce doc cadre la cible ; si du code diverge, `CLAUDE.md` gagne sur l'état, ce doc gagne sur la cible, et l'écart est noté au Journal en bas.
+> **Statut : ✅ clôturé** (20/07/2026) — moteur, migration, fusion transactionnelle, IPC, UI de revue livrés, build/typecheck verts. Gates de clôture passées cette session : `/security-gate` (RAS), `/code-review-gate` (RAS), `/e2e-electron` (4/4, tests §5 #2/#3/#5/#8), rituel des 5 failles (§8 de `DESPOTE_PHASE1.md`, fait). Tests manuels §5 #1/#4/#7 non ré-exécutés explicitement (nécessitent un vrai compte Spotify ou un Alt+F4 minuté, cf. Journal du 26/07/2026) — clôturé sur décision explicite de l'utilisateur plutôt que bloqué en attente. **#6 automatisé et exécuté le 26/07/2026** (`tests/dedupPerf.spec.ts`) — a révélé et corrigé un vrai bug de perf, voir Journal. Ce doc cadre la cible ; si du code diverge, `CLAUDE.md` gagne sur l'état, ce doc gagne sur la cible, et l'écart est noté au Journal en bas.
 > Principe non négociable (déjà posé dans `CLAUDE.md`/`DESPOTE_PHASE1.md`) : **jamais de fusion automatique, toujours validation manuelle.**
 
 ---
@@ -101,6 +101,13 @@ Idée : réutiliser le moteur de score pour réparer les pistes dont le fichier 
 → Déplacée au **backlog de l'index** (`00_PHASE2_INDEX.md` §E) pour planification propre.
 
 ## Journal des écarts
+
+**26/07/2026 — Test manuel #6 automatisé, bug de perf trouvé et corrigé**
+
+- `tests/dedupPerf.spec.ts` (nouveau) : seed de 5000 titres via un nouveau canal de test bulk (`__e2eSeedManyTracks`/`testSeed.ts::seedManyTracks`, une seule transaction — une boucle de `__e2eSeedTrack` aurait été plus lente que la mesure elle-même), puis mesure du temps réel de `findDuplicates()` (aller-retour IPC complet).
+- **Premier essai avec des données synthétiques peu réalistes (durées cycliques sur 180 valeurs, titres à suffixe numérique partagé) : 98,6 s.** Corrigé côté données de test (durées aléatoires étalées 60-480 s, titres composés de mots variés) pour représenter une vraie bibliothèque plutôt qu'un cas pathologique — nouveau temps : 4,7 s. Encore au-dessus des 2 s visés : un vrai problème, pas un artefact de test.
+- **Bug trouvé et corrigé** : `scorePair()` (dedupEngine.ts) renormalisait titre/artiste de CHAQUE piste à CHAQUE comparaison de paire, au lieu d'une fois par piste — une piste comparée à k voisines de bucket refaisait le même travail k fois. Extrait la formule de score pondéré dans `weightedScore()` (partagée par `scorePair`, toujours testée telle quelle par `dedupEngine.test.ts`, et par `findDuplicateCandidates`, qui précalcule désormais les formes normalisées une seule fois par piste). Comportement identique (`dedupEngine.test.ts` toujours vert, 2 paires détectées), seul le travail redondant a disparu.
+- **Résultat final : 1,1 s pour 5000 titres**, sous le seuil de 2 s du doc. Écran Doublons vérifié réactif à l'ouverture (pas de timeout Playwright).
 
 **20/07/2026 — Clôture**
 

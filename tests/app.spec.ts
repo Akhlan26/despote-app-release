@@ -119,7 +119,7 @@ test.describe.serial('Déspote Hi-Fi — app principale', () => {
 
     test('état vide affiché tant qu\'aucune playlist n\'existe', async () => {
       const { page } = ctx
-      await expect(page.getByText('Aucune playlist pour l\'instant')).toBeVisible()
+      await expect(page.getByText('Aucune playlist — importe depuis Spotify ou crée-en une ci-dessus.')).toBeVisible()
     })
 
     test('erreur : le bouton de création reste désactivé sans nom', async () => {
@@ -149,7 +149,7 @@ test.describe.serial('Déspote Hi-Fi — app principale', () => {
       const { page } = ctx
       await page.getByTitle('Plus d\'options').click()
       await page.getByRole('menuitem', { name: 'Supprimer' }).click()
-      await expect(page.getByText('Aucune playlist pour l\'instant')).toBeVisible()
+      await expect(page.getByText('Aucune playlist — importe depuis Spotify ou crée-en une ci-dessus.')).toBeVisible()
       await expect(page.getByText('QA Playlist Renamed')).toHaveCount(0)
     })
   })

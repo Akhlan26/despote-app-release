@@ -152,6 +152,20 @@ export interface PairScore {
   durationSim: number | null
 }
 
+// Combine les 3 similarités déjà calculées en un score pondéré — partagé par
+// scorePair (normalise à la volée, API publique testée telle quelle) et
+// findDuplicateCandidates (normalise une seule fois par piste en amont, cf.
+// son commentaire) pour ne jamais dupliquer la formule de pondération.
+function weightedScore(titleSim: number, artistSim: number, durSim: number | null): number {
+  let weighted = W_TITLE * titleSim + W_ARTIST * artistSim
+  let weightSum = W_TITLE + W_ARTIST
+  if (durSim !== null) {
+    weighted += W_DURATION * durSim
+    weightSum += W_DURATION
+  }
+  return weighted / weightSum
+}
+
 // Score pondéré. Si une durée manque (titre importé mais pas encore
 // téléchargé), on retire simplement le terme de durée et on renormalise sur les
 // signaux disponibles — plutôt que de pénaliser à tort deux titres identiques
@@ -160,15 +174,7 @@ export function scorePair(a: DedupTrack, b: DedupTrack): PairScore {
   const titleSim = jaroWinkler(normalizeTitle(a.title), normalizeTitle(b.title))
   const artistSim = jaroWinkler(normalizeArtist(a.artist), normalizeArtist(b.artist))
   const durSim = durationSim(a.duration, b.duration)
-
-  let weighted = W_TITLE * titleSim + W_ARTIST * artistSim
-  let weightSum = W_TITLE + W_ARTIST
-  if (durSim !== null) {
-    weighted += W_DURATION * durSim
-    weightSum += W_DURATION
-  }
-
-  return { score: weighted / weightSum, titleSim, artistSim, durationSim: durSim }
+  return { score: weightedScore(titleSim, artistSim, durSim), titleSim, artistSim, durationSim: durSim }
 }
 
 function bandFor(score: number): DedupBand | null {
@@ -203,6 +209,16 @@ export function findDuplicateCandidates(tracks: DedupTrack[]): DedupPair[] {
     else buckets.set(key, [t])
   }
 
+  // Normalisation une seule fois PAR PISTE plutôt qu'à chaque comparaison de
+  // paire (ce que scorePair ferait si on l'appelait tel quel ici) : une piste
+  // dans un bucket de k voisines se comparait k fois — sur une bibliothèque de
+  // plusieurs milliers de titres, cette redondance à elle seule fait passer
+  // l'analyse de quelques secondes à plus d'une minute (mesuré, test manuel
+  // #6 de 01_MODULE_DEDOUBLONNAGE.md). Le résultat des comparaisons est
+  // identique, seul le travail répété disparaît.
+  const normalized = new Map<number, { title: string; artist: string }>()
+  for (const t of tracks) normalized.set(t.id, { title: normalizeTitle(t.title), artist: normalizeArtist(t.artist) })
+
   const seen = new Set<string>()
   const out: DedupPair[] = []
   for (const [key, arr] of buckets) {
@@ -211,6 +227,7 @@ export function findDuplicateCandidates(tracks: DedupTrack[]): DedupPair[] {
       const other = buckets.get(nk)
       if (!other) continue
       for (const a of arr) {
+        const na = normalized.get(a.id)!
         for (const b of other) {
           if (a.id === b.id) continue
           const lo = Math.min(a.id, b.id)
@@ -219,10 +236,14 @@ export function findDuplicateCandidates(tracks: DedupTrack[]): DedupPair[] {
           if (seen.has(pairKey)) continue
           seen.add(pairKey)
 
-          const s = scorePair(a, b)
-          const band = bandFor(s.score)
+          const nb = normalized.get(b.id)!
+          const titleSim = jaroWinkler(na.title, nb.title)
+          const artistSim = jaroWinkler(na.artist, nb.artist)
+          const durSim = durationSim(a.duration, b.duration)
+          const score = weightedScore(titleSim, artistSim, durSim)
+          const band = bandFor(score)
           if (!band) continue
-          out.push({ a: lo, b: hi, band, ...s })
+          out.push({ a: lo, b: hi, band, score, titleSim, artistSim, durationSim: durSim })
         }
       }
     }

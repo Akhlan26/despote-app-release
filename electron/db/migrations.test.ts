@@ -28,6 +28,7 @@ assert.equal(fresh.pragma('user_version', { simple: true }), LATEST_VERSION, 'DB
 assert.ok(columnNames(fresh, 'playlists').includes('snapshot_id'), 'DB neuve → playlists.snapshot_id présente')
 assert.ok(columnNames(fresh, 'playlists').includes('last_synced_at'), 'DB neuve → playlists.last_synced_at présente')
 assert.ok(columnNames(fresh, 'tracks').includes('removed_from_source'), 'DB neuve → tracks.removed_from_source présente')
+assert.ok(columnNames(fresh, 'ignored_downloads').includes('spotify_id'), 'DB neuve → table ignored_downloads présente')
 
 // --- DB "existante" : applySchema PUIS des données insérées AVANT toute
 // migration (simule une vraie despote.db d'avant ce module, jamais ouverte
@@ -49,6 +50,7 @@ runMigrations(existing)
 assert.equal(existing.pragma('user_version', { simple: true }), LATEST_VERSION, 'DB existante migrée → user_version = LATEST_VERSION')
 assert.deepEqual(columnNames(existing, 'playlists'), columnNames(fresh, 'playlists'), 'convergence : mêmes colonnes playlists (neuve vs migrée)')
 assert.deepEqual(columnNames(existing, 'tracks'), columnNames(fresh, 'tracks'), 'convergence : mêmes colonnes tracks (neuve vs migrée)')
+assert.ok(columnNames(existing, 'ignored_downloads').includes('spotify_id'), 'DB migrée → table ignored_downloads présente')
 
 const oldTrack = existing.prepare('SELECT removed_from_source FROM tracks WHERE id = 1').get() as {
   removed_from_source: number
@@ -66,6 +68,58 @@ assert.equal(oldPlaylist.last_synced_at, null, 'ligne pré-existante → last_sy
 runMigrations(existing)
 assert.equal(existing.pragma('user_version', { simple: true }), LATEST_VERSION, 'rejouer runMigrations → no-op, version inchangée')
 
+assert.ok(columnNames(fresh, 'artists').includes('spotify_artist_id'), 'DB neuve → artists.spotify_artist_id présente')
+assert.ok(columnNames(existing, 'artists').includes('spotify_artist_id'), 'DB migrée → artists.spotify_artist_id présente')
+assert.deepEqual(columnNames(existing, 'artists'), columnNames(fresh, 'artists'), 'convergence : mêmes colonnes artists (neuve vs migrée)')
+assert.ok(columnNames(fresh, 'api_cache').includes('cache_key'), 'DB neuve → table api_cache présente')
+
 fresh.close()
 existing.close()
+
+// --- Migration 5 (module 04) : le vrai risque n'est pas "la colonne existe"
+// mais "les tracks/albums dépendants d'artists survivent à sa recréation"
+// (bug réel trouvé avant d'écrire cette migration — cf. Journal de
+// 04_MODULE_PAGES_ARTISTE_ALBUM.md : PRAGMA foreign_keys mal basculé DANS la
+// transaction laissait un DROP TABLE cascader silencieusement) ---
+const m5 = new Database(':memory:')
+m5.pragma('foreign_keys = ON')
+applySchema(m5)
+m5.exec(`
+  INSERT INTO artists (id, name) VALUES (1, 'Pitbull'), (2, 'Artiste Local Sans Métadonnées');
+  INSERT INTO albums (id, artist_id, title) VALUES (1, 1, 'Global Warming');
+  INSERT INTO tracks (id, album_id, artist_id, title, spotify_metadata_json)
+    VALUES (1, 1, 1, 'Global Warming', '${JSON.stringify({ artists: [{ id: '0TnOYISbd1XYRBk9myaseg', name: 'Pitbull' }] })}');
+  INSERT INTO tracks (id, artist_id, title) VALUES (2, 2, 'Titre local sans JSON');
+`)
+runMigrations(m5)
+
+assert.equal(m5.pragma('user_version', { simple: true }), LATEST_VERSION, 'DB migration 5 → user_version = LATEST_VERSION')
+assert.equal(m5.pragma('foreign_keys', { simple: true }), 1, 'foreign_keys repasse à ON après la migration')
+
+const survivingTracks = (m5.prepare('SELECT count(*) AS c FROM tracks').get() as { c: number }).c
+const survivingAlbums = (m5.prepare('SELECT count(*) AS c FROM albums').get() as { c: number }).c
+assert.equal(survivingTracks, 2, 'les 2 tracks survivent à la recréation de artists (pas de cascade DELETE)')
+assert.equal(survivingAlbums, 1, 'l\'album survit à la recréation de artists (pas de cascade DELETE)')
+
+const backfilled = m5.prepare('SELECT spotify_artist_id AS id FROM artists WHERE id = 1').get() as { id: string | null }
+assert.equal(backfilled.id, '0TnOYISbd1XYRBk9myaseg', 'backfill depuis spotify_metadata_json → spotify_artist_id renseigné')
+const notBackfilled = m5.prepare('SELECT spotify_artist_id AS id FROM artists WHERE id = 2').get() as { id: string | null }
+assert.equal(notBackfilled.id, null, 'artiste sans track avec métadonnées → reste NULL (rattrapage paresseux, pas une erreur)')
+
+// FK toujours appliquée après le passage OFF/ON : un artist_id inexistant
+// doit être rejeté (le correctif ne doit pas laisser la contrainte éteinte).
+assert.throws(
+  () => m5.prepare('INSERT INTO tracks (id, artist_id, title) VALUES (99, 999, \'orphelin\')').run(),
+  'FK toujours active après la migration (artist_id inexistant rejeté)',
+)
+
+// Index unique partiel : deux NULL tolérés (artistes locaux jamais vus côté
+// Spotify), mais un vrai doublon de spotify_artist_id rejeté.
+m5.prepare('INSERT INTO artists (id, name) VALUES (3, \'Autre Artiste Local\')').run()
+assert.throws(
+  () => m5.prepare('UPDATE artists SET spotify_artist_id = ? WHERE id = 3').run('0TnOYISbd1XYRBk9myaseg'),
+  'idx_artists_spotify_id rejette un doublon de spotify_artist_id',
+)
+
+m5.close()
 console.log('migrations self-check: OK')

@@ -1,6 +1,6 @@
 # Module 03 — Sources légitimes (SFTP, dossier réseau, second compte)
 
-> **Statut : ✅ Clôturé le 21/07/2026** — audits ciblés (`/security-gate` + `/code-review-gate`) + rituel des 5 failles faits, voir Journal des écarts. **Tests manuels §5 explicitement reportés en fin de projet** (même politique que 01/02/06) — pas encore exécutés en conditions réelles, à faire avant toute distribution.
+> **Statut : ✅ Clôturé le 21/07/2026** — audits ciblés (`/security-gate` + `/code-review-gate`) + rituel des 5 failles faits, voir Journal des écarts. **26/07/2026 : #3/#4/#5/#7 automatisés et exécutés pour de vrai** (`tests/sourcesManualTests.spec.ts`) sans avoir besoin d'un vrai serveur SFTP (`sources:create` ne teste jamais la connectivité lui-même) ; **#8 déjà couvert** par le self-check existant `pathSafety.test.ts`. Restent différés, nécessitent un vrai serveur SFTP : **#1/#2/#6**.
 > **Cadre acté (index §D) :** "autre compte cloud" = un second compte Spotify de la *même personne* — le système de profils existant couvre déjà ce cas. Fusionner les bibliothèques de deux humains distincts = exclusion actée, hors sujet ici. Les sources de téléchargement type Deezer/Apple Music/etc. = exclusion actée aussi.
 
 ---
@@ -59,12 +59,12 @@ sources(
 |---|---|---|
 | 1 | Créer une source SFTP, mauvais mot de passe | Erreur propre, zéro credential dans les logs (`findstr /s /i "password" %APPDATA%\...\logs\*` → rien) |
 | 2 | Changer la clé d'hôte du serveur (régénérer les host keys), reconnecter | Refus dur + message explicite, aucune connexion établie |
-| 3 | `sources.config_json` inspecté via l'app (DB déchiffrée) | Host/port/user visibles, **aucun** mot de passe |
-| 4 | Credential Manager Windows | Une entrée `despote-source-{id}` par source SFTP, illisible en clair |
-| 5 | Import 500 fichiers dont 20 sans tags | 480 rangés, 20 en "Artiste inconnu" flaggés, zéro crash |
+| 3 | ✅ **Automatisé 26/07/2026** — `sources.config_json` inspecté via l'app (DB déchiffrée) | Host/port/user visibles, **aucun** mot de passe |
+| 4 | ✅ **Automatisé 26/07/2026** (`cmdkey /list` réel, entrée créée puis nettoyée) — Credential Manager Windows | Une entrée `despote-source-{id}` par source SFTP, illisible en clair |
+| 5 | ✅ **Automatisé 26/07/2026** (échelle réduite à 50/10 pour un temps de test raisonnable, même chemin de code) — Import 500 fichiers dont 20 sans tags | 480 rangés, 20 en "Artiste inconnu" flaggés, zéro crash |
 | 6 | Couper le réseau en plein transfert SFTP, relancer | Zéro fichier partiel dans la bibliothèque, reprise propre |
-| 7 | Importer un fichier déjà présent (même titre/artiste/durée) | Passe par la file de revue du module 01, pas d'insertion silencieuse |
-| 8 | Fichier nommé `..\..\evil.mp3` dans les tags/nom distant | Chemin local neutralisé, fichier rangé dans l'arborescence, jamais au-dessus |
+| 7 | ✅ **Automatisé 26/07/2026** — Importer un fichier déjà présent (même titre/artiste/durée) | Passe par la file de revue du module 01, pas d'insertion silencieuse |
+| 8 | ✅ **Déjà couvert** par `electron/sources/pathSafety.test.ts` (self-check existant) — Fichier nommé `..\..\evil.mp3` dans les tags/nom distant | Chemin local neutralisé, fichier rangé dans l'arborescence, jamais au-dessus |
 
 ## 6. 🤖 Prompt Sonnet
 
@@ -108,3 +108,9 @@ Termine par le rituel des 5 failles (§8 de DESPOTE_PHASE1.md).
 5. **Le suffixe anti-collision (`resolveDestPath`) boucle sans limite, deux vérifs I/O par tentative.** **Décision : accepté**, même pattern déjà en place dans `downloadManager.ts::resolveFinalAudioPath`, pas une régression.
 
 - **21/07/2026 — Clôture.** Décision utilisateur implicite (même politique que 01/02/06, établie dans la même session) : les tests manuels §5 (8 tests, nécessitent un vrai serveur SFTP et de gros volumes de fichiers) sont reportés en fin de projet plutôt qu'exécutés module par module. Le module est donc clôturé sur la base de : audits ciblés (`/security-gate` + `/code-review-gate`, 2 bugs trouvés et corrigés) + rituel des 5 failles + self-checks automatisés + vérification UI réelle, **sans** exécution réelle des 8 tests manuels. Point de vigilance pour la suite : le test #1 (mot de passe absent des logs) et le test #2 (mauvaise clé d'hôte → refus dur) sont les plus critiques côté sécurité, à ne pas sauter avant toute distribution à un tiers.
+
+- **26/07/2026 — Automatisation de ce qui pouvait l'être sans vrai serveur SFTP.** Nouveau `tests/sourcesManualTests.spec.ts` (3 tests) :
+  - **#3/#4** : `sources:create` ne teste jamais la connectivité elle-même (c'est `sources:testSftp`, une convention côté renderer, qui le fait — cf. rituel finding #2 déjà accepté) — une source SFTP avec un hôte injoignable suffit pour vérifier le stockage. Confirmé : `config_json` ne contient jamais le mot de passe, une entrée `despote-source-{id}` apparaît bien dans `cmdkey /list` (commande Windows réelle, pas simulée), et disparaît après `deleteSource`.
+  - **#5** : échelle réduite à 50 fichiers dont 10 sans tags (500/20 aurait pris nettement plus de temps à générer pour valider exactement le même chemin de code) — fichiers `.wav` avec un chunk `LIST/INFO` (`INAM`/`IART`) fabriqué à la main pour les cas tagués, octets aléatoires pour les cas sans tags. Confirmé : tous rangés, zéro échec, repli "Artiste inconnu" correct pour les non tagués.
+  - **#7** : même fichier scanné deux fois depuis la même source → importé une seconde fois (pas sauté), `likelyDuplicates > 0`, deux lignes distinctes en bibliothèque — comportement déjà documenté au §2 du doc, confirmé à l'exécution.
+  - **#1/#2/#6** restent hors de portée (vrai serveur SFTP requis) ; **#8** déjà couvert par `pathSafety.test.ts` depuis la clôture initiale, pas reconfirmé ici (rien n'a changé sur ce chemin de code).

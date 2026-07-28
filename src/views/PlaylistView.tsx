@@ -39,6 +39,8 @@ interface PlaylistViewProps {
   onRemoveFromPlaylist?: (trackId: number) => void
   onDownloadTrack: (trackId: number) => void
   onDeleteTrack: (trackId: number) => void
+  onOpenArtist: (artistId: number, artistName: string) => void
+  onOpenAlbum: (albumId: number, albumName: string) => void
 
   isDownloading: boolean
   downloadingNow: { title: string; artist: string }[]
@@ -81,6 +83,8 @@ export default function PlaylistView({
   onRemoveFromPlaylist,
   onDownloadTrack,
   onDeleteTrack,
+  onOpenArtist,
+  onOpenAlbum,
   isDownloading,
   downloadingNow,
   progress,
@@ -262,6 +266,8 @@ export default function PlaylistView({
         onRemoveFromPlaylist={onRemoveFromPlaylist}
         onDownloadTrack={onDownloadTrack}
         onDeleteTrack={onDeleteTrack}
+        onOpenArtist={onOpenArtist}
+        onOpenAlbum={onOpenAlbum}
       />
     </>
   )

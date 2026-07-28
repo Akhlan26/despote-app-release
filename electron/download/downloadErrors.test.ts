@@ -35,6 +35,11 @@ assert.equal(classifyDownloadError(YTDLP_403).code, 'youtube-blocked')
 assert.equal(classifyDownloadError('YT-DLP download error - vidéo retirée').code, 'youtube-download-failed')
 assert.equal(classifyDownloadError(LOOKUP).code, 'youtube-not-found')
 assert.equal(classifyDownloadError(MEGALOBIZ).code, 'lyrics-failed', 'paroles = cause principale seulement si rien d’autre')
+assert.equal(
+  classifyDownloadError('Got status code 401 for Fuck Sum - Glokk40Spaz [Musixmatch]').code,
+  'lyrics-failed',
+  'jeton fournisseur de paroles expiré (Musixmatch/Genius) = paroles, pas audio',
+)
 assert.equal(classifyDownloadError('traceback inédit jamais vu').code, 'other')
 assert.equal(classifyDownloadError('traceback inédit jamais vu').message, 'traceback inédit jamais vu', "'other' rend le texte intact")
 

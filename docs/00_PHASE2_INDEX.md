@@ -29,9 +29,9 @@ Toute divergence constatée se **signale**, ne se tranche pas silencieusement. C
 | 4 | Sources légitimes (SFTP/dossier réseau/2e compte) | `03_MODULE_SOURCES_LEGITIMES.md` | ✅ **Clôturé 21/07** — tests manuels §5 reportés en fin de projet (décision utilisateur), à faire avant distribution | 01 (moteur), 02 (migrations) |
 | 5 | Pages Artiste/Album | `04_MODULE_PAGES_ARTISTE_ALBUM.md` | ⬜ Après Phase 2 | 02 (migrations) |
 | 6 | Scan local + push métadonnées vers Spotify | `05_MODULE_SCAN_LOCAL_PUSH.md` | ⬜ Après Phase 2 | 01, 02, 03, 07 |
-| T | Outillage (`audit.ps1` v2, maintenance) | `07_OUTILLAGE_AUDIT.md` | ⬜ Transversal, ~½ journée — **au plus tard avant 05** | Aucune |
+| T | Outillage (`audit.ps1` v2, maintenance) | `07_OUTILLAGE_AUDIT.md` | ✅ **Clôturé 27/07** — codé/testé le 25/07, statut confirmé le 27/07 après ré-exécution complète (voir Journal du module) | Aucune |
 
-**Décisions actées le 18/07/2026 :** le module 06 (sauvegarde) s'insère entre 01 et 02 — c'est le seul module qui dé-risque tous les autres, et chaque module suivant alourdit ce qu'une DB perdue coûterait. Le mode **archive** est confirmé pour la sync (02) : un retrait côté Spotify ne supprime jamais rien localement. Reste ouvert : le créneau exact de 07 (transversal, au plus tard avant 05).
+**Décisions actées le 18/07/2026 :** le module 06 (sauvegarde) s'insère entre 01 et 02 — c'est le seul module qui dé-risque tous les autres, et chaque module suivant alourdit ce qu'une DB perdue coûterait. Le mode **archive** est confirmé pour la sync (02) : un retrait côté Spotify ne supprime jamais rien localement. Le créneau de 07 est réglé : clôturé le 27/07/2026, avant 05 comme prévu.
 
 **Note de numérotation :** les numéros de fichiers sont des **identifiants stables**, pas l'ordre d'exécution — l'ordre, c'est la colonne « Ordre » de ce tableau. On ne renumérote pas des docs déjà croisés-référencés (et déjà copiés dans le repo et les connaissances) pour suivre une insertion : c'est le tableau qui bouge, pas les noms de fichiers.
 

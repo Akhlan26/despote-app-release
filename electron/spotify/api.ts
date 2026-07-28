@@ -104,7 +104,12 @@ async function spotifyFetch<T>(url: string): Promise<T> {
     }
 
     if (!res.ok) {
-      throw new Error(`Erreur API Spotify (HTTP ${res.status}) sur ${url}`)
+      // Le corps de la réponse Spotify (souvent { error: { message: "..." } })
+      // porte la vraie raison (id malformé, endpoint dévoyé, scope manquant...)
+      // — le code HTTP seul ne suffisait pas à diagnostiquer un 400 réel
+      // rencontré en test manuel le 27/07/2026 (module 04).
+      const body = await res.text().catch(() => '')
+      throw new Error(`Erreur API Spotify (HTTP ${res.status}) sur ${url}${body ? ` — ${body}` : ''}`)
     }
 
     return (await res.json()) as T
@@ -214,4 +219,62 @@ export type FullSpotifyTrack = SpotifyTrack
 // batch).
 export async function fetchFullTrack(spotifyId: string): Promise<FullSpotifyTrack> {
   return spotifyFetch<FullSpotifyTrack>(`${API_BASE}/tracks/${spotifyId}`)
+}
+
+// Module 04 (Pages Artiste/Album). Endpoints vérifiés à la main le 27/07/2026
+// avant codage (règle §1bis, cf. Journal de 04_MODULE_PAGES_ARTISTE_ALBUM.md) :
+// réponses paginées normales, aucune dépréciation.
+export interface SpotifyArtistAlbum {
+  id: string
+  name: string
+  album_type: 'album' | 'single' | 'compilation'
+  release_date: string
+  total_tracks: number
+  images: { url: string }[]
+  artists: SpotifyArtist[]
+}
+
+// limit=10, PAS 20 : le correctif précédent (20) partait d'une fausse cause
+// racine. Bissection testée en pratique le 27/07/2026 (vrai compte Spotify,
+// token du Client ID BYOC réel — PAS la console développeur officielle, qui
+// utilise le client Spotify propre et n'aurait jamais reproduit le bug) sur
+// CET endpoint précis : limit=1..10 → 200 OK, limit=11..50 → HTTP 400
+// {"error":{"status":400,"message":"Invalid limit"}} à chaque fois, y
+// compris SANS include_groups. Le message "Invalid limit" est donc littéral
+// (contrairement à l'hypothèse initiale d'un refus catalogue déguisé) : cet
+// endpoint plafonne réellement à 10 pour ce type de compte/app, alors que
+// d'autres endpoints de ce fichier (playlists, titres likés) acceptent 50 —
+// et que /v1/albums/{id}/tracks (fetchAlbumTracks, ci-dessous) accepte lui
+// aussi 50 sans problème, vérifié dans la même session. Voir Journal de
+// 04_MODULE_PAGES_ARTISTE_ALBUM.md pour le détail de l'investigation.
+export async function fetchArtistAlbums(artistSpotifyId: string): Promise<SpotifyArtistAlbum[]> {
+  return paginateAll<SpotifyArtistAlbum>(
+    `${API_BASE}/artists/${artistSpotifyId}/albums?include_groups=album,single,compilation&limit=10`,
+  )
+}
+
+// Objet track SIMPLIFIÉ (pas SpotifyTrack) : cet endpoint ne renvoie ni
+// `album` (déjà connu par l'appelant, on est sur SA page) ni `external_ids`
+// (ISRC) — vérifié en pratique le 27/07/2026, pas une supposition. Suffisant
+// pour l'affichage tracklist (présent vs fantôme) ; un fantôme mis en
+// téléchargement repasse par fetchFullTrack (métadonnées complètes requises
+// par spotDL, cf. son commentaire plus haut) avant d'entrer dans la
+// bibliothèque — voir library/artistAlbum.ts::enqueueGhostTrackDownload.
+export interface SpotifyAlbumTrackSimplified {
+  id: string
+  name: string
+  track_number: number
+  disc_number: number
+  duration_ms: number
+  explicit: boolean
+  is_local: boolean
+  artists: SpotifyArtist[]
+}
+
+// limit=50 : testé en pratique le 27/07/2026 (même session que le correctif
+// de fetchArtistAlbums ci-dessus) avec `?limit=` explicite à 10/20/49/50 —
+// contrairement à /artists/{id}/albums, CET endpoint accepte 50 sans
+// problème (200 à chaque valeur), pas de plafond caché ici.
+export async function fetchAlbumTracks(albumSpotifyId: string): Promise<SpotifyAlbumTrackSimplified[]> {
+  return paginateAll<SpotifyAlbumTrackSimplified>(`${API_BASE}/albums/${albumSpotifyId}/tracks?limit=50`)
 }
