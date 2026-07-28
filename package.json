@@ -62,7 +62,7 @@
       "output": "release"
     },
     "releaseInfo": {
-      "releaseNotesFile": "release/notes-v0.2.3.md"
+      "releaseNotesFile": "release/notes-v0.2.4.md"
     },
     "files": [
       "dist/**/*",

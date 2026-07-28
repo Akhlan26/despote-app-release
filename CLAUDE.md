@@ -20,11 +20,13 @@ tests manuels automatisables de 01/03/06/07 automatisés, exécutés et
 re-vérifiés pour de vrai** (trouvé + corrigé au passage : un bug de perf dédup
 à 5000 titres, un bug d'ordre de playlist après fusion). **Ce chantier est
 clos pour l'instant** — ne restent différés que ce qui exige un vrai compte
-Spotify (02 en entier, 01#7), un vrai serveur SFTP (03#1/#2/#6) ou un Alt+F4
-minuté (01#4, 06#6/#8) — à exécuter avant toute distribution à un tiers (01#1
-groupé avec ces deux derniers dans le doc du module mais sans dépendance
-apparente aux deux : divergence signalée, pas tranchée, cf. Journal de
-`07_OUTILLAGE_AUDIT.md`). Passer une copie à un ami
+Spotify (02 en entier, 01#7, **04#8-11 depuis le 28/07** — téléchargement/
+lecture d'album + page Artistes, cf. Journal de `04_MODULE_PAGES_ARTISTE_ALBUM.md`),
+un vrai serveur SFTP (03#1/#2/#6) ou un Alt+F4 minuté (01#4, 06#6/#8) — à
+exécuter avant toute distribution à un tiers (01#1 groupé avec ces deux
+derniers dans le doc du module mais sans dépendance apparente aux deux :
+divergence signalée, pas tranchée, cf. Journal de `07_OUTILLAGE_AUDIT.md`).
+Passer une copie à un ami
 est OK : chacun son instance, sa `despote.db`, son compte + Client ID Spotify (wizard BYOC).
 
 ## Invariants non négociables (liste sèche)
