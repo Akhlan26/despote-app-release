@@ -56,7 +56,7 @@ export default function TrackMenu({
   }, [open])
 
   return (
-    <div ref={menuRef} style={{ position: 'relative', display: 'inline-block' }}>
+    <div ref={menuRef} className="menu-popover-wrap">
       <button
         className="track-row-icon-btn"
         onClick={() => setOpen((v) => !v)}
@@ -68,84 +68,77 @@ export default function TrackMenu({
       </button>
 
       {open && (
-        <div
-          role="menu"
-          className="card"
-          style={{
-            position: 'absolute',
-            top: '100%',
-            right: 0,
-            zIndex: 10,
-            minWidth: 170,
-            padding: '0.4em',
-            marginTop: '0.2em',
-          }}
-        >
+        <div role="menu" className="card menu-popover">
           <button
             role="menuitem"
+            className="menu-popover-item"
             onClick={() => {
               onAddToQueue(track)
               setOpen(false)
             }}
-            style={{ display: 'flex', alignItems: 'center', gap: '0.5em', width: '100%', textAlign: 'left', border: 'none', background: 'none', padding: '0.3em 0.5em' }}
           >
-            <Plus size={14} /> Ajouter à la file
+            <Plus size={14} /> <span className="menu-popover-item-label">Ajouter à la file</span>
           </button>
 
           {!track.downloaded && (
             <button
               role="menuitem"
+              className="menu-popover-item"
               onClick={() => {
                 onDownload()
                 setOpen(false)
               }}
-              style={{ display: 'flex', alignItems: 'center', gap: '0.5em', width: '100%', textAlign: 'left', border: 'none', background: 'none', padding: '0.3em 0.5em' }}
             >
-              <Download size={14} /> Télécharger ce titre
+              <Download size={14} /> <span className="menu-popover-item-label">Télécharger ce titre</span>
             </button>
           )}
 
           {onRemoveFromPlaylist && (
             <button
               role="menuitem"
+              className="menu-popover-item"
               onClick={() => {
                 onRemoveFromPlaylist()
                 setOpen(false)
               }}
-              style={{ display: 'flex', alignItems: 'center', gap: '0.5em', width: '100%', textAlign: 'left', border: 'none', background: 'none', padding: '0.3em 0.5em' }}
             >
-              <Trash2 size={14} /> Retirer de cette playlist
+              <Trash2 size={14} /> <span className="menu-popover-item-label">Retirer de cette playlist</span>
             </button>
           )}
 
           <button
             role="menuitem"
+            className="menu-popover-item menu-popover-item-danger"
             onClick={() => {
               onDelete()
               setOpen(false)
             }}
-            style={{ display: 'flex', alignItems: 'center', gap: '0.5em', width: '100%', textAlign: 'left', border: 'none', background: 'none', color: 'var(--danger)', padding: '0.3em 0.5em' }}
           >
-            <Trash2 size={14} /> Supprimer ce titre
+            <Trash2 size={14} /> <span className="menu-popover-item-label">Supprimer ce titre</span>
           </button>
 
           {realPlaylists.length > 0 && (
             <>
-              <p className="small-text" style={{ margin: '0.4em 0.5em 0.2em', display: 'flex', alignItems: 'center', gap: '0.4em' }}>
-                <ListPlus size={14} /> Ajouter à une playlist
+              <hr className="menu-popover-divider" />
+              <p
+                className="sidebar-section-title"
+                style={{ margin: '0 0.6em 0.3em', display: 'flex', alignItems: 'center', gap: '0.35em' }}
+              >
+                <ListPlus size={12} /> Ajouter à une playlist
               </p>
-              <div style={{ maxHeight: '10em', overflowY: 'auto' }}>
+              <div className="menu-popover-scroll">
                 {realPlaylists.map((p) => (
                   <button
                     key={p.id}
                     role="menuitem"
+                    className="menu-popover-item"
+                    title={p.name}
                     onClick={() => {
                       onAddToPlaylist(p.id, track.id)
                       setOpen(false)
                     }}
-                    style={{ display: 'block', width: '100%', textAlign: 'left', border: 'none', background: 'none', padding: '0.3em 0.5em', paddingLeft: '1.6em' }}
                   >
-                    {p.name}
+                    <span className="menu-popover-item-label">{p.name}</span>
                   </button>
                 ))}
               </div>

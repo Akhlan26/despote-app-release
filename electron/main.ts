@@ -61,6 +61,7 @@ import {
   getTrackCover,
   getTrackCoverFile,
   getPlaylistTrackList,
+  getTracksBySpotifyIds,
   deleteTrack,
   mergeTracks,
   type TrackSortBy,
@@ -68,6 +69,7 @@ import {
 } from './library/tracks'
 import { findDuplicates, dismissPair } from './library/dedup'
 import {
+  listArtists,
   getArtistDiscography,
   getAlbumTracks,
   enqueueGhostTrackDownload,
@@ -680,6 +682,11 @@ const assertSpotifyId = (v: unknown, label: string): string => {
   return v
 }
 
+// Page "Artistes" (sidebar, sous Playlists) : liste locale, aucune garde
+// spotifyId nécessaire (contrairement aux canaux ci-dessous, purement lecture
+// SQL sans paramètre venant du renderer).
+ipcMain.handle('artist:list', () => listArtists())
+
 // ArtistNotLinkedError est un cas attendu (artiste jamais importé avec ses
 // métadonnées Spotify), pas une exception — renvoyé en résultat balisé plutôt
 // que jeté à travers l'IPC, même convention que profiles:activate (reason).
@@ -719,6 +726,15 @@ ipcMain.handle('download:enqueueGhostTrack', (_event, spotifyTrackId: unknown) =
 ipcMain.handle('album:resolveSpotifyId', (_event, albumId: unknown) => resolveAlbumSpotifyId(assertId(albumId, 'albumId')))
 
 ipcMain.handle('library:getLocalSpotifyTrackIds', () => getLocalSpotifyTrackIds())
+
+// Lecture directe d'un album (module 04, page Artiste/Album) : résout la
+// tracklist Spotify vers les titres locaux correspondants. Chaque id validé
+// individuellement (même garde que album:getTracks) — le renderer peut
+// passer jusqu'à une tracklist album entière, jamais de SQL libre.
+ipcMain.handle('library:getTracksBySpotifyIds', (_event, spotifyIds: unknown) => {
+  if (!Array.isArray(spotifyIds)) throw new Error('spotifyIds invalide')
+  return getTracksBySpotifyIds(spotifyIds.map((id) => assertSpotifyId(id, 'spotifyId')))
+})
 
 // Canaux de seed E2E (Playwright, tests/dedup.spec.ts) : créent des titres/
 // playlists synthétiques pour tester dédoublonnage/fusion sans vrai import

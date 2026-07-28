@@ -263,6 +263,8 @@ const despoteApi = {
   // balisé (ok: false, reason: 'not-linked') plutôt que de jeter : cas attendu
   // (artiste jamais importé avec ses métadonnées Spotify), pas une erreur
   // IPC générique — cf. le commentaire du handler dans main.ts.
+  listArtists: (): Promise<{ id: number; name: string; trackCount: number; downloadedCount: number }[]> =>
+    ipcRenderer.invoke('artist:list'),
   getArtistDiscography: (
     artistId: number,
     forceRefresh?: boolean,
@@ -287,6 +289,23 @@ const despoteApi = {
   resolveAlbumSpotifyId: (albumId: number): Promise<string | null> =>
     ipcRenderer.invoke('album:resolveSpotifyId', albumId),
   getLocalSpotifyTrackIds: (): Promise<string[]> => ipcRenderer.invoke('library:getLocalSpotifyTrackIds'),
+  getTracksBySpotifyIds: (
+    spotifyIds: string[],
+  ): Promise<
+    {
+      id: number
+      title: string
+      artist: string
+      album: string | null
+      duration: number | null
+      addedAt: string
+      downloaded: boolean
+      filePath: string | null
+      artistId: number
+      albumId: number | null
+      spotifyId: string
+    }[]
+  > => ipcRenderer.invoke('library:getTracksBySpotifyIds', spotifyIds),
 
   // Seed E2E (tests/dedup.spec.ts) — voir la garde côté main.ts
   // (!app.isPackaged && DESPOTE_E2E_SEED=1). Pas besoin de regarder cette

@@ -1,10 +1,20 @@
-import { Heart, LayoutGrid, Music, PanelLeftClose, PanelLeftOpen, Settings } from 'lucide-react'
+import { Heart, LayoutGrid, Mic2, Music, PanelLeftClose, PanelLeftOpen, Settings } from 'lucide-react'
 
 // 'duplicates' : vue de gestion des doublons, atteinte depuis Réglages (pas
 // d'entrée de sidebar dédiée), mais reste un viewMode à part entière côté App.
-// 'artist'/'album' (module 04) : même principe, atteintes en cliquant un nom
-// d'artiste/album déjà affiché (TrackTable), jamais depuis la sidebar.
-export type ViewMode = 'library' | 'playlist' | 'playlists-grid' | 'duplicates' | 'settings' | 'artist' | 'album'
+// 'album' (module 04) : atteint en cliquant un nom d'album déjà affiché
+// (TrackTable) ou depuis 'artist'/'artists-grid', jamais depuis la sidebar
+// directement — pas de grille "Albums" dédiée, contrairement à 'artist' qui
+// a désormais sa propre entrée ("Artistes", sous "Playlists").
+export type ViewMode =
+  | 'library'
+  | 'playlist'
+  | 'playlists-grid'
+  | 'artists-grid'
+  | 'duplicates'
+  | 'settings'
+  | 'artist'
+  | 'album'
 
 interface SidebarProps {
   viewMode: ViewMode
@@ -14,6 +24,7 @@ interface SidebarProps {
   onSelectLibrary: () => void
   onSelectLiked: () => void
   onSelectPlaylistsGrid: () => void
+  onSelectArtistsGrid: () => void
   onSelectSettings: () => void
 }
 
@@ -30,6 +41,7 @@ export default function Sidebar({
   onSelectLibrary,
   onSelectLiked,
   onSelectPlaylistsGrid,
+  onSelectArtistsGrid,
   onSelectSettings,
 }: SidebarProps) {
   return (
@@ -66,6 +78,13 @@ export default function Sidebar({
           title="Playlists"
         >
           <LayoutGrid size={18} /> {!collapsed && 'Playlists'}
+        </button>
+        <button
+          className={`sidebar-item${viewMode === 'artists-grid' || viewMode === 'artist' ? ' active' : ''}`}
+          onClick={onSelectArtistsGrid}
+          title="Artistes"
+        >
+          <Mic2 size={18} /> {!collapsed && 'Artistes'}
         </button>
       </div>
 

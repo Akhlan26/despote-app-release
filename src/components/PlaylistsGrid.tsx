@@ -94,25 +94,25 @@ function PlaylistCardMenu({
   }
 
   return (
-    <div ref={menuRef} className="playlist-card-menu-wrap">
+    <div ref={menuRef} className="menu-popover-wrap">
       <button onClick={() => setOpen((v) => !v)} title="Plus d'options" aria-haspopup="menu" aria-expanded={open}>
         <MoreVertical size={16} />
       </button>
       {open && (
-        <div role="menu" className="card playlist-card-menu-popover">
-          <button role="menuitem" onClick={() => act(onRename)} className="playlist-card-menu-item">
-            <Pencil size={14} /> Renommer
+        <div role="menu" className="card menu-popover">
+          <button role="menuitem" onClick={() => act(onRename)} className="menu-popover-item">
+            <Pencil size={14} /> <span className="menu-popover-item-label">Renommer</span>
           </button>
-          <button role="menuitem" onClick={() => act(onChangeCover)} className="playlist-card-menu-item">
-            <ImagePlus size={14} /> Changer la pochette
+          <button role="menuitem" onClick={() => act(onChangeCover)} className="menu-popover-item">
+            <ImagePlus size={14} /> <span className="menu-popover-item-label">Changer la pochette</span>
           </button>
           {hasCustomCover && (
-            <button role="menuitem" onClick={() => act(onRemoveCover)} className="playlist-card-menu-item">
-              <ImageOff size={14} /> Retirer la pochette
+            <button role="menuitem" onClick={() => act(onRemoveCover)} className="menu-popover-item">
+              <ImageOff size={14} /> <span className="menu-popover-item-label">Retirer la pochette</span>
             </button>
           )}
-          <button role="menuitem" onClick={() => act(onDelete)} className="playlist-card-menu-item">
-            <Trash2 size={14} /> Supprimer
+          <button role="menuitem" onClick={() => act(onDelete)} className="menu-popover-item menu-popover-item-danger">
+            <Trash2 size={14} /> <span className="menu-popover-item-label">Supprimer</span>
           </button>
         </div>
       )}

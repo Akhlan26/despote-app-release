@@ -93,6 +93,43 @@ export function getTracks(options: GetTracksOptions = {}): LibraryTrack[] {
   return rows.map((r) => ({ ...r, downloaded: r.filePath !== null }))
 }
 
+// Résout des spotify_id (tracklist d'un album via l'API) vers les titres
+// LOCAUX correspondants (module 04, page Album/Artiste — lecture directe
+// d'un album). spotify_id renvoyé en plus des champs LibraryTrack : c'est la
+// seule clé commune entre la tracklist Spotify (SpotifyAlbumTrackSimplified,
+// ordonnée par track_number) et ces lignes, indispensable pour reconstituer
+// l'ordre de lecture côté appelant.
+export function getTracksBySpotifyIds(spotifyIds: string[]): (LibraryTrack & { spotifyId: string })[] {
+  if (spotifyIds.length === 0) return []
+  const db = getDb()
+  const placeholders = spotifyIds.map(() => '?').join(',')
+  const rows = db
+    .prepare(
+      `SELECT
+         t.id AS id, t.title AS title, a.name AS artist, al.title AS album,
+         t.duration_seconds AS duration, t.added_at AS addedAt, t.file_path AS filePath,
+         t.artist_id AS artistId, t.album_id AS albumId, t.spotify_id AS spotifyId
+       FROM tracks t
+       JOIN artists a ON a.id = t.artist_id
+       LEFT JOIN albums al ON al.id = t.album_id
+       WHERE t.spotify_id IN (${placeholders})`,
+    )
+    .all(...spotifyIds) as {
+    id: number
+    title: string
+    artist: string
+    album: string | null
+    duration: number | null
+    addedAt: string
+    filePath: string | null
+    artistId: number
+    albumId: number | null
+    spotifyId: string
+  }[]
+
+  return rows.map((r) => ({ ...r, downloaded: r.filePath !== null }))
+}
+
 // Pour l'affichage (navigation sidebar → contenu d'une playlist), distinct de
 // playlistDownload.ts qui ne s'occupe que du téléchargement vers un dossier.
 // LIKED_SONGS_ID (0) est géré à part car les titres likés n'ont pas de ligne

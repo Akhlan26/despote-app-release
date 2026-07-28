@@ -1,9 +1,11 @@
 import { useEffect, useState } from 'react'
-import { ArrowLeft, Check, Download, RefreshCw } from 'lucide-react'
+import { ArrowLeft, Download, Pause, Play, RefreshCw } from 'lucide-react'
 import { Spinner } from '../components/Indicators'
 import SpotifyCover from '../components/SpotifyCover'
+import TrackMenu from '../components/TrackMenu'
 import { formatDuration, formatIpcError } from '../lib/format'
 import type { SpotifyAlbumTrackSimplified } from '../../electron/spotify/api'
+import type { LibraryTrack, PlaylistOption } from '../lib/types'
 
 export interface AlbumMeta {
   images: { url: string }[]
@@ -21,6 +23,16 @@ interface AlbumViewProps {
   fallbackName: string
   meta: AlbumMeta | null
   onBack: () => void
+
+  playlists: PlaylistOption[]
+  currentTrackId: number | null
+  isPlaying: boolean
+  onPlayAlbum: (tracks: LibraryTrack[], trackId: number, albumName: string) => void
+  onTogglePlay: () => void
+  onAddToQueue: (track: LibraryTrack) => void
+  onAddToPlaylist: (playlistId: number, trackId: number) => void
+  onDownloadTrack: (trackId: number) => void
+  onDeleteTrack: (trackId: number) => void
 }
 
 const ALBUM_TYPE_LABEL: Record<string, string> = {
@@ -35,14 +47,35 @@ type LoadState =
   | { status: 'ready'; tracks: SpotifyAlbumTrackSimplified[]; fetchedAt: string; stale: boolean }
 
 // Page Album (module 04) : tracklist complète via l'API Spotify, présents vs
-// fantômes déterminés localement (getLocalSpotifyTrackIds, zéro appel réseau
+// fantômes déterminés localement (getTracksBySpotifyIds, zéro appel réseau
 // supplémentaire) — un fantôme cliqué sur "Télécharger" repasse par le
 // pipeline spotDL existant (enqueueGhostTrackDownload crée d'abord la ligne
-// tracks, cf. artistAlbum.ts).
-export default function AlbumView({ albumSpotifyId, fallbackName, meta, onBack }: AlbumViewProps) {
+// tracks, cf. artistAlbum.ts). Une fois présent, un titre expose Lire (si
+// déjà téléchargé) et le menu "..." (TrackMenu, comme TrackTable) — mêmes
+// actions que dans une playlist.
+export default function AlbumView({
+  albumSpotifyId,
+  fallbackName,
+  meta,
+  onBack,
+  playlists,
+  currentTrackId,
+  isPlaying,
+  onPlayAlbum,
+  onTogglePlay,
+  onAddToQueue,
+  onAddToPlaylist,
+  onDownloadTrack,
+  onDeleteTrack,
+}: AlbumViewProps) {
   const [state, setState] = useState<LoadState>({ status: 'loading' })
   const [refreshing, setRefreshing] = useState(false)
-  const [localIds, setLocalIds] = useState<Set<string>>(new Set())
+  // Résolution spotify_id → titre LOCAL (id numérique, downloaded...) pour
+  // les lignes déjà importées, quel que soit leur état de téléchargement
+  // (upsertTrack crée la ligne AVANT que le fichier audio n'arrive, cf.
+  // enqueueGhostTrackDownload/artistAlbum.ts) — une ligne présente ici mais
+  // downloaded=false affiche encore le bouton Télécharger, via TrackMenu.
+  const [localTracks, setLocalTracks] = useState<Map<string, LibraryTrack>>(new Map())
   const [downloading, setDownloading] = useState<Set<string>>(new Set())
 
   function load(forceRefresh: boolean) {
@@ -50,16 +83,17 @@ export default function AlbumView({ albumSpotifyId, fallbackName, meta, onBack }
     else setState({ status: 'loading' })
     window.despote
       .getAlbumTracks(albumSpotifyId, forceRefresh)
-      .then((result) =>
-        setState({ status: 'ready', tracks: result.tracks, fetchedAt: result.fetchedAt, stale: result.stale }),
-      )
+      .then(async (result) => {
+        setState({ status: 'ready', tracks: result.tracks, fetchedAt: result.fetchedAt, stale: result.stale })
+        const local = await window.despote.getTracksBySpotifyIds(result.tracks.map((t) => t.id))
+        setLocalTracks(new Map(local.map((t) => [t.spotifyId, t])))
+      })
       .catch((err) => setState({ status: 'error', message: formatIpcError(err) }))
       .finally(() => setRefreshing(false))
   }
 
   useEffect(() => {
     load(false)
-    window.despote.getLocalSpotifyTrackIds().then((ids) => setLocalIds(new Set(ids)))
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [albumSpotifyId])
 
@@ -69,7 +103,8 @@ export default function AlbumView({ albumSpotifyId, fallbackName, meta, onBack }
       const result = await window.despote.enqueueGhostTrackDownload(spotifyTrackId)
       if (result.enqueued) {
         await window.despote.startDownloads()
-        setLocalIds((prev) => new Set(prev).add(spotifyTrackId))
+        const [created] = await window.despote.getTracksBySpotifyIds([spotifyTrackId])
+        if (created) setLocalTracks((prev) => new Map(prev).set(created.spotifyId, created))
       }
     } finally {
       setDownloading((prev) => {
@@ -78,6 +113,14 @@ export default function AlbumView({ albumSpotifyId, fallbackName, meta, onBack }
         return next
       })
     }
+  }
+
+  function handlePlay(trackId: number) {
+    if (state.status !== 'ready') return
+    const ordered = state.tracks
+      .map((t) => localTracks.get(t.id))
+      .filter((t): t is LibraryTrack => !!t && t.downloaded)
+    onPlayAlbum(ordered, trackId, fallbackName)
   }
 
   const totalSeconds = state.status === 'ready' ? state.tracks.reduce((acc, t) => acc + t.duration_ms / 1000, 0) : 0
@@ -129,7 +172,7 @@ export default function AlbumView({ albumSpotifyId, fallbackName, meta, onBack }
             <col style={{ width: 44 }} />
             <col />
             <col style={{ width: 90 }} />
-            <col style={{ width: 56 }} />
+            <col style={{ width: 90 }} />
           </colgroup>
           <thead>
             <tr>
@@ -141,9 +184,9 @@ export default function AlbumView({ albumSpotifyId, fallbackName, meta, onBack }
           </thead>
           <tbody>
             {state.tracks.map((t) => {
-              const present = localIds.has(t.id)
+              const local = localTracks.get(t.id)
               return (
-                <tr key={t.id} className={present ? undefined : 'album-track-ghost'}>
+                <tr key={t.id} className={local ? undefined : 'album-track-ghost'}>
                   <td style={{ textAlign: 'right' }}>{t.track_number}</td>
                   <td className="track-table-title">
                     <div className="track-cell-main">
@@ -152,9 +195,27 @@ export default function AlbumView({ albumSpotifyId, fallbackName, meta, onBack }
                     </div>
                   </td>
                   <td style={{ textAlign: 'right' }}>{formatDuration(Math.round(t.duration_ms / 1000))}</td>
-                  <td style={{ textAlign: 'right' }}>
-                    {present ? (
-                      <Check size={16} aria-label="Déjà en bibliothèque" />
+                  <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
+                    {local ? (
+                      <>
+                        {local.downloaded && (
+                          <button
+                            className="track-row-icon-btn"
+                            onClick={() => (local.id === currentTrackId ? onTogglePlay() : handlePlay(local.id))}
+                            title={local.id === currentTrackId && isPlaying ? 'Pause' : 'Lire'}
+                          >
+                            {local.id === currentTrackId && isPlaying ? <Pause size={16} /> : <Play size={16} />}
+                          </button>
+                        )}{' '}
+                        <TrackMenu
+                          track={local}
+                          playlists={playlists}
+                          onAddToQueue={onAddToQueue}
+                          onAddToPlaylist={onAddToPlaylist}
+                          onDownload={() => onDownloadTrack(local.id)}
+                          onDelete={() => onDeleteTrack(local.id)}
+                        />
+                      </>
                     ) : downloading.has(t.id) ? (
                       <Spinner />
                     ) : (

@@ -1385,28 +1385,80 @@ a {
   font-weight: 700;
 }
 
-.playlist-card-menu-wrap {
+.menu-popover-wrap {
   position: relative;
+  display: inline-block;
 }
 
-.playlist-card-menu-popover {
+/* Popover d'actions générique (menu titre, menu carte playlist...). Largeur
+   FIXE (pas min/max) : avec un parent en flux normal (pas flex), une largeur
+   fixe suffit à empêcher tout grandissement au contenu — évite le piège
+   classique où un bouton flex enfant (icône+texte) refuse de rétrécir sous
+   sa largeur de texte non wrappé (min-width:auto par défaut d'un flex item)
+   et étire tout le popover positionné en absolu. Note aux futurs styles ici :
+   TOUJOURS wrapper le texte d'un item dans .menu-popover-item-label plutôt
+   que texte nu, sinon ce même piège revient. */
+.menu-popover {
   position: absolute;
   top: 100%;
   right: 0;
   z-index: 10;
-  min-width: 180px;
-  padding: 0.4em;
-  margin-top: 0.2em;
+  width: 15em;
+  padding: 0.3em;
+  margin-top: 0.3em;
 }
 
-.playlist-card-menu-item {
+.menu-popover-item {
   display: flex;
   align-items: center;
-  gap: 0.5em;
+  gap: 0.55em;
   width: 100%;
+  overflow: hidden;
   text-align: left;
   border: none;
   background: none;
+  box-shadow: none;
+  padding: 0.5em 0.6em;
+  font-size: 0.82rem;
+}
+
+.menu-popover-item svg {
+  flex-shrink: 0;
+}
+
+/* Survol/repos plats (pas de translate + ombre dure du bouton par défaut) :
+   une ligne de menu se signale par un remplissage de fond, pas en "flottant". */
+.menu-popover-item:hover:not(:disabled) {
+  background: var(--bg-hover);
+  transform: none;
+  box-shadow: none;
+}
+
+.menu-popover-item:active:not(:disabled) {
+  transform: none;
+  box-shadow: none;
+}
+
+.menu-popover-item-label {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+
+.menu-popover-item-danger {
+  color: var(--danger);
+}
+
+.menu-popover-divider {
+  border: none;
+  border-top: 1px solid var(--border-dim);
+  margin: 0.3em 0;
+}
+
+.menu-popover-scroll {
+  max-height: 10em;
+  overflow-y: auto;
 }
 
 /* Bouton lecture/pause central (NowPlayingView) : plein-carré coloré plutôt

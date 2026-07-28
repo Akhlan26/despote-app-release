@@ -8,6 +8,7 @@ import PlayerBar from './components/PlayerBar'
 import NowPlayingView from './components/NowPlayingView'
 import QueuePanel from './components/QueuePanel'
 import PlaylistsGrid from './components/PlaylistsGrid'
+import ArtistsGrid from './components/ArtistsGrid'
 import DuplicatesView from './components/DuplicatesView'
 import SettingsView from './views/SettingsView'
 import SourcesSection from './components/SourcesSection'
@@ -26,8 +27,11 @@ import type { LibraryTrack, PlaylistInfo, PlaylistOption } from './lib/types'
 import type { UpdateStatus } from '../electron/preload'
 
 interface PlaybackContext {
-  type: 'library' | 'playlist'
+  type: 'library' | 'playlist' | 'album'
   playlistId: number | null
+  // Uniquement pour type 'album' — étiquette "Suivant depuis" (cf.
+  // upNextContextLabel), une lecture d'album n'a pas de playlistId à résoudre.
+  albumName?: string
   originalIds: number[]
   activeIds: number[]
 }
@@ -270,6 +274,10 @@ export default function App({ activeProfile, onSwitchProfile }: AppProps) {
   // "Retour" y ramène ; sinon il est null et "Retour" va à la bibliothèque.
   const [viewArtistId, setViewArtistId] = useState<number | null>(null)
   const [viewArtistName, setViewArtistName] = useState('')
+  // D'où vient-on sur la page Artiste : détermine où "Retour" ramène (grille
+  // "Artistes" de la sidebar, ou bibliothèque/playlist pour un clic sur un nom
+  // d'artiste déjà affiché) — même principe que viewArtistId pour AlbumView.
+  const [viewArtistFrom, setViewArtistFrom] = useState<'library' | 'artists-grid'>('library')
   const [viewAlbumSpotifyId, setViewAlbumSpotifyId] = useState<string | null>(null)
   const [viewAlbumFallbackName, setViewAlbumFallbackName] = useState('')
   const [viewAlbumMeta, setViewAlbumMeta] = useState<AlbumMeta | null>(null)
@@ -413,12 +421,18 @@ export default function App({ activeProfile, onSwitchProfile }: AppProps) {
     (
       list: LibraryTrack[],
       trackId: number,
-      contextMeta: { type: 'library' | 'playlist'; playlistId: number | null },
+      contextMeta: { type: 'library' | 'playlist' | 'album'; playlistId: number | null; albumName?: string },
     ) => {
       mergeTracksIntoCache(list)
       const originalIds = list.map((t) => t.id)
       const activeIds = shuffle ? [trackId, ...shuffleArray(originalIds.filter((id) => id !== trackId))] : originalIds
-      setPlaybackContext({ type: contextMeta.type, playlistId: contextMeta.playlistId, originalIds, activeIds })
+      setPlaybackContext({
+        type: contextMeta.type,
+        playlistId: contextMeta.playlistId,
+        albumName: contextMeta.albumName,
+        originalIds,
+        activeIds,
+      })
       setCurrentTrackId(trackId)
       setContextTrackId(trackId)
       queueUpcomingDownloads(activeIds, trackId)
@@ -521,9 +535,11 @@ export default function App({ activeProfile, onSwitchProfile }: AppProps) {
     ? null
     : playbackContext.type === 'library'
       ? 'Tous les titres'
-      : playbackContext.playlistId === 0
-        ? 'Titres likés'
-        : playlists.find((p) => p.id === playbackContext.playlistId)?.name ?? null
+      : playbackContext.type === 'album'
+        ? (playbackContext.albumName ?? null)
+        : playbackContext.playlistId === 0
+          ? 'Titres likés'
+          : playlists.find((p) => p.id === playbackContext.playlistId)?.name ?? null
 
   // Vérifié séparément du reste du bootstrap (effet ci-dessous) : ce check
   // doit décider AVANT que quoi que ce soit d'autre ne s'affiche si le
@@ -1244,11 +1260,12 @@ export default function App({ activeProfile, onSwitchProfile }: AppProps) {
   // Module 04 — Pages Artiste/Album. Nom passé directement par l'appelant
   // (déjà dans la ligne cliquée côté TrackTable) : zéro aller-retour IPC
   // juste pour l'affichage du header.
-  function handleOpenArtist(artistId: number, artistName: string) {
+  function handleOpenArtist(artistId: number, artistName: string, from: 'library' | 'artists-grid' = 'library') {
     withViewTransition(() => {
       setViewMode('artist')
       setViewArtistId(artistId)
       setViewArtistName(artistName)
+      setViewArtistFrom(from)
       setNowPlayingExpanded(false)
     })
   }
@@ -1314,6 +1331,17 @@ export default function App({ activeProfile, onSwitchProfile }: AppProps) {
   const handlePlayFromPlaylist = useCallback(
     (trackId: number) => playFromList(playlistViewTracks, trackId, { type: 'playlist', playlistId: viewPlaylistId }),
     [playlistViewTracks, playFromList, viewPlaylistId],
+  )
+
+  // Lecture directe d'un album (module 04, discographie + page Album) : la
+  // liste jouée vient de l'appelant (ArtistView/AlbumView résolvent eux-mêmes
+  // leur tracklist Spotify vers les titres locaux, cf. getTracksBySpotifyIds)
+  // plutôt que d'un état déjà connu d'App.tsx, contrairement à
+  // handlePlayFromLibrary/handlePlayFromPlaylist ci-dessus.
+  const handlePlayAlbumTracks = useCallback(
+    (tracks: LibraryTrack[], trackId: number, albumName: string) =>
+      playFromList(tracks, trackId, { type: 'album', playlistId: null, albumName }),
+    [playFromList],
   )
 
   const handleRemoveFromCurrentPlaylist = useCallback(
@@ -1474,6 +1502,7 @@ export default function App({ activeProfile, onSwitchProfile }: AppProps) {
         onSelectLibrary={() => goToView('library')}
         onSelectLiked={() => goToView('playlist', 0)}
         onSelectPlaylistsGrid={() => goToView('playlists-grid')}
+        onSelectArtistsGrid={() => goToView('artists-grid')}
         onSelectSettings={() => goToView('settings')}
       />
 
@@ -1678,12 +1707,21 @@ export default function App({ activeProfile, onSwitchProfile }: AppProps) {
               </>
             )}
 
+            {viewMode === 'artists-grid' && (
+              <>
+                <h2>Artistes</h2>
+                <ArtistsGrid onSelectArtist={(id, name) => handleOpenArtist(id, name, 'artists-grid')} />
+              </>
+            )}
+
             {viewMode === 'artist' && viewArtistId !== null && (
               <ArtistView
                 artistId={viewArtistId}
                 artistName={viewArtistName}
-                onBack={() => goToView('library')}
+                onBack={() => goToView(viewArtistFrom)}
                 onOpenAlbum={handleOpenAlbumFromDiscography}
+                onPlayAlbum={handlePlayAlbumTracks}
+                onError={addToast}
               />
             )}
 
@@ -1693,6 +1731,15 @@ export default function App({ activeProfile, onSwitchProfile }: AppProps) {
                 fallbackName={viewAlbumFallbackName}
                 meta={viewAlbumMeta}
                 onBack={() => (viewArtistId !== null ? goToView('artist') : goToView('library'))}
+                playlists={playlistOptions}
+                currentTrackId={currentTrackId}
+                isPlaying={playback.isPlaying}
+                onPlayAlbum={handlePlayAlbumTracks}
+                onTogglePlay={playback.togglePlay}
+                onAddToQueue={addToQueue}
+                onAddToPlaylist={handleAddTrackToPlaylist}
+                onDownloadTrack={handleDownloadTrack}
+                onDeleteTrack={handleDeleteTrack}
               />
             )}
 
