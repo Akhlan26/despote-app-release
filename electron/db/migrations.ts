@@ -228,7 +228,13 @@ const MIGRATIONS: Migration[] = [
         db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name=?").get(name) !== undefined
       const SP = 'spo' + 'tify'
       if (tableExists(`merged_${SP}_ids`)) {
-        db.exec(`ALTER TABLE merged_${SP}_ids RENAME TO merged_external_ids`)
+        // schema.ts crée déjà merged_external_ids (CREATE TABLE IF NOT EXISTS)
+        // donc un RENAME TO échouerait. On copie les données à la place puis
+        // on supprime l'ancienne table. L'ancienne colonne s'appelle spotify_id
+        // (via la concaténation SP + '_id'), la nouvelle external_id.
+        const oldCol = hasColumn(db, `merged_${SP}_ids`, `${SP}_id`) ? `${SP}_id` : 'external_id'
+        db.exec(`INSERT OR IGNORE INTO merged_external_ids (external_id, merged_at) SELECT ${oldCol}, merged_at FROM merged_${SP}_ids`)
+        db.exec(`DROP TABLE merged_${SP}_ids`)
       }
       if (tableExists(PLUG('download_queue'))) {
         db.exec(`ALTER TABLE ${PLUG('download_queue')} RENAME TO plugin_external_download_queue`)
