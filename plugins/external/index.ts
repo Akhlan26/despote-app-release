@@ -122,6 +122,46 @@ function hasColumn(database: Database.Database, table: string, column: string): 
 export function activate(): void {
   const log = (msg: string) => console.log(`[plugin:spotify] ${msg}`)
 
+  // Désenregistre tout handler IPC existant pour chaque canal du plugin —
+  // les stubs posés par main.ts avant l'activation du profil (cf. le bloc
+  // « Stubs IPC » dans main.ts) sont ainsi remplacés sans erreur
+  // "Attempted to register a second handler", et une réactivation à chaud
+  // (disablePlugin puis enablePlugin) est idempotente.
+  ;[
+    'auth:status',
+    'auth:login',
+    'auth:logout',
+    'settings:getSpotifyClientId',
+    'settings:setSpotifyClientId',
+    'auth:validateClientId',
+    'auth:getRedirectUri',
+    'auth:openSpotifyDashboard',
+    'library:importFromSpotify',
+    'library:syncIncremental',
+    'library:reconcileLikedTracks',
+    'artist:getDiscography',
+    'artist:syncAllDiscographies',
+    'album:getTracks',
+    'download:enqueueGhostTrack',
+    'album:resolveSpotifyId',
+    'library:getLocalSpotifyTrackIds',
+    'library:getTracksByExternalIds',
+    'download:enqueueAll',
+    'download:status',
+    'download:stop',
+    'download:start',
+    'download:retryFailed',
+    'download:listFailed',
+    'download:retryFailedTrack',
+    'download:ignoreFailedTrack',
+    'download:enqueueAndPrioritize',
+    'download:track',
+    'library:listPlaylists',
+    'download:playlist',
+    'download:pausePlaylist',
+    'download:listPlaylistFailed',
+  ].forEach((ch) => ipcMain.removeHandler(ch))
+
   ipcMain.handle('auth:status', () => ({ connected: isConnected() }))
 
   ipcMain.handle('auth:login', async () => {
