@@ -1,0 +1,17 @@
+{
+  "assets": [
+    {
+      "encoding": {
+        "file": "C:\\Users\\Akhlan\\Documents\\Déspote HiFi\\despote-app\\flutter_app\\.dart_tool\\hooks_runner\\shared\\sqlite3\\build\\download-228e39a6\\sqlite3mc.dll",
+        "id": "package:sqlite3/src/ffi/libsqlite3.g.dart",
+        "link_mode": {
+          "type": "dynamic_loading_bundle"
+        }
+      },
+      "type": "code_assets/code"
+    }
+  ],
+  "assets_for_linking": {},
+  "status": "success",
+  "timestamp": "2026-07-29 17:56:18.000"
+}

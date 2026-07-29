@@ -482,20 +482,6 @@ const despoteApi = {
     ipcRenderer.invoke('plugins:list'),
   enablePlugin: (pluginId: string): Promise<boolean> => ipcRenderer.invoke('plugins:enable', pluginId),
   disablePlugin: (pluginId: string): Promise<boolean> => ipcRenderer.invoke('plugins:disable', pluginId),
-
-  // Mise en pause automatique quand une autre application commence à jouer du
-  // son (détection audio session Windows via Core Audio API).
-  getAudioFocusEnabled: (): Promise<boolean> => ipcRenderer.invoke('audioFocus:getEnabled'),
-  setAudioFocusEnabled: (enabled: boolean): Promise<void> =>
-    ipcRenderer.invoke('audioFocus:setEnabled', enabled),
-  onAudioInterrupted: (callback: () => void): (() => void) => {
-    const listener = () => callback()
-    ipcRenderer.on('audioFocus:interrupted', listener)
-    return () => ipcRenderer.removeListener('audioFocus:interrupted', listener)
-  },
-  notifyAudioFocusPlaying: (playing: boolean): void => {
-    ipcRenderer.send('audioFocus:notifyPlaying', playing)
-  },
 }
 
 contextBridge.exposeInMainWorld('despote', despoteApi)
