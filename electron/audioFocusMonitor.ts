@@ -168,8 +168,10 @@ public static class AudioHelper {
                     try {
                         var proc = System.Diagnostics.Process.GetProcessById((int)pid);
                         cheminSession = proc.MainModule.FileName;
-                        jugee = string.Equals(cheminSession, cheminDespote, StringComparison.OrdinalIgnoreCase) ? "NOUS" : "AUTRE";
-                    } catch { jugee = "ERR_RESOLVE"; }
+                        bool estNous = string.Equals(cheminSession, cheminDespote, StringComparison.OrdinalIgnoreCase)
+                                       || pid == (uint)ourPid;
+                        jugee = estNous ? "NOUS" : "AUTRE";
+                    } catch { jugee = (pid == (uint)ourPid) ? "NOUS" : "ERR_RESOLVE"; }
                 }
 
                 string peakStr = "-";
