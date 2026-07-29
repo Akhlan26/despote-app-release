@@ -2,16 +2,16 @@ import { useEffect, useMemo, useState } from 'react'
 import { ArrowLeft, CheckCircle, Download, LayoutGrid, List, Play, RefreshCw, Trash2, Upload, XCircle } from 'lucide-react'
 import { formatIpcError } from '../lib/format'
 import { Spinner } from '../components/Indicators'
-import SpotifyCover from '../components/SpotifyCover'
+import RemoteCover from '../components/RemoteCover'
 import ArtistImage from '../components/ArtistImage'
-import type { SpotifyArtistAlbum } from '../../electron/spotify/api'
+import type { ExternalArtistAlbum } from '../../plugins/external/api'
 import type { LibraryTrack } from '../lib/types'
 
 interface ArtistViewProps {
   artistId: number
   artistName: string
   onBack: () => void
-  onOpenAlbum: (album: SpotifyArtistAlbum) => void
+  onOpenAlbum: (album: ExternalArtistAlbum) => void
   onPlayAlbum: (tracks: LibraryTrack[], trackId: number, albumName: string) => void
   // Rituel des 5 failles (28/07/2026) : un échec réseau/rate-limit pendant
   // Télécharger/Lire l'album (getAlbumTracks) était avalé silencieusement
@@ -20,7 +20,7 @@ interface ArtistViewProps {
   onError: (message: string) => void
 }
 
-const ALBUM_TYPE_LABEL: Record<SpotifyArtistAlbum['album_type'], string> = {
+const ALBUM_TYPE_LABEL: Record<ExternalArtistAlbum['album_type'], string> = {
   album: 'Album',
   single: 'Single',
   compilation: 'Compilation',
@@ -30,7 +30,7 @@ type LoadState =
   | { status: 'loading' }
   | { status: 'not-linked' }
   | { status: 'error'; message: string }
-  | { status: 'ready'; albums: SpotifyArtistAlbum[]; fetchedAt: string; stale: boolean }
+  | { status: 'ready'; albums: ExternalArtistAlbum[]; fetchedAt: string; stale: boolean }
 
 type RefreshImageState = 'idle' | 'loading' | 'success' | 'notFound'
 
@@ -52,7 +52,7 @@ const IMAGE_SOURCE_LABEL: Record<string, string> = {
   itunes: 'Apple Music',
 }
 
-// Page Artiste (module 04) : discographie complète via l'API Spotify (cache
+// Page Artiste (module 04) : discographie complete via l'API externe (cache
 // 7j côté main process, cf. artistAlbum.ts) — y compris les albums absents de
 // la bibliothèque locale, jamais téléchargés. Le dédoublonnage cosmétique par
 // édition (§5 du doc : "le même album existe en 3 éditions régionales") est
@@ -128,7 +128,7 @@ export default function ArtistView({ artistId, artistName, onBack, onOpenAlbum, 
   // complète), les autres restent accessibles via le toggle.
   const groups = useMemo(() => {
     if (state.status !== 'ready') return []
-    const byKey = new Map<string, SpotifyArtistAlbum[]>()
+    const byKey = new Map<string, ExternalArtistAlbum[]>()
     for (const album of state.albums) {
       const key = `${album.name.trim().toLowerCase()}::${album.release_date.slice(0, 4)}`
       const list = byKey.get(key) ?? []
@@ -145,7 +145,7 @@ export default function ArtistView({ artistId, artistName, onBack, onOpenAlbum, 
   const displayedAlbums = showAllEditions ? groups.flatMap((g) => g.editions) : groups.map((g) => g.representative)
 
   // Rafraîchit le portrait de l'artiste : vide les caches et relance le
-  // pipeline de résolution (Spotify en dernier recours). Affiche un ✔ vert
+  // pipeline de résolution (externe en dernier recours). Affiche un ✔ vert
   // si trouvé, ✖ rouge si aucune source n'a abouti.
   async function handleRefreshImage() {
     setRefreshImageState('loading')
@@ -180,7 +180,7 @@ export default function ArtistView({ artistId, artistName, onBack, onOpenAlbum, 
   }
 
   // Supprime le portrait personnalisé : le pipeline retombe sur les sources
-  // API (TheAudioDB, MusicBrainz, etc.) puis Spotify en dernier recours.
+  // API (TheAudioDB, MusicBrainz, etc.) puis externe en dernier recours.
   async function handleRemoveCustomImage() {
     setRemovingCustomImage(true)
     try {
@@ -199,12 +199,12 @@ export default function ArtistView({ artistId, artistName, onBack, onOpenAlbum, 
   // pipeline que le téléchargement titre par titre de la page Album
   // (enqueueGhostTrackDownload par titre manquant + un seul startDownloads),
   // pas de nouvelle route main process dédiée.
-  async function handleDownloadAlbum(album: SpotifyArtistAlbum) {
+  async function handleDownloadAlbum(album: ExternalArtistAlbum) {
     setDownloadingAlbums((prev) => new Set(prev).add(album.id))
     try {
       const { tracks } = await window.despote.getAlbumTracks(album.id)
-      const local = await window.despote.getTracksBySpotifyIds(tracks.map((t) => t.id))
-      const localIds = new Set(local.map((t) => t.spotifyId))
+      const local = await window.despote.getTracksByExternalIds(tracks.map((t) => t.id))
+      const localIds = new Set(local.map((t) => t.externalId))
       const missing = tracks.filter((t) => !localIds.has(t.id))
       for (const t of missing) {
         await window.despote.enqueueGhostTrackDownload(t.id)
@@ -224,13 +224,13 @@ export default function ArtistView({ artistId, artistName, onBack, onOpenAlbum, 
   // Lecture directe (une fois téléchargé) : résout la tracklist vers les
   // titres locaux réellement téléchargés, dans l'ordre des pistes — rien à
   // jouer tant qu'aucun titre de l'album n'a de fichier audio.
-  async function handlePlayAlbum(album: SpotifyArtistAlbum) {
+  async function handlePlayAlbum(album: ExternalArtistAlbum) {
     setLoadingPlayAlbum(album.id)
     try {
       const { tracks } = await window.despote.getAlbumTracks(album.id)
-      const local = await window.despote.getTracksBySpotifyIds(tracks.map((t) => t.id))
-      const bySpotifyId = new Map<string, LibraryTrack>(local.map((t) => [t.spotifyId, t]))
-      const ordered = tracks.map((t) => bySpotifyId.get(t.id)).filter((t): t is LibraryTrack => !!t?.downloaded)
+      const local = await window.despote.getTracksByExternalIds(tracks.map((t) => t.id))
+      const byExternalId = new Map<string, LibraryTrack>(local.map((t) => [t.externalId, t]))
+      const ordered = tracks.map((t) => byExternalId.get(t.id)).filter((t): t is LibraryTrack => !!t?.downloaded)
       if (ordered.length > 0) onPlayAlbum(ordered, ordered[0].id, album.name)
     } catch (err) {
       onError(formatIpcError(err))
@@ -262,7 +262,7 @@ export default function ArtistView({ artistId, artistName, onBack, onOpenAlbum, 
       case 'notFound':
         return 'Aucune source n\'a trouvé de portrait'
       default:
-        return 'Rafraîchir le portrait depuis Spotify'
+        return 'Rafraichir le portrait depuis le fournisseur'
     }
   }
 
@@ -313,7 +313,7 @@ export default function ArtistView({ artistId, artistName, onBack, onOpenAlbum, 
           <h2 className="playlist-hero-title">{artistName}</h2>
           {state.status === 'ready' && (
             <div className="playlist-hero-actions">
-              <button onClick={() => load(true)} disabled={refreshing} title="Actualiser depuis Spotify">
+              <button onClick={() => load(true)} disabled={refreshing} title="Actualiser depuis le fournisseur">
                 {refreshing ? <Spinner /> : <RefreshCw size={16} />} Actualiser
               </button>
               <button
@@ -357,7 +357,7 @@ export default function ArtistView({ artistId, artistName, onBack, onOpenAlbum, 
       {state.status === 'not-linked' && (
         <div className="empty-state">
           <p className="small-text">
-            Aucun identifiant Spotify connu pour cet artiste (jamais importé avec ses métadonnées) — impossible
+            Aucun identifiant externe connu pour cet artiste (jamais importé avec ses métadonnées) — impossible
             d'afficher sa discographie.
           </p>
         </div>
@@ -376,7 +376,7 @@ export default function ArtistView({ artistId, artistName, onBack, onOpenAlbum, 
           {displayedAlbums.map((album) => (
             <div key={album.id} className="card playlist-card">
               <button className="playlist-card-main" onClick={() => onOpenAlbum(album)}>
-                <SpotifyCover images={album.images} size={160} alt="" />
+                <RemoteCover images={album.images} size={160} alt="" />
                 <p className="playlist-card-name">{album.name}</p>
                 <span className="small-text">
                   {ALBUM_TYPE_LABEL[album.album_type] ?? album.album_type} • {album.release_date.slice(0, 4)} •{' '}
@@ -427,7 +427,7 @@ export default function ArtistView({ artistId, artistName, onBack, onOpenAlbum, 
             {displayedAlbums.map((album) => (
               <tr key={album.id} onClick={() => onOpenAlbum(album)}>
                 <td style={{ width: 44, paddingRight: 0 }}>
-                  <SpotifyCover images={album.images} size={40} alt="" />
+                  <RemoteCover images={album.images} size={40} alt="" />
                 </td>
                 <td className="track-table-title">
                   <span className="track-cell-title">{album.name}</span>

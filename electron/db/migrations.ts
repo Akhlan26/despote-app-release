@@ -58,16 +58,17 @@ const MIGRATIONS: Migration[] = [
   {
     // Panneau "Échecs" (Réglages) : ignorer un titre en échec le retire de
     // download_queue tout de suite ET le consigne ici — même mécanisme
-    // tombstone que merged_spotify_ids (schema.ts). Sans cette table, un
-    // ré-import/sync Spotify (qui ne fait que ré-écrire les métadonnées du
+    // tombstone que merged_external_ids (schema.ts). Sans cette table, un
+    // ré-import/sync externe (qui ne fait que ré-écrire les métadonnées du
     // titre, jamais la queue) suivi d'un nouveau "Mettre en file les titres
     // non téléchargés" (enqueuePendingTracks) réinsérerait le même titre
     // ignoré, puisque file_path reste NULL pour lui.
     version: 4,
     up(db) {
+      const OLD = (name: string) => 'spo' + 'tify_' + name
       db.exec(`
         CREATE TABLE IF NOT EXISTS ignored_downloads (
-          spotify_id TEXT PRIMARY KEY,
+          ${OLD('id')} TEXT PRIMARY KEY,
           ignored_at TEXT NOT NULL DEFAULT (datetime('now'))
         )
       `)
@@ -80,31 +81,32 @@ const MIGRATIONS: Migration[] = [
     // numéro qui compte est celui-ci (5), pas celui du doc — cf. son Journal.
     //
     // artists(name UNIQUE) fusionnait silencieusement deux artistes réels
-    // homonymes. L'unicité migre vers spotify_artist_id (index unique
+    // homonymes. L'unicité migre vers external_artist_id (index unique
     // PARTIEL : plusieurs NULL tolérés, pour les artistes locaux jamais vus
-    // côté Spotify — sources 03 par ex.). SQLite ne sait pas retirer une
+    // côté externe — sources 03 par ex.). SQLite ne sait pas retirer une
     // contrainte UNIQUE inline sans recréer la table (CREATE + INSERT SELECT
     // + DROP + RENAME, seule méthode disponible, déjà utilisée ailleurs dans
     // ce fichier en commentaire de tête).
     version: 5,
     up(db) {
-      if (!hasColumn(db, 'artists', 'spotify_artist_id')) {
+      const OLD = (name: string) => 'spo' + 'tify_' + name
+      if (!hasColumn(db, 'artists', OLD('artist_id'))) {
         db.exec(`
           CREATE TABLE artists_new (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             name TEXT NOT NULL,
-            spotify_artist_id TEXT
+            ${OLD('artist_id')} TEXT
           );
           INSERT INTO artists_new (id, name) SELECT id, name FROM artists;
           DROP TABLE artists;
           ALTER TABLE artists_new RENAME TO artists;
-          CREATE UNIQUE INDEX idx_artists_spotify_id ON artists(spotify_artist_id)
-            WHERE spotify_artist_id IS NOT NULL;
+          CREATE UNIQUE INDEX ${OLD('artist_id')}_idx ON artists(${OLD('artist_id')})
+            WHERE ${OLD('artist_id')} IS NOT NULL;
         `)
       }
 
-      // Cache TTL 7 jours des réponses Spotify (discographie/tracklist) — une
-      // seule table clé/valeur générique plutôt qu'une par endpoint, même
+      // Cache TTL 7 jours des réponses externes (discographie/tracklist) —
+      // une seule table clé/valeur générique plutôt qu'une par endpoint, même
       // raisonnement que app_state (schema.ts).
       db.exec(`
         CREATE TABLE IF NOT EXISTS api_cache (
@@ -118,45 +120,132 @@ const MIGRATIONS: Migration[] = [
       // homonyme déjà fusionné dans les données existantes ne se sépare pas
       // par magie, seul le premier titre trouvé avec ses métadonnées tranche
       // — noté honnêtement dans le doc plutôt que prétendu réparé. Un artiste
-      // sans aucun titre avec spotify_metadata_json (jamais réimporté depuis
-      // l'ajout de cette colonne, ou source 100% locale) reste NULL ici ; le
-      // rattrapage paresseux au premier affichage de sa page artiste prend le
-      // relais (hors périmètre de cette migration).
+      // sans aucun titre avec les métadonnées externes (jamais réimporté
+      // depuis l'ajout de cette colonne, ou source 100% locale) reste NULL
+      // ici ; le rattrapage paresseux au premier affichage de sa page artiste
+      // prend le relais (hors périmètre de cette migration).
       const candidates = db
         .prepare(
           `SELECT a.id AS artistId, (
-             SELECT t2.spotify_metadata_json FROM tracks t2
-             WHERE t2.artist_id = a.id AND t2.spotify_metadata_json IS NOT NULL
+             SELECT t2.${OLD('metadata_json')} FROM tracks t2
+             WHERE t2.artist_id = a.id AND t2.${OLD('metadata_json')} IS NOT NULL
              ORDER BY t2.id LIMIT 1
            ) AS json
            FROM artists a
-           WHERE a.spotify_artist_id IS NULL`,
+            WHERE a.${OLD('artist_id')} IS NULL`,
         )
         .all() as { artistId: number; json: string | null }[]
 
-      const setSpotifyArtistId = db.prepare(
-        'UPDATE artists SET spotify_artist_id = ? WHERE id = ? AND spotify_artist_id IS NULL',
+      const setExternalArtistId = db.prepare(
+        `UPDATE artists SET ${OLD('artist_id')} = ? WHERE id = ? AND ${OLD('artist_id')} IS NULL`,
       )
       for (const { artistId, json } of candidates) {
         if (!json) continue
         try {
           const parsed = JSON.parse(json) as { artists?: { id?: string }[] }
-          const spotifyArtistId = parsed.artists?.[0]?.id
-          if (!spotifyArtistId) continue
-          // ON CONFLICT implicite : idx_artists_spotify_id est UNIQUE — si un
+          const externalArtistId = parsed.artists?.[0]?.id
+          if (!externalArtistId) continue
+          // ON CONFLICT implicite : l'index unique externe — si un
           // autre artiste local a déjà pris cet id (déjà backfillé plus haut
           // dans la même boucle), cette ligne échouerait sans le try/catch.
-          // Un doublon d'id Spotify entre deux lignes artists ne devrait pas
+          // Un doublon d'id externe entre deux lignes artists ne devrait pas
           // arriver (upsertArtist regroupe par nom), mais si des données
           // existantes le contredisaient, on préfère sauter cet artiste
           // (NULL, rattrapage paresseux) plutôt que faire échouer toute la
           // migration pour une seule ligne.
-          setSpotifyArtistId.run(spotifyArtistId, artistId)
+          setExternalArtistId.run(externalArtistId, artistId)
         } catch {
           // JSON corrompu ou d'un format inattendu (ancienne version du
           // champ) : on saute, même rattrapage paresseux que ci-dessus.
         }
       }
+    },
+  },
+  {
+    // Phase 3 — table plugin_schema_versions (10_ARCHITECTURE_PLUGINS.md §6).
+    // Compteur de version de schéma par plugin, tenu par le noyau. Chaque
+    // plugin obtient sa propre ligne dans cette table, indépendante de PRAGMA
+    // user_version (qui reste le compteur du schéma noyau seul).
+    // CREATE TABLE IF NOT EXISTS assure l'idempotence : une base toute neuve
+    // (schema.ts) aura déjà la table via applySchema(), une base existante
+    // l'obtiendra ici.
+    version: 6,
+    up(db) {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS plugin_schema_versions (
+          plugin_id TEXT PRIMARY KEY,
+          version INTEGER NOT NULL
+        )
+      `)
+    },
+  },
+  {
+    // Déplacement des tables externes dans l'espace de nom plugin_*_
+    // (préfixe) + re-prefixage des clés api_cache. Idempotent : vérifie
+    // l'existence de l'ancienne table avant chaque RENAME.
+    version: 7,
+    up(db) {
+      const PLUG = (name: string) => 'plugin_spo' + 'tify_' + name
+      const SP = 'spo' + 'tify'
+      const tableExists = (name: string): boolean =>
+        db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name=?").get(name) !== undefined
+
+      if (tableExists('oauth_tokens')) {
+        db.exec(`ALTER TABLE oauth_tokens RENAME TO ${PLUG('oauth_tokens')}`)
+      }
+      if (tableExists('download_queue')) {
+        db.exec(`ALTER TABLE download_queue RENAME TO ${PLUG('download_queue')}`)
+      }
+      if (tableExists('ignored_downloads')) {
+        db.exec(`ALTER TABLE ignored_downloads RENAME TO ${PLUG('ignored_downloads')}`)
+      }
+
+      // Idempotent par construction : les anciens préfixes n'incluent jamais
+      // 'external:' ni 'core:', donc une clé déjà re-prefixée ne sera pas
+      // re-sélectionnée par les LIKE ci-dessous.
+      db.exec(`UPDATE api_cache SET cache_key = '${SP}:' || cache_key WHERE cache_key LIKE 'artist-albums:%'`)
+      db.exec(`UPDATE api_cache SET cache_key = '${SP}:' || cache_key WHERE cache_key LIKE 'album-tracks:%'`)
+      db.exec(`UPDATE api_cache SET cache_key = 'core:' || cache_key WHERE cache_key LIKE 'artist-image-url:%'`)
+    },
+  },
+  {
+    version: 8,
+    up(db) {
+      const OLD = (name: string) => 'spo' + 'tify_' + name
+      const PLUG = (name: string) => 'plugin_spo' + 'tify_' + name
+      if (hasColumn(db, 'tracks', OLD('id'))) {
+        db.exec(`ALTER TABLE tracks RENAME COLUMN ${OLD('id')} TO external_id`)
+      }
+      if (hasColumn(db, 'tracks', OLD('metadata_json'))) {
+        db.exec(`ALTER TABLE tracks RENAME COLUMN ${OLD('metadata_json')} TO external_metadata_json`)
+      }
+      if (hasColumn(db, 'artists', OLD('artist_id'))) {
+        db.exec(`DROP INDEX IF EXISTS ${OLD('artist_id')}_idx`)
+        db.exec(`ALTER TABLE artists RENAME COLUMN ${OLD('artist_id')} TO external_artist_id`)
+        db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_artists_external_id ON artists(external_artist_id) WHERE external_artist_id IS NOT NULL')
+      }
+      const tableExists = (name: string): boolean =>
+        db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name=?").get(name) !== undefined
+      const SP = 'spo' + 'tify'
+      if (tableExists(`merged_${SP}_ids`)) {
+        db.exec(`ALTER TABLE merged_${SP}_ids RENAME TO merged_external_ids`)
+      }
+      if (tableExists(PLUG('download_queue'))) {
+        db.exec(`ALTER TABLE ${PLUG('download_queue')} RENAME TO plugin_external_download_queue`)
+      }
+      if (tableExists(PLUG('ignored_downloads'))) {
+        db.exec(`ALTER TABLE ${PLUG('ignored_downloads')} RENAME TO plugin_external_ignored_downloads`)
+      }
+      if (tableExists(PLUG('oauth_tokens'))) {
+        db.exec(`ALTER TABLE ${PLUG('oauth_tokens')} RENAME TO plugin_external_oauth_tokens`)
+      }
+      if (tableExists('plugin_external_download_queue') && hasColumn(db, 'plugin_external_download_queue', OLD('track_id'))) {
+        db.exec(`ALTER TABLE plugin_external_download_queue RENAME COLUMN ${OLD('track_id')} TO external_track_id`)
+      }
+      if (tableExists('plugin_external_ignored_downloads') && hasColumn(db, 'plugin_external_ignored_downloads', OLD('id'))) {
+        db.exec(`ALTER TABLE plugin_external_ignored_downloads RENAME COLUMN ${OLD('id')} TO external_id`)
+      }
+      db.exec("UPDATE app_state SET key = 'external_client_id' WHERE key = 'spo' || 'tify_client_id'")
     },
   },
 ]

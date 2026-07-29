@@ -4,7 +4,7 @@ import { Notification } from 'electron'
 import type Database from 'better-sqlite3-multiple-ciphers'
 import { getDb } from '../db/connection'
 import { getActiveProfile } from '../profiles/activeProfile'
-import { getMusicRoot } from '../download/downloadManager'
+import { getMusicRoot } from '../download/musicRoot'
 import { moveFile } from '../download/atomicMove'
 import { logError } from '../lib/errorLog'
 import { BackupFailureError } from './backupErrors'
@@ -18,9 +18,9 @@ import { SCHEMA_VERSION, type BackupData } from './backupFormat'
 // correspond à rien sur la machine cible casse 100% des téléchargements) et
 // `spotdl_ffmpeg_ready` (flag "ffmpeg déjà vérifié ICI") ne doivent jamais
 // traverser une restauration sur un autre poste.
-const APP_STATE_EXPORT_KEYS = ['spotify_client_id', 'theme', 'playback'] as const
+const APP_STATE_EXPORT_KEYS = ['external_client_id', 'theme', 'playback'] as const
 
-// Ne touche JAMAIS oauth_tokens (refresh token Spotify) ni download_queue
+// Ne touche JAMAIS oauth_tokens (refresh token externe) ni download_queue
 // (état de file éphémère, pas de la bibliothèque) — cf. invariant CLAUDE.md
 // "aucune clé API... dans les logs" et 06_MODULE_SAUVEGARDE.md §4.
 function buildBackupData(db: Database.Database): BackupData {
@@ -33,13 +33,13 @@ function buildBackupData(db: Database.Database): BackupData {
     albums: db.prepare('SELECT id, artist_id, title, cover_path FROM albums').all() as BackupData['albums'],
     tracks: db
       .prepare(
-        `SELECT id, album_id, artist_id, title, duration_seconds, file_path, lyrics_path, spotify_id, added_at,
-                spotify_metadata_json
+        `SELECT id, album_id, artist_id, title, duration_seconds, file_path, lyrics_path, external_id, added_at,
+                external_metadata_json
          FROM tracks`,
       )
       .all() as BackupData['tracks'],
     playlists: db
-      .prepare('SELECT id, name, spotify_id, created_at, cover_path FROM playlists')
+      .prepare('SELECT id, name, external_id, created_at, cover_path FROM playlists')
       .all() as BackupData['playlists'],
     playlist_tracks: db
       .prepare('SELECT playlist_id, track_id, position FROM playlist_tracks')
@@ -48,9 +48,9 @@ function buildBackupData(db: Database.Database): BackupData {
     dedup_dismissals: db
       .prepare('SELECT track_a, track_b, dismissed_at FROM dedup_dismissals')
       .all() as BackupData['dedup_dismissals'],
-    merged_spotify_ids: db
-      .prepare('SELECT spotify_id, merged_at FROM merged_spotify_ids')
-      .all() as BackupData['merged_spotify_ids'],
+    merged_external_ids: db
+      .prepare('SELECT external_id, merged_at FROM merged_external_ids')
+      .all() as BackupData['merged_external_ids'],
     app_state: db
       .prepare(`SELECT key, value FROM app_state WHERE key IN (${placeholders})`)
       .all(...APP_STATE_EXPORT_KEYS) as BackupData['app_state'],

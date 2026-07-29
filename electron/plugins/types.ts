@@ -52,7 +52,7 @@ export type MetadataProvider = MetadataProviderV1
 // ═══════════ ImportSource v1 ═══════════
 // Scanne une origine externe (service tiers, dossier réseau…) et produit des
 // candidats à insérer en bibliothèque. Le module 03 (dossier/SFTP) en est déjà
-// une implémentation noyau-native ; le plugin Spotify en fournit une autre
+// une implémentation noyau-native ; un plugin peut en fournir une autre
 // (import de playlists/likes).
 
 export interface TrackCandidate {
@@ -87,7 +87,7 @@ export type ImportSource = ImportSourceV1
 
 // ═══════════ AudioFileProvider v1 ═══════════
 // Étant donné un titre non encore possédé localement, obtient le fichier audio.
-// Spotify (via spotDL) en est une implémentation plugin ; une future source
+// Un service de téléchargement externe (via spotDL) en est une implémentation plugin ; une future source
 // d'achat légal (Bandcamp, Qobuz) en serait une autre.
 
 export interface AudioFileRequest {
@@ -154,7 +154,7 @@ export interface PluginCapabilities {
   }
   database?: {
     tablePrefix: string
-    // Tables noyau → colonnes que le plugin y ajoute (ex. { "tracks": ["spotify_id", "spotify_metadata_json"] })
+    // Tables noyau → colonnes que le plugin y ajoute (ex. { "tracks": ["external_id", "external_metadata_json"] })
     columns: Record<string, string[]>
   }
   processes?: {

@@ -1,6 +1,8 @@
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 import electron from 'vite-plugin-electron/simple'
+import fs from 'node:fs'
+import path from 'node:path'
 
 // Modules natifs (bindings .node) : ne jamais les laisser le bundler (Rolldown
 // depuis Vite 8, ex-Rollup) les inliner comme s'ils étaient du JS — ils
@@ -32,9 +34,28 @@ const nativeModules = [
 export default defineConfig({
   plugins: [
     react(),
+    {
+      name: 'copy-plugin-manifests',
+      writeBundle() {
+        const outDir = path.join(import.meta.dirname, 'dist-electron', 'plugins')
+        const srcDir = path.join(import.meta.dirname, 'plugins')
+        if (!fs.existsSync(srcDir)) return
+        for (const entry of fs.readdirSync(srcDir, { withFileTypes: true })) {
+          if (!entry.isDirectory()) continue
+          const manifestSrc = path.join(srcDir, entry.name, 'manifest.json')
+          if (!fs.existsSync(manifestSrc)) continue
+          const manifestDest = path.join(outDir, entry.name, 'manifest.json')
+          fs.mkdirSync(path.dirname(manifestDest), { recursive: true })
+          fs.copyFileSync(manifestSrc, manifestDest)
+        }
+      },
+    },
     electron({
       main: {
-        entry: 'electron/main.ts',
+        entry: {
+          main: 'electron/main.ts',
+          'plugins/external/index': 'plugins/external/index.ts',
+        },
         vite: {
           build: {
             // PAS de emptyOutDir ici : main et preload sont deux builds Vite

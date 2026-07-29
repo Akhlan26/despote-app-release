@@ -71,7 +71,7 @@ function manifestPath(): string {
 
 // Contient un id + un nom + un hash de PIN à sens unique — jamais de donnée
 // personnelle (pas de titres, pas de token). Stockage en clair volontaire,
-// même raisonnement que spotify_client_id (cf. CLAUDE.md) : il faut pouvoir
+// même raisonnement que external_client_id (cf. CLAUDE.md) : il faut pouvoir
 // lire "quels profils existent" AVANT d'avoir ouvert la moindre base
 // chiffrée (c'est justement ce qui détermine laquelle ouvrir), et un hash à
 // sens unique n'est de toute façon pas un secret réversible.

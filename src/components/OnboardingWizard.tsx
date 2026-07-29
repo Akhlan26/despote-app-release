@@ -3,12 +3,12 @@ import { Spinner } from './Indicators'
 
 interface OnboardingWizardProps {
   // Le chemin emprunté : App.tsx en a besoin pour ne mettre `connected` à
-  // true QUE si une vraie connexion Spotify vient d'aboutir (handleConnect),
-  // jamais pour le choix "sans Spotify" (handleUseExternalSource).
-  onComplete: (source: 'spotify' | 'external') => void
+  // true QUE si une vraie connexion externe vient d'aboutir (handleConnect),
+  // jamais pour le choix "sans externe" (handleUseExternalSource).
+  onComplete: (source: 'external') => void
   // Absent lors du premier lancement (wizard bloquant, pas d'échappatoire
   // tant qu'aucun Client ID n'est configuré) — présent quand rouvert depuis
-  // Réglages ("Modifier ma clé Spotify"), où annuler doit ramener à l'app.
+  // Réglages ("Modifier ma clé externe"), où annuler doit ramener à l'app.
   onCancel?: () => void
 }
 
@@ -31,10 +31,10 @@ export default function OnboardingWizard({ onComplete, onCancel }: OnboardingWiz
 
   useEffect(() => {
     window.despote.getRedirectUri().then(setRedirectUri)
-    // Préremplit avec la valeur déjà en base (cas "Modifier ma clé Spotify") :
+    // Préremplit avec la valeur déjà en base (cas "Modifier ma clé externe") :
     // évite qu'un ami qui a déjà un Client ID configuré voie un champ vide et
     // croie devoir en recréer un.
-    window.despote.getSpotifyClientId().then(({ clientId }) => {
+    window.despote.getExternalClientId().then(({ clientId }) => {
       if (clientId) setClientIdInput(clientId)
     })
   }, [])
@@ -74,10 +74,10 @@ export default function OnboardingWizard({ onComplete, onCancel }: OnboardingWiz
     setConnecting(true)
     setConnectError(null)
     try {
-      await window.despote.setSpotifyClientId(clientIdInput)
+      await window.despote.setExternalClientId(clientIdInput)
       await window.despote.authLogin()
-      await window.despote.setAppState('onboardingSource', 'spotify')
-      onComplete('spotify')
+      await window.despote.setAppState('onboardingSource', 'external')
+      onComplete('external')
     } catch (err) {
       setConnectError(err instanceof Error ? err.message : String(err))
     } finally {
@@ -85,7 +85,7 @@ export default function OnboardingWizard({ onComplete, onCancel }: OnboardingWiz
     }
   }
 
-  // Choix "sans Spotify" de l'écran 1 (premier lancement uniquement, cf.
+  // Choix "sans externe" de l'écran 1 (premier lancement uniquement, cf.
   // !onCancel plus bas) : termine l'onboarding directement, sans jamais poser
   // de Client ID ni ouvrir de flow OAuth. onboardingSource='external' est ce
   // que App.tsx lit ensuite pour ne plus jamais rouvrir ce wizard au
@@ -102,7 +102,7 @@ export default function OnboardingWizard({ onComplete, onCancel }: OnboardingWiz
 
   return (
     <div className="onboarding-overlay">
-      <div className="onboarding-card card" role="dialog" aria-modal="true" aria-label="Assistant de connexion Spotify">
+      <div className="onboarding-card card" role="dialog" aria-modal="true" aria-label="Assistant de connexion externe">
         {onCancel && (
           <button className="onboarding-cancel" onClick={onCancel}>
             Annuler
@@ -119,13 +119,13 @@ export default function OnboardingWizard({ onComplete, onCancel }: OnboardingWiz
             </p>
             <div className="choice-grid">
               <div className="card">
-                <h3>Spotify</h3>
+                <h3>externe</h3>
                 <p className="small-text">
                   Importe automatiquement playlists et titres likés. Nécessite votre propre clé
-                  d'accès Spotify (quelques minutes, une seule fois).
+                  d'accès externe (quelques minutes, une seule fois).
                 </p>
                 <button className="btn-primary" onClick={() => setScreen(2)}>
-                  Se connecter à Spotify
+                  Se connecter à externe
                 </button>
               </div>
               {!onCancel && (
@@ -141,7 +141,7 @@ export default function OnboardingWizard({ onComplete, onCancel }: OnboardingWiz
               )}
             </div>
             <p className="small-text">
-              Usage strictement privé, sans garantie. Si vous connectez Spotify, le téléchargement
+              Usage strictement privé, sans garantie. Si vous connectez externe, le téléchargement
               des musiques passe par des sources tierces (YouTube) : une zone grise légale assumée
               pour un usage personnel — ne partagez jamais les fichiers obtenus. En continuant,
               vous acceptez ces conditions.
@@ -151,18 +151,18 @@ export default function OnboardingWizard({ onComplete, onCancel }: OnboardingWiz
 
         {screen === 2 && (
           <>
-            {/* SCREENSHOT: dashboard Spotify Developer, bouton "Create app" */}
+            {/* SCREENSHOT: dashboard externe Developer, bouton "Create app" */}
             <h2>Créez votre clé d'accès</h2>
             <ol className="onboarding-steps">
-              <li>Cliquez sur le bouton ci-dessous pour ouvrir le site des développeurs Spotify.</li>
-              <li>Connectez-vous avec votre compte Spotify habituel.</li>
+              <li>Cliquez sur le bouton ci-dessous pour ouvrir le site des développeurs externe.</li>
+              <li>Connectez-vous avec votre compte externe habituel.</li>
               <li>Cliquez sur « Create app ».</li>
               <li>Donnez-lui n'importe quel nom, par exemple « Ma bibliothèque ».</li>
               <li>Une description : n'importe laquelle convient.</li>
               <li>Cochez la case « Web API ».</li>
               <li>Ne fermez pas cette fenêtre : l'adresse à coller est à l'écran suivant.</li>
             </ol>
-            <button onClick={() => window.despote.openSpotifyDashboard()}>Ouvrir le site Spotify</button>{' '}
+            <button onClick={() => window.despote.openExternalDashboard()}>Ouvrir le site externe</button>{' '}
             <button className="btn-primary" onClick={() => setScreen(3)}>
               Suivant
             </button>
@@ -176,10 +176,10 @@ export default function OnboardingWizard({ onComplete, onCancel }: OnboardingWiz
 
         {screen === 3 && (
           <>
-            {/* SCREENSHOT: champ "Redirect URI" dans le formulaire Spotify */}
-            <h2>Collez cette adresse dans Spotify</h2>
+            {/* SCREENSHOT: champ "Redirect URI" dans le formulaire externe */}
+            <h2>Collez cette adresse dans externe</h2>
             <p>
-              Dans le formulaire Spotify, trouvez le champ « Redirect URI ». Copiez l'adresse
+              Dans le formulaire externe, trouvez le champ « Redirect URI ». Copiez l'adresse
               ci-dessous, collez-la dans ce champ, cliquez sur « Add », puis enregistrez (Save).
             </p>
             <label htmlFor="onboarding-redirect-uri" className="field-label">
@@ -208,7 +208,7 @@ export default function OnboardingWizard({ onComplete, onCancel }: OnboardingWiz
 
         {screen === 4 && (
           <>
-            {/* SCREENSHOT: page Settings de l'app Spotify, Client ID visible en haut */}
+            {/* SCREENSHOT: page Settings de l'app externe, Client ID visible en haut */}
             <h2>Récupérez votre Client ID</h2>
             <p>
               Une fois votre app créée et enregistrée, ouvrez ses paramètres (Settings). Le
@@ -254,7 +254,7 @@ export default function OnboardingWizard({ onComplete, onCancel }: OnboardingWiz
           <>
             <h2>Tout est prêt</h2>
             <p>
-              Cliquez sur le bouton ci-dessous pour vous connecter à Spotify et commencer à
+              Cliquez sur le bouton ci-dessous pour vous connecter à externe et commencer à
               importer votre bibliothèque.
             </p>
             <button className="btn-primary" onClick={handleConnect} disabled={!validated || connecting}>
@@ -264,7 +264,7 @@ export default function OnboardingWizard({ onComplete, onCancel }: OnboardingWiz
                   Connexion en cours (voir le navigateur)...
                 </>
               ) : (
-                'Se connecter à Spotify'
+                'Se connecter à externe'
               )}
             </button>
             {connectError && <p className="error-text">Erreur : {connectError}</p>}

@@ -33,15 +33,15 @@ export interface BackupData {
     duration_seconds: number | null
     file_path: string | null
     lyrics_path: string | null
-    spotify_id: string | null
+    external_id: string | null
     added_at: string
-    spotify_metadata_json: string | null
+    external_metadata_json: string | null
   }[]
-  playlists: { id: number; name: string; spotify_id: string | null; created_at: string; cover_path: string | null }[]
+  playlists: { id: number; name: string; external_id: string | null; created_at: string; cover_path: string | null }[]
   playlist_tracks: { playlist_id: number; track_id: number; position: number }[]
   liked_tracks: { track_id: number; added_at: string }[]
   dedup_dismissals: { track_a: number; track_b: number; dismissed_at: string }[]
-  merged_spotify_ids: { spotify_id: string; merged_at: string }[]
+  merged_external_ids: { external_id: string; merged_at: string }[]
   app_state: { key: string; value: string }[]
 }
 
@@ -59,7 +59,7 @@ export function isBackupData(value: unknown): value is BackupData {
     Array.isArray(v.playlist_tracks) &&
     Array.isArray(v.liked_tracks) &&
     Array.isArray(v.dedup_dismissals) &&
-    Array.isArray(v.merged_spotify_ids) &&
+    Array.isArray(v.merged_external_ids) &&
     Array.isArray(v.app_state)
   )
 }
@@ -67,7 +67,7 @@ export function isBackupData(value: unknown): value is BackupData {
 // Remplace intégralement la bibliothèque du profil actif par celle du
 // backup. Les DELETE s'appuient sur ON DELETE CASCADE (db/schema.ts) : vider
 // playlists puis artists suffit à vider en cascade playlist_tracks, albums,
-// tracks, liked_tracks et dedup_dismissals — merged_spotify_ids n'a pas de
+// tracks, liked_tracks et dedup_dismissals — merged_external_ids n'a pas de
 // FK donc se vide à part. app_state n'est PAS vidée : ses clés hors export
 // (youtubeCookiesBrowser, spotdl_ffmpeg_ready, backup_destination,
 // last_backup_*) sont locales à cette machine et doivent survivre à la
@@ -77,7 +77,7 @@ export function applyRestore(db: Database.Database, data: BackupData): void {
   const tx = db.transaction(() => {
     db.exec('DELETE FROM playlists')
     db.exec('DELETE FROM artists')
-    db.exec('DELETE FROM merged_spotify_ids')
+    db.exec('DELETE FROM merged_external_ids')
 
     const insertArtist = db.prepare('INSERT INTO artists (id, name) VALUES (?, ?)')
     for (const a of data.artists) insertArtist.run(a.id, a.name)
@@ -86,8 +86,8 @@ export function applyRestore(db: Database.Database, data: BackupData): void {
     for (const a of data.albums) insertAlbum.run(a.id, a.artist_id, a.title, a.cover_path)
 
     const insertTrack = db.prepare(
-      `INSERT INTO tracks (id, album_id, artist_id, title, duration_seconds, file_path, lyrics_path, spotify_id,
-                            added_at, spotify_metadata_json)
+      `INSERT INTO tracks (id, album_id, artist_id, title, duration_seconds, file_path, lyrics_path, external_id,
+                            added_at, external_metadata_json)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     for (const t of data.tracks)
@@ -99,15 +99,15 @@ export function applyRestore(db: Database.Database, data: BackupData): void {
         t.duration_seconds,
         t.file_path,
         t.lyrics_path,
-        t.spotify_id,
+        t.external_id,
         t.added_at,
-        t.spotify_metadata_json,
+        t.external_metadata_json,
       )
 
     const insertPlaylist = db.prepare(
-      'INSERT INTO playlists (id, name, spotify_id, created_at, cover_path) VALUES (?, ?, ?, ?, ?)',
+      'INSERT INTO playlists (id, name, external_id, created_at, cover_path) VALUES (?, ?, ?, ?, ?)',
     )
-    for (const p of data.playlists) insertPlaylist.run(p.id, p.name, p.spotify_id, p.created_at, p.cover_path)
+    for (const p of data.playlists) insertPlaylist.run(p.id, p.name, p.external_id, p.created_at, p.cover_path)
 
     const insertPlaylistTrack = db.prepare(
       'INSERT INTO playlist_tracks (playlist_id, track_id, position) VALUES (?, ?, ?)',
@@ -122,8 +122,8 @@ export function applyRestore(db: Database.Database, data: BackupData): void {
     )
     for (const d of data.dedup_dismissals) insertDismissal.run(d.track_a, d.track_b, d.dismissed_at)
 
-    const insertMerged = db.prepare('INSERT INTO merged_spotify_ids (spotify_id, merged_at) VALUES (?, ?)')
-    for (const m of data.merged_spotify_ids) insertMerged.run(m.spotify_id, m.merged_at)
+    const insertMerged = db.prepare('INSERT INTO merged_external_ids (external_id, merged_at) VALUES (?, ?)')
+    for (const m of data.merged_external_ids) insertMerged.run(m.external_id, m.merged_at)
 
     const upsertAppState = db.prepare(
       `INSERT INTO app_state (key, value) VALUES (?, ?)
@@ -161,21 +161,21 @@ export interface MergeResult {
 // réécrit les ids littéraux du backup, ce qui ne marche QUE parce que les
 // tables sont vides). Ici elles ne le sont jamais : chaque ligne obtient un
 // NOUVEL id auto-incrémenté, sauf correspondance EXACTE déjà locale (nom
-// d'artiste/album, spotify_id de titre ou de playlist) — même règle
+// d'artiste/album, external_id de titre ou de playlist) — même règle
 // d'identité que upsertArtist/upsertAlbum/upsertTrack/upsertPlaylist
-// (import/spotifyImport.ts), réimplémentée en ligne ici : ce module reste
+// (import.ts), réimplémentée en ligne ici : ce module reste
 // PUR (voir l'en-tête du fichier, aucun import de getDb()/Electron), donc
 // pas d'import direct de ces helpers-là.
 //
 // Le SEUL rapprochement automatique de titres est une correspondance
-// spotify_id exacte (même objet Spotify, pas un "candidat") : même
-// titre/artiste avec spotify_id différent ou absent crée deux lignes
+    // external_id exacte (même objet externe, pas un "candidat") : même
+// titre/artiste avec external_id différent ou absent crée deux lignes
 // distinctes, qui remontent ensuite dans findDuplicates() (module 01) pour
 // une revue humaine — jamais de fusion floue automatique (invariant
 // CLAUDE.md "jamais d'auto-merge dédup, validation manuelle obligatoire").
 //
 // app_state n'est JAMAIS touché par une fusion (contrairement à
-// applyRestore) : le spotify_client_id/theme/playback d'un tiers ne doit
+// applyRestore) : le external_client_id/theme/playback d'un tiers ne doit
 // jamais écraser ceux du profil actif — même classe de risque que
 // l'incident Opera GX (un réglage valide sur une machine, silencieusement
 // cassant sur une autre).
@@ -230,11 +230,11 @@ export function applyMerge(db: Database.Database, data: BackupData): MergeResult
     // Select-puis-insert plutôt qu'un ON CONFLICT(name) : artists.name n'est
     // plus UNIQUE depuis la migration v5 (module 04 — deux artistes
     // homonymes réels ne doivent plus fusionner), donc plus aucune contrainte
-    // à cibler pour ON CONFLICT. Le backup n'exporte pas spotify_artist_id
+    // à cibler pour ON CONFLICT. Le backup n'exporte pas external_artist_id
     // (BackupData.artists ne porte que {id, name}) : la fusion reste donc
     // par nom ici, même limite qu'avant ce module — le rattrapage paresseux
-    // (resolveSpotifyArtistId, artistAlbum.ts) reliera l'artiste à son id
-    // Spotify au premier affichage de sa page, depuis spotify_metadata_json
+    // (resolveExternalArtistId, artistAlbum.ts) reliera l'artiste à son id
+    // externe au premier affichage de sa page, depuis external_metadata_json
     // déjà présent sur les tracks fusionnés.
     const artistIdMap = new Map<number, number>()
     const selectArtistByName = db.prepare('SELECT id FROM artists WHERE name = ?')
@@ -274,24 +274,24 @@ export function applyMerge(db: Database.Database, data: BackupData): MergeResult
       albumIdMap.set(al.id, albumRowId)
     }
 
-    // --- tracks : seule correspondance automatique = spotify_id exact ---
+    // --- tracks : seule correspondance automatique = external_id exact ---
     const trackIdMap = new Map<number, number>()
-    const isTombstoned = db.prepare('SELECT 1 FROM merged_spotify_ids WHERE spotify_id = ?')
+    const isTombstoned = db.prepare('SELECT 1 FROM merged_external_ids WHERE external_id = ?')
     const insertTrack = db.prepare(
-      `INSERT INTO tracks (album_id, artist_id, title, duration_seconds, file_path, lyrics_path, spotify_id, added_at, spotify_metadata_json)
+      `INSERT INTO tracks (album_id, artist_id, title, duration_seconds, file_path, lyrics_path, external_id, added_at, external_metadata_json)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-       ON CONFLICT(spotify_id) DO NOTHING`,
+       ON CONFLICT(external_id) DO NOTHING`,
     )
-    const selectTrackBySpotifyId = db.prepare('SELECT id FROM tracks WHERE spotify_id = ?')
+    const selectTrackByExternalId = db.prepare('SELECT id FROM tracks WHERE external_id = ?')
     const enrichTrack = db.prepare(
       `UPDATE tracks SET
          file_path = COALESCE(file_path, ?),
          lyrics_path = COALESCE(lyrics_path, ?),
-         spotify_metadata_json = COALESCE(spotify_metadata_json, ?)
+         external_metadata_json = COALESCE(external_metadata_json, ?)
        WHERE id = ?`,
     )
     for (const t of data.tracks) {
-      if (t.spotify_id !== null && isTombstoned.get(t.spotify_id)) {
+      if (t.external_id !== null && isTombstoned.get(t.external_id)) {
         result.tracksSkippedTombstoned++
         continue // absorbé par une fusion de doublons locale : ne pas ressusciter
       }
@@ -309,26 +309,26 @@ export function applyMerge(db: Database.Database, data: BackupData): MergeResult
         t.duration_seconds,
         filePath,
         lyricsPath,
-        t.spotify_id,
+        t.external_id,
         t.added_at,
-        t.spotify_metadata_json,
+        t.external_metadata_json,
       )
       let trackRowId: number
       if (info.changes > 0) {
         trackRowId = Number(info.lastInsertRowid)
         result.tracksAdded++
       } else {
-        // Conflit possible seulement si spotify_id n'était pas null (SQLite
-        // tolère plusieurs NULL sur une colonne UNIQUE) : même titre Spotify
+        // Conflit possible seulement si external_id n'était pas null (SQLite
+        // tolère plusieurs NULL sur une colonne UNIQUE) : même titre externe
         // déjà présent localement, identité non ambiguë.
-        trackRowId = (selectTrackBySpotifyId.get(t.spotify_id) as { id: number }).id
-        enrichTrack.run(filePath, lyricsPath, t.spotify_metadata_json, trackRowId)
+        trackRowId = (selectTrackByExternalId.get(t.external_id) as { id: number }).id
+        enrichTrack.run(filePath, lyricsPath, t.external_metadata_json, trackRowId)
         result.tracksMatched++
       }
       trackIdMap.set(t.id, trackRowId)
     }
 
-    // --- playlists : identité par spotify_id exact (comme upsertPlaylist) ---
+    // --- playlists : identité par external_id exact (comme upsertPlaylist) ---
     const playlistIdMap = new Map<number, number>()
     // position dans data.playlist_tracks est relative à CETTE playlist telle
     // qu'indexée par le backup (0-based) — correcte telle quelle pour une
@@ -344,21 +344,21 @@ export function applyMerge(db: Database.Database, data: BackupData): MergeResult
       'SELECT COALESCE(MAX(position), -1) AS m FROM playlist_tracks WHERE playlist_id = ?',
     )
     const insertPlaylist = db.prepare(
-      `INSERT INTO playlists (name, spotify_id, created_at, cover_path) VALUES (?, ?, ?, ?)
-       ON CONFLICT(spotify_id) DO NOTHING`,
+      `INSERT INTO playlists (name, external_id, created_at, cover_path) VALUES (?, ?, ?, ?)
+       ON CONFLICT(external_id) DO NOTHING`,
     )
-    const selectPlaylistBySpotifyId = db.prepare('SELECT id FROM playlists WHERE spotify_id = ?')
+    const selectPlaylistByExternalId = db.prepare('SELECT id FROM playlists WHERE external_id = ?')
     const enrichPlaylistCover = db.prepare('UPDATE playlists SET cover_path = COALESCE(cover_path, ?) WHERE id = ?')
     for (const p of data.playlists) {
       const cover = checkPath(p.cover_path)
-      const info = insertPlaylist.run(p.name, p.spotify_id, p.created_at, cover)
+      const info = insertPlaylist.run(p.name, p.external_id, p.created_at, cover)
       let playlistRowId: number
       if (info.changes > 0) {
         playlistRowId = Number(info.lastInsertRowid)
         result.playlistsAdded++
         positionOffset.set(playlistRowId, 0) // rien de local à décaler
       } else {
-        playlistRowId = (selectPlaylistBySpotifyId.get(p.spotify_id) as { id: number }).id
+        playlistRowId = (selectPlaylistByExternalId.get(p.external_id) as { id: number }).id
         enrichPlaylistCover.run(cover, playlistRowId)
         result.playlistsMatched++
         positionOffset.set(playlistRowId, (maxLocalPosition.get(playlistRowId) as { m: number }).m + 1)
@@ -404,10 +404,10 @@ export function applyMerge(db: Database.Database, data: BackupData): MergeResult
       if (info.changes > 0) result.dedupDismissalsAdded++
     }
 
-    // --- merged_spotify_ids : union simple, pas de FK à remapper ---
-    const insertMerged = db.prepare('INSERT OR IGNORE INTO merged_spotify_ids (spotify_id, merged_at) VALUES (?, ?)')
-    for (const m of data.merged_spotify_ids) {
-      insertMerged.run(m.spotify_id, m.merged_at)
+    // --- merged_external_ids : union simple, pas de FK à remapper ---
+    const insertMerged = db.prepare('INSERT OR IGNORE INTO merged_external_ids (external_id, merged_at) VALUES (?, ?)')
+    for (const m of data.merged_external_ids) {
+      insertMerged.run(m.external_id, m.merged_at)
     }
 
     // app_state : délibérément jamais touché en fusion — voir le commentaire

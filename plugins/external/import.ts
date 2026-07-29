@@ -1,16 +1,16 @@
 import type Database from 'better-sqlite3-multiple-ciphers'
-import { getDb } from '../db/connection'
+import { getDb } from '../../electron/db/connection'
 import {
   fetchAllPlaylists,
   fetchPlaylistItems,
   fetchLikedTracks,
   fetchLikedTracksIncremental,
   fetchLikedTracksTotal,
-  SpotifyRateLimitedError,
-  type SpotifyTrack,
-  type SpotifyPlaylist,
+  ExternalRateLimitedError,
+  type ExternalTrack,
+  type ExternalPlaylist,
   type ImportedEntry,
-} from '../spotify/api'
+} from './api'
 
 export interface ImportSummary {
   playlistsImported: number
@@ -80,7 +80,7 @@ export function upsertAlbum(db: Database.Database, artistId: number, title: stri
 // complet (ISRC, jaquette, numéros de piste/disque...) — on le stocke tel
 // quel dans spotify_metadata_json pour que le téléchargement n'ait plus
 // jamais besoin de retaper l'API Spotify pour ce titre (cf. le commentaire de
-// SpotifyTrack dans spotify/api.ts et fetchFullTrackCached dans
+// ExternalTrack dans spotify/api.ts et fetchFullTrackCached dans
 // spotdlRunner.ts, qui lit cette colonne en priorité).
 //
 // ON CONFLICT met à jour spotify_metadata_json UNIQUEMENT s'il était NULL
@@ -106,7 +106,7 @@ function isMergedAway(db: Database.Database, spotifyId: string): boolean {
 // pour créer la ligne tracks d'un titre fantôme mis en téléchargement — même
 // garde merged-away, même remplissage de spotify_metadata_json, pas de code
 // dupliqué.
-export function upsertTrack(db: Database.Database, track: SpotifyTrack, addedAt: string): number | null {
+export function upsertTrack(db: Database.Database, track: ExternalTrack, addedAt: string): number | null {
   if (isMergedAway(db, track.id)) return null
 
   const artistName = track.artists[0]?.name ?? 'Artiste inconnu'
@@ -142,7 +142,7 @@ export function upsertTrack(db: Database.Database, track: SpotifyTrack, addedAt:
 // syncIncremental() suivant un import complet verrait snapshot_id NULL pour
 // tout le monde et referait un refetch complet une fois pour rien avant que
 // le fast path ne devienne utile.
-function upsertPlaylist(db: Database.Database, playlist: SpotifyPlaylist): number {
+function upsertPlaylist(db: Database.Database, playlist: ExternalPlaylist): number {
   db.prepare(
     `INSERT INTO playlists (name, spotify_id, snapshot_id, last_synced_at) VALUES (@name, @spotifyId, @snapshotId, @syncedAt)
      ON CONFLICT(spotify_id) DO UPDATE
@@ -167,7 +167,7 @@ export async function importFromSpotify(): Promise<ImportSummary> {
   // les grosses playlists / bibliothèques de titres likés, cf. test CLAUDE.md
   // sur les playlists 500+ titres).
   const playlists = await fetchAllPlaylists()
-  const playlistsWithEntries: { playlist: SpotifyPlaylist; entries: ImportedEntry[] }[] = []
+  const playlistsWithEntries: { playlist: ExternalPlaylist; entries: ImportedEntry[] }[] = []
   const playlistsSkipped: { name: string; reason: string }[] = []
 
   // Certaines playlists (éditoriales/algorithmiques ou de marque, suivies
@@ -329,7 +329,7 @@ export async function syncIncremental(): Promise<SyncSummary> {
       // (403) au lieu du vrai "attends et réessaie" — cf. le traitement
       // dédié déjà en place dans download/downloadManager.ts. On arrête la
       // sync entière et on laisse l'erreur remonter telle quelle.
-      if (err instanceof SpotifyRateLimitedError) throw err
+      if (err instanceof ExternalRateLimitedError) throw err
       // Sinon : playlist suivie mais non possédée (403, cf. api.ts) — même
       // traitement que l'import complet, on saute et on continue.
       playlistsSkipped.push({ name: playlist.name, reason: err instanceof Error ? err.message : String(err) })

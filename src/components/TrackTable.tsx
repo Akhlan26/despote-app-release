@@ -88,7 +88,7 @@ function TrackTable({
   // hauteur (ex. le compteur de résultats passe sur deux lignes).
   const [scrollMargin, setScrollMargin] = useState(0)
 
-  // Présélection au simple clic (orange, comme Spotify) : par défaut (tant
+  // Présélection au simple clic (orange, comme standard) : par défaut (tant
   // qu'on n'a rien cliqué depuis le dernier changement de piste), c'est le
   // titre EN COURS DE LECTURE qui l'affiche — cf. effectiveSelectedId plus
   // bas. Un clic sur un autre titre la déplace ; null revient à "suit le

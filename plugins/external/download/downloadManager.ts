@@ -1,18 +1,17 @@
-import { app } from 'electron'
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import { randomUUID } from 'node:crypto'
 import type Database from 'better-sqlite3-multiple-ciphers'
-import { getDb } from '../db/connection'
+import { getDb } from '../../../electron/db/connection'
+import { getMusicRoot, getStagingRoot } from '../../../electron/download/musicRoot'
 import { runSpotdl, runSpotdlBatch, AUDIO_FORMAT, type SpotdlResult } from './spotdlRunner'
 import { sanitizeFilename } from './sanitize'
 import { moveFile } from './atomicMove'
-import { SpotifyRateLimitedError } from '../spotify/api'
-import { getActiveProfile, isSwitchingProfile } from '../profiles/activeProfile'
-import { LEGACY_PROFILE_ID } from '../profiles/profileStore'
+import { ExternalRateLimitedError } from '../api'
+import { isSwitchingProfile } from '../../../electron/profiles/activeProfile'
 import { classifyDownloadError, dropLyricsNoise, DownloadFailureError } from './downloadErrors'
-import { logError } from '../lib/errorLog'
-import { redactHomeDir } from '../lib/redact'
+import { logError } from '../../../electron/lib/errorLog'
+import { redactHomeDir } from '../../../electron/lib/redact'
 
 // Exportée : réutilisée telle quelle par playlistDownload.ts, pour que le
 // téléchargement de playlist ait la même résilience (retries) que la queue
@@ -81,41 +80,6 @@ export interface QueueSummary {
   downloadedTracks: number
 }
 
-// Profil "legacy" (migré depuis une installation mono-profil, cf.
-// profileStore.ts) : garde l'ancien chemin fixe, sans sous-dossier — bouger
-// une bibliothèque déjà téléchargée (potentiellement des dizaines de Go)
-// serait risqué (coupure en plein déplacement, chemin déjà ouvert dans
-// l'Explorateur...) pour un gain nul. Les nouveaux profils obtiennent
-// chacun leur propre sous-dossier, pour ne jamais mélanger leurs
-// bibliothèques respectives sur le disque.
-//
-// Ce sous-dossier n'est jamais supprimé automatiquement, y compris quand le
-// profil lui-même est supprimé (cf. profileStore.ts::deleteProfile) :
-// supprimer des fichiers audio déjà téléchargés sans confirmation explicite
-// et dédiée n'est jamais un comportement de cette app.
-export function getMusicRoot(): string {
-  const profile = getActiveProfile()
-  if (profile.id === LEGACY_PROFILE_ID) {
-    return path.join(app.getPath('music'), 'Despote Hi-Fi')
-  }
-  return path.join(app.getPath('music'), 'Despote Hi-Fi', `${sanitizeFilename(profile.name)}-${profile.id.slice(0, 6)}`)
-}
-
-// Scopé par profil (contrairement à avant l'audit du 17/07/2026, qui
-// renvoyait un chemin fixe partagé par tous les profils) : sur une session
-// Windows partagée entre plusieurs personnes — exactement le scénario du
-// multi-profil, cf. CLAUDE.md — %TEMP% est commun à tout le compte Windows,
-// pas à un profil de l'app. Sans ce scoping, le Profil B pouvait parcourir
-// %TEMP%\despote-hifi-staging pendant un téléchargement du Profil A et y
-// voir titre/artiste/ISRC en clair (le .spotdl) ainsi que l'audio partiel.
-// Pas de cas particulier pour le profil legacy (contrairement à
-// getMusicRoot()) : rien ici ne doit rester stable d'une session à l'autre,
-// le staging est par nature éphémère (nettoyé à chaque démarrage par
-// resetStaleDownloads), donc aucune compatibilité à préserver.
-export function getStagingRoot(): string {
-  return path.join(app.getPath('temp'), 'despote-hifi-staging', getActiveProfile().id)
-}
-
 // Un seul traitement de queue à la fois (protège contre un double-clic sur
 // "Démarrer" qui lancerait deux boucles concurrentes sur la même base).
 let isProcessing = false
@@ -148,10 +112,10 @@ export function resetQueueState(): void {
 export async function resetStaleDownloads(): Promise<void> {
   const db = getDb()
   const stale = db
-    .prepare("SELECT spotify_track_id FROM download_queue WHERE status = 'downloading'")
+    .prepare("SELECT spotify_track_id FROM plugin_spotify_download_queue WHERE status = 'downloading'")
     .all() as { spotify_track_id: string }[]
 
-  db.prepare("UPDATE download_queue SET status = 'pending' WHERE status = 'downloading'").run()
+  db.prepare("UPDATE plugin_spotify_download_queue SET status = 'pending' WHERE status = 'downloading'").run()
 
   for (const { spotify_track_id: spotifyId } of stale) {
     // .catch : un dossier verrouillé (antivirus/ffmpeg encore accroché,
@@ -184,7 +148,7 @@ export async function resetStaleDownloads(): Promise<void> {
   }
 }
 
-// Exclut les titres ignorés (ignored_downloads) : sans ça, ré-importer/sync
+// Exclut les titres ignorés (plugin_spotify_ignored_downloads) : sans ça, ré-importer/sync
 // la bibliothèque Spotify (qui ne touche jamais à cette table, cf. son
 // commentaire dans migrations.ts) puis remettre en file les titres non
 // téléchargés remettrait tout seul un titre qu'on vient d'ignorer.
@@ -192,10 +156,10 @@ export function enqueuePendingTracks(): number {
   const db = getDb()
   const result = db
     .prepare(
-      `INSERT INTO download_queue (spotify_track_id)
+      `INSERT INTO plugin_spotify_download_queue (spotify_track_id)
        SELECT spotify_id FROM tracks
        WHERE file_path IS NULL AND spotify_id IS NOT NULL
-         AND spotify_id NOT IN (SELECT spotify_id FROM ignored_downloads)
+         AND spotify_id NOT IN (SELECT spotify_id FROM plugin_spotify_ignored_downloads)
        ON CONFLICT(spotify_track_id) DO NOTHING`,
     )
     .run()
@@ -231,7 +195,7 @@ export function enqueueAndPrioritize(spotifyIds: string[]): number {
     .all(...spotifyIds) as { spotifyId: string }[]
 
   const insert = db.prepare(
-    'INSERT INTO download_queue (spotify_track_id) VALUES (?) ON CONFLICT(spotify_track_id) DO NOTHING',
+    'INSERT INTO plugin_spotify_download_queue (spotify_track_id) VALUES (?) ON CONFLICT(spotify_track_id) DO NOTHING',
   )
   for (const { spotifyId } of undownloaded) {
     insert.run(spotifyId)
@@ -246,7 +210,7 @@ export function enqueueAndPrioritize(spotifyIds: string[]): number {
 export function retryFailedTracks(): number {
   const db = getDb()
   const result = db
-    .prepare("UPDATE download_queue SET status = 'pending', attempts = 0, last_error = NULL WHERE status = 'failed'")
+    .prepare("UPDATE plugin_spotify_download_queue SET status = 'pending', attempts = 0, last_error = NULL WHERE status = 'failed'")
     .run()
   return result.changes
 }
@@ -263,7 +227,7 @@ export function getFailedTracks(): FailedTrackInfo[] {
   return db
     .prepare(
       `SELECT q.spotify_track_id AS spotifyId, t.title AS title, a.name AS artist, q.last_error AS error
-       FROM download_queue q
+       FROM plugin_spotify_download_queue q
        JOIN tracks t ON t.spotify_id = q.spotify_track_id
        JOIN artists a ON a.id = t.artist_id
        WHERE q.status = 'failed'
@@ -278,12 +242,12 @@ export function getFailedTracks(): FailedTrackInfo[] {
 export function retryFailedTrack(spotifyId: string): void {
   const db = getDb()
   db.prepare(
-    "UPDATE download_queue SET status = 'pending', attempts = 0, last_error = NULL WHERE spotify_track_id = ? AND status = 'failed'",
+    "UPDATE plugin_spotify_download_queue SET status = 'pending', attempts = 0, last_error = NULL WHERE spotify_track_id = ? AND status = 'failed'",
   ).run(spotifyId)
 }
 
 // Ignore définitivement un titre en échec : retiré de la queue tout de suite
-// (disparaît du panneau) ET consigné dans ignored_downloads pour qu'un futur
+// (disparaît du panneau) ET consigné dans plugin_spotify_ignored_downloads pour qu'un futur
 // enqueuePendingTracks (y compris après un ré-import/sync Spotify) ne le
 // remette jamais en attente tout seul. Transaction : les deux écritures
 // doivent réussir ensemble, sinon un titre pourrait disparaître du panneau
@@ -291,22 +255,22 @@ export function retryFailedTrack(spotifyId: string): void {
 export function ignoreFailedTrack(spotifyId: string): void {
   const db = getDb()
   db.transaction(() => {
-    db.prepare('INSERT INTO ignored_downloads (spotify_id) VALUES (?) ON CONFLICT(spotify_id) DO NOTHING').run(
+    db.prepare('INSERT INTO plugin_spotify_ignored_downloads (spotify_id) VALUES (?) ON CONFLICT(spotify_id) DO NOTHING').run(
       spotifyId,
     )
-    db.prepare('DELETE FROM download_queue WHERE spotify_track_id = ?').run(spotifyId)
+    db.prepare('DELETE FROM plugin_spotify_download_queue WHERE spotify_track_id = ?').run(spotifyId)
   })()
 }
 
 export function getQueueSummary(): QueueSummary {
   const db = getDb()
   const pending = (
-    db.prepare("SELECT count(*) AS c FROM download_queue WHERE status IN ('pending', 'downloading')").get() as {
+    db.prepare("SELECT count(*) AS c FROM plugin_spotify_download_queue WHERE status IN ('pending', 'downloading')").get() as {
       c: number
     }
   ).c
   const failed = (
-    db.prepare("SELECT count(*) AS c FROM download_queue WHERE status = 'failed'").get() as { c: number }
+    db.prepare("SELECT count(*) AS c FROM plugin_spotify_download_queue WHERE status = 'failed'").get() as { c: number }
   ).c
   const totalTracks = (db.prepare('SELECT count(*) AS c FROM tracks').get() as { c: number }).c
   const downloadedTracks = (
@@ -484,7 +448,7 @@ export async function downloadSingleTrack(
   // éviter un second spotDL concurrent sur le même dossier de staging
   // (path.join(getStagingRoot(), spotifyId), commun aux deux chemins).
   const alreadyClaimed = db
-    .prepare("SELECT 1 FROM download_queue WHERE spotify_track_id = ? AND status = 'downloading'")
+    .prepare("SELECT 1 FROM plugin_spotify_download_queue WHERE spotify_track_id = ? AND status = 'downloading'")
     .get(row.spotifyId)
   if (alreadyClaimed) return { success: true }
 
@@ -503,7 +467,7 @@ export async function downloadSingleTrack(
     // Retire une éventuelle entrée encore "pending" pour ce titre dans la
     // queue partagée : sans ça, un futur démarrage de la queue le
     // retélécharge inutilement alors qu'il est déjà en bibliothèque.
-    db.prepare('DELETE FROM download_queue WHERE spotify_track_id = ?').run(row.spotifyId)
+    db.prepare('DELETE FROM plugin_spotify_download_queue WHERE spotify_track_id = ?').run(row.spotifyId)
     onProgress({ trackId: track.trackId, title: track.title, artist: track.artistName, status: 'completed', remaining: 0 })
     return { success: true }
   } catch (err) {
@@ -548,7 +512,7 @@ const QUEUED_TRACK_SELECT = `
     q.id AS queueId, q.attempts AS attempts,
     t.id AS trackId, t.spotify_id AS spotifyId, t.title AS title,
     a.name AS artistName, al.title AS albumTitle
-  FROM download_queue q
+  FROM plugin_spotify_download_queue q
   JOIN tracks t ON t.spotify_id = q.spotify_track_id
   JOIN artists a ON a.id = t.artist_id
   LEFT JOIN albums al ON al.id = t.album_id
@@ -572,7 +536,7 @@ function claimNextTrack(db: Database.Database): QueuedTrack | undefined {
 
   if (next) {
     priorityTrackIds.delete(next.spotifyId)
-    db.prepare("UPDATE download_queue SET status = 'downloading' WHERE id = ?").run(next.queueId)
+    db.prepare("UPDATE plugin_spotify_download_queue SET status = 'downloading' WHERE id = ?").run(next.queueId)
   }
 
   return next
@@ -621,7 +585,7 @@ function markBatchTrackFailed(
   const attempts = track.attempts + 1
   const status = attempts >= MAX_ATTEMPTS ? 'failed' : 'pending'
   const classified = classifyDownloadError(rawMessage)
-  db.prepare('UPDATE download_queue SET status = ?, attempts = ?, last_error = ? WHERE id = ?').run(
+  db.prepare('UPDATE plugin_spotify_download_queue SET status = ?, attempts = ?, last_error = ? WHERE id = ?').run(
     status,
     attempts,
     classified.message,
@@ -644,13 +608,13 @@ function markBatchTrackFailed(
 }
 
 interface BatchOutcome {
-  rateLimited?: SpotifyRateLimitedError
+  rateLimited?: ExternalRateLimitedError
 }
 
 // Traite un lot déjà réclamé (claimNextBatch) : un seul process spotDL pour
 // tout le lot (cf. runSpotdlBatch, spotdlRunner.ts) au lieu d'un process par
 // titre — voir QUEUE_BATCH_SIZE ci-dessus pour le raisonnement complet du
-// gain. Un SpotifyRateLimitedError (levée en construisant la liste des
+// gain. Un ExternalRateLimitedError (levée en construisant la liste des
 // titres du lot, cf. fetchFullTrackCached dans spotdlRunner.ts, ou par
 // runSpotdlBatch lui-même) n'est pas un échec du lot — systémique, donc tout
 // le lot repart 'pending' sans consommer de tentative, même traitement que
@@ -664,7 +628,7 @@ async function downloadBatch(
   onProgress: (progress: DownloadProgress) => void,
 ): Promise<BatchOutcome> {
   const remainingBefore = (
-    db.prepare("SELECT count(*) AS c FROM download_queue WHERE status IN ('pending', 'downloading')").get() as {
+    db.prepare("SELECT count(*) AS c FROM plugin_spotify_download_queue WHERE status IN ('pending', 'downloading')").get() as {
       c: number
     }
   ).c
@@ -696,10 +660,10 @@ async function downloadBatch(
   } catch (err) {
     await fs.rm(stagingDir, { recursive: true, force: true }).catch(() => {})
 
-    if (err instanceof SpotifyRateLimitedError) {
+    if (err instanceof ExternalRateLimitedError) {
       const ids = batch.map((t) => t.queueId)
       db.prepare(
-        `UPDATE download_queue SET status = 'pending' WHERE id IN (${ids.map(() => '?').join(',')})`,
+        `UPDATE plugin_spotify_download_queue SET status = 'pending' WHERE id IN (${ids.map(() => '?').join(',')})`,
       ).run(...ids)
       return { rateLimited: err }
     }
@@ -734,7 +698,7 @@ async function downloadBatch(
 
     try {
       await finalizeTrackFiles(track, result)
-      db.prepare('DELETE FROM download_queue WHERE id = ?').run(track.queueId)
+      db.prepare('DELETE FROM plugin_spotify_download_queue WHERE id = ?').run(track.queueId)
       onProgress({
         trackId: track.trackId,
         title: track.title,
@@ -785,7 +749,7 @@ export async function processQueue(
   stopRequested = false
 
   const db = getDb()
-  let rateLimitedBy: SpotifyRateLimitedError | null = null
+  let rateLimitedBy: ExternalRateLimitedError | null = null
 
   // processQueue() ne doit JAMAIS rejeter sa promesse : c'est ce qui garantit
   // que 'download:finished' est toujours émis côté main.ts, donc que l'UI

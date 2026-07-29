@@ -8,7 +8,7 @@ export function formatDuration(seconds: number | null): string {
 
 // Une erreur levée dans le main process traverse l'IPC enveloppée par
 // Electron ("Error invoking remote method '<canal>': <NomClasse>: <message>"),
-// même quand le message d'origine (ex. SpotifyRateLimitedError) est déjà
+// même quand le message d'origine (ex. externeRateLimitedError) est déjà
 // clair et traduit — sans ce nettoyage, l'utilisateur voit l'enveloppe
 // technique complète au lieu du message pensé pour lui. Les deux préfixes
 // sont retirés indépendamment (silencieux si absents) : sûr à appeler sur

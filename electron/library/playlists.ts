@@ -16,12 +16,12 @@ import { isWithinRoot } from '../lib/pathGuard'
 // le définir ici évite un import circulaire entre les deux fichiers.
 export const LIKED_SONGS_ID = 0
 
-// Playlists créées localement dans l'app (spotify_id NULL) : même table que
-// les playlists importées de Spotify (étape 3), pas de distinction de schéma
+// Playlists créées localement dans l'app (external_id NULL) : même table que
+// les playlists importées de source externe (étape 3), pas de distinction de schéma
 // nécessaire. Une playlist importée peut aussi être renommée/supprimée ici —
-// si l'utilisateur relance un import ensuite, le nom Spotify écrasera un
+// si l'utilisateur relance un import ensuite, le nom externe écrasera un
 // renommage local (comportement du upsert d'import, pas un bug : une
-// playlist importée reste "gérée" par Spotify tant qu'on la réimporte).
+// playlist importée reste "gérée" par la source externe tant qu'on la réimporte).
 export function createPlaylist(name: string): number {
   const trimmed = name.trim()
   if (!trimmed) throw new Error('Le nom de la playlist ne peut pas être vide.')
@@ -77,7 +77,7 @@ export function removeTrackFromPlaylist(playlistId: number, trackId: number): vo
 
 // Jusqu'à 4 titres pris au hasard PARMI CEUX TÉLÉCHARGÉS de la playlist
 // (seuls ceux-là ont une pochette extractible des tags audio, cf.
-// library/tracks.ts::getTrackCoverFile) — pour la mosaïque façon Spotify
+// library/tracks.ts::getTrackCoverFile) — pour la mosaïque façon externe
 // affichée sur chaque carte de PlaylistsGrid. Recalculé à chaque appel
 // (ORDER BY RANDOM(), pas de cache/mémorisation) : le renderer ne le demande
 // qu'à l'ouverture de la grille, donc une nouvelle sélection "à chaque

@@ -251,7 +251,7 @@ a {
 
 /* Layout général : sidebar fixe à gauche, contenu scrollable au centre,
    lecteur ancré en bas sur toute la largeur — cf. CLAUDE.md ("sidebar +
-   liste + lecteur en bas, type Spotify/Navidrome"). */
+   liste + lecteur en bas, type externe/Navidrome"). */
 .app-shell {
   display: grid;
   grid-template-columns: 240px 1fr;
@@ -718,7 +718,7 @@ a {
    Par défaut (rien cliqué depuis le dernier changement de piste), c'est le
    titre EN COURS DE LECTURE qui la porte aussi — cf. effectiveSelectedId dans
    TrackTable.tsx — donc .active et .selected coexistent sur la MÊME ligne la
-   plupart du temps (comme Spotify) ; ne restent disjointes que quand on a
+   plupart du temps (comme externe) ; ne restent disjointes que quand on a
    cliqué un autre titre sans le lancer. */
 .track-table tbody tr.selected {
   background: var(--accent);
@@ -885,7 +885,7 @@ a {
   text-align: center;
 }
 
-/* Choix Spotify / source externe (OnboardingWizard.tsx écran 1, App.tsx
+/* Choix externe / source externe (OnboardingWizard.tsx écran 1, App.tsx
    showGetStartedCta) : deux options à poids visuel égal plutôt qu'un bouton
    principal + un lien discret — auto-fit/minmax empile en une colonne dans
    le wizard (carte étroite, .onboarding-card) et passe à deux colonnes dans
@@ -1015,7 +1015,7 @@ a {
 }
 
 /* Sélecteur de profil (ProfilePicker.tsx), affiché avant tout le reste de
-   l'app — même plein écran que le wizard Spotify (onboarding-overlay), mais
+   l'app — même plein écran que le wizard externe (onboarding-overlay), mais
    une carte plus large pour accueillir la grille de profils. */
 .profile-picker-card {
   position: relative;
@@ -1289,7 +1289,7 @@ a {
   display: block;
 }
 
-/* Mosaïque de pochettes : 4 quadrants façon Spotify. overflow hidden
+/* Mosaïque de pochettes : 4 quadrants façon externe. overflow hidden
    nécessaire car .cover-art impose déjà une bordure/ombre sur le conteneur —
    sans ça les coins des <img> déborderaient au-delà. */
 .playlist-cover-mosaic {
@@ -1525,7 +1525,7 @@ a {
   text-align: right;
 }
 
-/* File d'attente façon Spotify (cf. QueuePanel.tsx) : "En cours de lecture"
+/* File d'attente façon externe (cf. QueuePanel.tsx) : "En cours de lecture"
    (piste actuelle) → "Prochain titre" (file manuelle, glissable) → "Suivant
    depuis : <contexte>" (continuation automatique bibliothèque/playlist). */
 .queue-popover {
@@ -2428,7 +2428,7 @@ a {
   margin-top: 0.4em;
 }
 
-.settings-spotify-status {
+.settings-external-status {
   margin-top: 1em;
 }
 

@@ -57,7 +57,7 @@ type Screen =
 
 // Sélecteur affiché avant tout le reste de l'app (cf. AppRoot.tsx) : usage
 // partagé d'une même session Windows entre plusieurs personnes, chacune avec
-// sa propre bibliothèque, son propre compte Spotify, son propre chiffrement
+// sa propre bibliothèque, son propre compte externe, son propre chiffrement
 // (cf. CLAUDE.md et profiles/profileStore.ts côté main process). Jamais
 // d'auto-connexion silencieuse au dernier profil utilisé — juste mis en
 // avant (badge) pour aller plus vite, une sélection explicite reste requise
@@ -252,7 +252,7 @@ function GridScreen({
   return (
     <>
       <h2>Qui utilise Déspote Hi-Fi ?</h2>
-      <p className="small-text">Chaque profil a sa propre bibliothèque, son propre compte Spotify.</p>
+      <p className="small-text">Chaque profil a sa propre bibliothèque, son propre compte externe.</p>
 
       <div className="profile-grid">
         {profiles.length === 0 && (
@@ -755,7 +755,7 @@ function ManageScreen({
       {!profile.isLegacy && (
         <div className="profile-manage-danger">
           <p className="small-text">
-            Supprimer ce profil retire sa bibliothèque, sa connexion Spotify et son code — définitivement. Les
+            Supprimer ce profil retire sa bibliothèque, sa connexion externe et son code — définitivement. Les
             titres déjà téléchargés restent sur le disque.
           </p>
           {deleteArmed ? (

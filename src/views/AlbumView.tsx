@@ -1,10 +1,10 @@
 import { useEffect, useState } from 'react'
 import { ArrowLeft, Download, Pause, Play, RefreshCw } from 'lucide-react'
 import { Spinner } from '../components/Indicators'
-import SpotifyCover from '../components/SpotifyCover'
+import RemoteCover from '../components/RemoteCover'
 import TrackMenu from '../components/TrackMenu'
 import { formatDuration, formatIpcError } from '../lib/format'
-import type { SpotifyAlbumTrackSimplified } from '../../electron/spotify/api'
+import type { ExternalAlbumTrackSimplified } from '../../plugins/external/api'
 import type { LibraryTrack, PlaylistOption } from '../lib/types'
 
 export interface AlbumMeta {
@@ -14,8 +14,8 @@ export interface AlbumMeta {
 }
 
 interface AlbumViewProps {
-  albumSpotifyId: string
-  // Nom d'affichage toujours disponible (album Spotify connu ou nom d'album
+  albumExternalId: string
+  // Nom d'affichage toujours disponible (album Externe connu ou nom d'album
   // local si on arrive depuis TrackTable) — meta peut manquer (clic direct
   // depuis un titre local : on n'a alors que le nom, pas la pochette/l'année,
   // et on ne fait pas un appel API dédié juste pour ça, cf. l'échange sur la
@@ -44,17 +44,17 @@ const ALBUM_TYPE_LABEL: Record<string, string> = {
 type LoadState =
   | { status: 'loading' }
   | { status: 'error'; message: string }
-  | { status: 'ready'; tracks: SpotifyAlbumTrackSimplified[]; fetchedAt: string; stale: boolean }
+  | { status: 'ready'; tracks: ExternalAlbumTrackSimplified[]; fetchedAt: string; stale: boolean }
 
-// Page Album (module 04) : tracklist complète via l'API Spotify, présents vs
-// fantômes déterminés localement (getTracksBySpotifyIds, zéro appel réseau
+// Page Album (module 04) : tracklist complete via l'API externe, presents vs
+// fantômes déterminés localement (getTracksByExternalIds, zéro appel réseau
 // supplémentaire) — un fantôme cliqué sur "Télécharger" repasse par le
 // pipeline spotDL existant (enqueueGhostTrackDownload crée d'abord la ligne
 // tracks, cf. artistAlbum.ts). Une fois présent, un titre expose Lire (si
 // déjà téléchargé) et le menu "..." (TrackMenu, comme TrackTable) — mêmes
 // actions que dans une playlist.
 export default function AlbumView({
-  albumSpotifyId,
+  albumExternalId,
   fallbackName,
   meta,
   onBack,
@@ -70,7 +70,7 @@ export default function AlbumView({
 }: AlbumViewProps) {
   const [state, setState] = useState<LoadState>({ status: 'loading' })
   const [refreshing, setRefreshing] = useState(false)
-  // Résolution spotify_id → titre LOCAL (id numérique, downloaded...) pour
+  // Résolution external_id → titre LOCAL (id numérique, downloaded...) pour
   // les lignes déjà importées, quel que soit leur état de téléchargement
   // (upsertTrack crée la ligne AVANT que le fichier audio n'arrive, cf.
   // enqueueGhostTrackDownload/artistAlbum.ts) — une ligne présente ici mais
@@ -82,11 +82,11 @@ export default function AlbumView({
     if (forceRefresh) setRefreshing(true)
     else setState({ status: 'loading' })
     window.despote
-      .getAlbumTracks(albumSpotifyId, forceRefresh)
+      .getAlbumTracks(albumExternalId, forceRefresh)
       .then(async (result) => {
         setState({ status: 'ready', tracks: result.tracks, fetchedAt: result.fetchedAt, stale: result.stale })
-        const local = await window.despote.getTracksBySpotifyIds(result.tracks.map((t) => t.id))
-        setLocalTracks(new Map(local.map((t) => [t.spotifyId, t])))
+        const local = await window.despote.getTracksByExternalIds(result.tracks.map((t) => t.id))
+        setLocalTracks(new Map(local.map((t) => [t.externalId, t])))
       })
       .catch((err) => setState({ status: 'error', message: formatIpcError(err) }))
       .finally(() => setRefreshing(false))
@@ -95,21 +95,21 @@ export default function AlbumView({
   useEffect(() => {
     load(false)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [albumSpotifyId])
+  }, [albumExternalId])
 
-  async function handleDownload(spotifyTrackId: string) {
-    setDownloading((prev) => new Set(prev).add(spotifyTrackId))
+  async function handleDownload(externalTrackId: string) {
+    setDownloading((prev) => new Set(prev).add(externalTrackId))
     try {
-      const result = await window.despote.enqueueGhostTrackDownload(spotifyTrackId)
+      const result = await window.despote.enqueueGhostTrackDownload(externalTrackId)
       if (result.enqueued) {
         await window.despote.startDownloads()
-        const [created] = await window.despote.getTracksBySpotifyIds([spotifyTrackId])
-        if (created) setLocalTracks((prev) => new Map(prev).set(created.spotifyId, created))
+        const [created] = await window.despote.getTracksByExternalIds([externalTrackId])
+        if (created) setLocalTracks((prev) => new Map(prev).set(created.externalId, created))
       }
     } finally {
       setDownloading((prev) => {
         const next = new Set(prev)
-        next.delete(spotifyTrackId)
+        next.delete(externalTrackId)
         return next
       })
     }
@@ -134,7 +134,7 @@ export default function AlbumView({
       <div className="playlist-hero">
         {meta && (
           <div className="playlist-hero-cover">
-            <SpotifyCover images={meta.images} size={160} alt="" />
+            <RemoteCover images={meta.images} size={160} alt="" />
           </div>
         )}
         <div className="playlist-hero-body">
@@ -145,7 +145,7 @@ export default function AlbumView({
               `${state.tracks.length} titre${state.tracks.length > 1 ? 's' : ''} • ${formatDuration(Math.round(totalSeconds))}`}
           </p>
           <div className="playlist-hero-actions">
-            <button onClick={() => load(true)} disabled={refreshing} title="Actualiser depuis Spotify">
+            <button onClick={() => load(true)} disabled={refreshing} title="Actualiser depuis le fournisseur">
               {refreshing ? <Spinner /> : <RefreshCw size={16} />} Actualiser
             </button>
           </div>

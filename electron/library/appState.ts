@@ -17,9 +17,9 @@ import { getDb } from '../db/connection'
 // transitent jamais par cette app, ils restent dans le magasin chiffré du
 // navigateur, lus directement par le process spotDL au moment du
 // téléchargement.
-// onboardingSource ('spotify' | 'external') : chemin choisi à l'écran 1 du
+// onboardingSource ('externe' | 'external') : chemin choisi à l'écran 1 du
 // wizard (OnboardingWizard.tsx) — 'external' débloque l'app sans jamais poser
-// de Client ID/OAuth Spotify (cf. le gating dans App.tsx). Absence de clé =
+// de Client ID/OAuth externe (cf. le gating dans App.tsx). Absence de clé =
 // profil créé avant ce champ (ou onboarding jamais terminé) ; le gating
 // retombe alors sur la présence d'un Client ID, comme avant.
 // artistImageProprietarySources ('on' | 'off') : autorise ou non les sources

@@ -1,12 +1,12 @@
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import { getDb } from '../electron/db/connection'
-import { getMusicRoot } from '../electron/download/downloadManager'
+import { getMusicRoot } from '../electron/download/musicRoot'
 import { sanitizeFilename } from '../electron/download/sanitize'
 
 // Seeding de bibliothèque pour les tests E2E (Playwright, tests/dedup.spec.ts) :
 // il n'existe aucun autre moyen de faire apparaître des titres en base sans un
-// vrai import Spotify (OAuth indisponible en test). Ce fichier n'est câblé sur
+// vrai import externe (OAuth indisponible en test). Ce fichier n'est câblé sur
 // aucun canal IPC ici — c'est main.ts qui décide de l'exposer, derrière la
 // double garde (!app.isPackaged && DESPOTE_E2E_SEED=1) documentée là-bas.
 // Toute entrée venant du renderer/IPC est validée ici (jamais de SQL libre).
@@ -15,7 +15,7 @@ export interface SeedTrackInput {
   title: string
   artist: string
   duration: number | null
-  spotifyId?: string | null
+  externalId?: string | null
   downloaded?: boolean
   queuePending?: boolean
 }
@@ -26,15 +26,15 @@ function assertSeedTrackInput(v: unknown): SeedTrackInput {
   if (typeof o.title !== 'string' || !o.title.trim()) throw new Error('title invalide.')
   if (typeof o.artist !== 'string' || !o.artist.trim()) throw new Error('artist invalide.')
   if (o.duration !== null && typeof o.duration !== 'number') throw new Error('duration invalide.')
-  if (o.spotifyId !== undefined && o.spotifyId !== null && typeof o.spotifyId !== 'string') {
-    throw new Error('spotifyId invalide.')
+  if (o.externalId !== undefined && o.externalId !== null && typeof o.externalId !== 'string') {
+    throw new Error('externalId invalide.')
   }
-  if (o.queuePending && !o.spotifyId) throw new Error('queuePending nécessite spotifyId.')
+  if (o.queuePending && !o.externalId) throw new Error('queuePending nécessite externalId.')
   return {
     title: o.title,
     artist: o.artist,
     duration: (o.duration as number | null) ?? null,
-    spotifyId: (o.spotifyId as string | null | undefined) ?? null,
+    externalId: (o.externalId as string | null | undefined) ?? null,
     downloaded: Boolean(o.downloaded),
     queuePending: Boolean(o.queuePending),
   }
@@ -75,20 +75,20 @@ export async function seedTrack(raw: unknown): Promise<SeedTrackResult> {
   const trackId = Number(
     db
       .prepare(
-        `INSERT INTO tracks (artist_id, title, duration_seconds, spotify_id, file_path)
-         VALUES (@artistId, @title, @duration, @spotifyId, @filePath)`,
+        `INSERT INTO tracks (artist_id, title, duration_seconds, external_id, file_path)
+         VALUES (@artistId, @title, @duration, @externalId, @filePath)`,
       )
       .run({
         artistId,
         title: input.title,
         duration: input.duration,
-        spotifyId: input.spotifyId,
+        externalId: input.externalId,
         filePath,
       }).lastInsertRowid,
   )
 
   if (input.queuePending) {
-    db.prepare("INSERT INTO download_queue (spotify_track_id, status) VALUES (?, 'pending')").run(input.spotifyId)
+    db.prepare("INSERT INTO download_queue (external_track_id, status) VALUES (?, 'pending')").run(input.externalId)
   }
 
   return { trackId, filePath }
@@ -167,7 +167,7 @@ function assertNonEmptyString(v: unknown, label: string): string {
 }
 
 // Pour le test manuel #1 de 06_MODULE_SAUVEGARDE.md ("zéro refresh_token dans
-// un export") : sans compte Spotify réel connecté en test (OAuth
+// un export") : sans compte externe réel connecté en test (OAuth
 // indisponible ici, cf. testSeed.ts en-tête), oauth_tokens reste vide et le
 // test grep serait vide de sens (rien à trouver). Insère une fausse ligne
 // pour vérifier que buildBackupData() (export.ts) l'exclut vraiment, pas
@@ -176,7 +176,7 @@ export function seedOauthToken(rawToken: unknown): void {
   const token = assertNonEmptyString(rawToken, 'token')
   getDb()
     .prepare(
-      `INSERT INTO oauth_tokens (provider, refresh_token) VALUES ('spotify', ?)
+      `INSERT INTO oauth_tokens (provider, refresh_token) VALUES ('external', ?)
        ON CONFLICT(provider) DO UPDATE SET refresh_token = excluded.refresh_token`,
     )
     .run(token)

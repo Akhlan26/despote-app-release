@@ -6,10 +6,10 @@ import { parseFile } from 'music-metadata'
 import type Database from 'better-sqlite3-multiple-ciphers'
 import { getDb } from '../db/connection'
 import { getActiveProfile } from '../profiles/activeProfile'
-import { getMusicRoot } from '../download/downloadManager'
-import { sanitizeFilename } from '../download/sanitize'
-import { moveFile } from '../download/atomicMove'
-import { upsertArtist, upsertAlbum } from '../import/spotifyImport'
+import { getMusicRoot } from '../download/musicRoot'
+import { sanitizeFilename } from '../../plugins/external/download/sanitize'
+import { moveFile } from '../../plugins/external/download/atomicMove'
+import { upsertArtist, upsertAlbum } from '../../plugins/external/import'
 import { findDuplicates } from '../library/dedup'
 import { logError } from '../lib/errorLog'
 import { getSource, getSourceCredential, setLastScanAt, type SftpConfig } from './sourceStore'
@@ -95,7 +95,7 @@ async function processCandidate(
     // un skip silencieux (§4 du doc, "Tags pourris ou absents") — ces deux
     // libellés SONT le drapeau "à corriger", pas de colonne dédiée : déjà
     // visible tel quel dans la bibliothèque, même convention que
-    // spotifyImport.ts pour un artiste Spotify manquant.
+    // import.ts pour un artiste externe manquant.
     let title = path.basename(candidate.label, path.extname(candidate.label))
     let artist = 'Artiste inconnu'
     let album = 'Album inconnu'
@@ -121,7 +121,7 @@ async function processCandidate(
     const artistId = upsertArtist(db, artist)
     const albumId = upsertAlbum(db, artistId, album)
     db.prepare(
-      `INSERT INTO tracks (album_id, artist_id, title, duration_seconds, file_path, spotify_metadata_json)
+      `INSERT INTO tracks (album_id, artist_id, title, duration_seconds, file_path, external_metadata_json)
        VALUES (?, ?, ?, ?, ?, ?)`,
     ).run(albumId, artistId, title, duration, finalPath, isrc ? JSON.stringify({ isrc }) : null)
     const trackId = (db.prepare('SELECT id FROM tracks WHERE file_path = ?').get(finalPath) as { id: number }).id

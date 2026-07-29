@@ -1,7 +1,8 @@
 # Module 13 — Sources audio du noyau (sans Spotify)
 
-> **Statut : ⬜ Phase 3, documentation seule. Bloqué par la question ouverte 1** (`00_PHASE3_INDEX.md
-> §C`) — ce document décrit les options et leurs conséquences, il ne choisit pas.
+> **Statut : ⬜ Phase 3, documentation seule. Question ouverte 1 TRANCHÉE le 29/07/2026 : Option B**
+> (`00_PHASE3_INDEX.md §C`) — le texte ci-dessous décrit encore les trois options pour mémoire, mais
+> seule l'Option B (§3) fait désormais autorité pour le code.
 > **Principe directeur (rappelé) :** le noyau se lance et lit de la musique sans aucun plugin.
 > Encore faut-il qu'il y ait de la musique à lire — c'est exactement le sujet non tranché ici.
 
@@ -97,16 +98,17 @@ produit, pas la mécanique de sécurité sous-jacente.
 ## 9. 🤖 Prompt Sonnet
 
 ```
-NE PAS EXÉCUTER CE PROMPT avant que la question ouverte 1 de
-00_PHASE3_INDEX.md §C soit tranchée par l'utilisateur — ce document décrit
-des options, il n'en choisit aucune.
-
-Une fois la décision prise, contexte : Déspote Hi-Fi, lis CLAUDE.md et
-13_SOURCES_AUDIO_NOYAU.md (l'option retenue [A/B/C] fait alors autorité sur
-le périmètre exact à coder). Tâche : adapte l'écran d'accueil
-(OnboardingWizard.tsx) pour refléter la présence ou l'absence du plugin
-Spotify, sans toucher au module 03 lui-même sauf si l'option B ou C
-l'exige explicitement.
+Contexte : Déspote Hi-Fi, lis CLAUDE.md et 13_SOURCES_AUDIO_NOYAU.md.
+Question ouverte 1 TRANCHÉE le 29/07/2026 : Option B fait autorité — le
+module 03 (dossier/réseau/SFTP) devient LE chemin principal d'acquisition,
+à égalité avec Spotify.
+Tâche : adapte l'écran d'accueil (OnboardingWizard.tsx) pour présenter "Mes
+fichiers" (module 03) comme un choix à égalité avec "Se connecter à
+Spotify" — ce dernier visible seulement si plugins/spotify/ est présent et
+activé, "Mes fichiers" toujours visible et mis en avant si aucun plugin
+d'acquisition n'est installé. Ne touche pas à la mécanique interne du
+module 03 (déjà noyau-natif, aucune dépendance Spotify) — uniquement sa
+présentation à l'onboarding.
 Code complet et exécutable, chemins exacts, aucun placeholder.
 Termine par le rituel des 5 failles (§8 de DESPOTE_PHASE1.md).
 ```

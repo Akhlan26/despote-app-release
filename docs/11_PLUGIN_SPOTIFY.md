@@ -171,4 +171,58 @@ Termine par le rituel des 5 failles (§8 de DESPOTE_PHASE1.md).
 
 ## Journal des écarts
 
-*(vide — aucun code écrit pour cette phase)*
+- **29/07/2026** — Implémentation du plugin Spotify (`plugins/spotify/`). L'intégration
+  existante a été déplacée derrière le contrat `10_ARCHITECTURE_PLUGINS.md`, sans
+  changement fonctionnel. Détail :
+  - **Fichiers déplacés** : auth (`pkce.ts`, `config.ts`, `tokenStore.ts`,
+    `callbackServer.ts`, `spotifyAuth.ts`), API Spotify (`api.ts`,
+    `rateLimitError.ts`), import/sync (`import.ts`), téléchargement
+    (`spotdlRunner.ts`, `downloadManager.ts`, `downloadErrors.ts`,
+    `downloadErrors.test.ts`, `atomicMove.ts`, `playlistDownload.ts`,
+    `sanitize.ts`), et la partie discographie/tracklist/téléchargement
+    fantôme de `artistAlbum.ts` (`library/discography.ts`).
+  - **Migrations de table** (noyau v7) : `oauth_tokens` →
+    `plugin_spotify_oauth_tokens`, `download_queue` →
+    `plugin_spotify_download_queue`, `ignored_downloads` →
+    `plugin_spotify_ignored_downloads`. Tables recréées par la migration v1 du
+    plugin si absentes (nouvelle base vierge).
+  - **Colonnes** `tracks.spotify_id`, `tracks.spotify_metadata_json`,
+    `tracks.removed_from_source`, `artists.spotify_artist_id`,
+    `playlists.snapshot_id`, `playlists.last_synced_at` : retirées de
+    `schema.ts` (noyau), déclarées dans le manifeste du plugin, ajoutées par
+    sa migration v1.
+  - **`api_cache`** : les clés `artist-albums:*` et `album-tracks:*` sont
+    préfixées `spotify:` (migration v7 + code plugin). Les clés
+    `artist-image-url:*` du noyau sont préfixées `core:`.
+  - **`artistAlbum.ts` scindé** : la chaîne de portraits d'artiste
+    (TheAudioDB, MusicBrainz, Wikidata/Commons, Discogs, Deezer, iTunes)
+    reste noyau — base de `12_METADONNEES_NOYAU.md`.
+  - **`backupFormat.ts::applyMerge`** possédait déjà sa propre logique
+    d'upsert par nom (indépendante de l'import Spotify depuis toujours).
+  - **Enregistrement IPC** : les handlers Spotify (`auth:*`, `library:importFromSpotify`,
+    `download:*`, `artist:getDiscography`, `album:getTracks`, etc.) sont
+    enregistrés par le plugin (`activate()`), plus par `main.ts`.
+  - **`getMusicRoot()` / `getStagingRoot()`** extraites vers
+    `electron/download/musicRoot.ts` (noyau) — utilisées à la fois par le
+    noyau (`main.ts`, `scanImport.ts`) et le plugin.
+  - Question ouverte 3 (module 05 push vers Spotify) : non tranchée, place
+    réservée (§5 du doc), non implémentée.
+  - `npm run typecheck` passe, tests unitaires OK (hors
+    NODE_MODULE_VERSION préexistant sur better-sqlite3).
+- **29/07/2026 (corrections post-implémentation)** — Trois bugs corrigés avant commit :
+  - **Bug 1** : `main.ts` importait directement `plugins/spotify/*`. Corrigé en ajoutant
+    les hooks de cycle de vie `onProfileActivate`/`onProfileDeactivate`/`onAppQuit` à
+    `PluginModule` (appelés par le loader) + un registry `getRemoteCoverFile` pour la
+    route `despote-media://spotify-cover`. `main.ts` n'importe plus aucun chemin
+    contenant `plugins/spotify`.
+  - **Bug 2** : `listArtists` était dans le plugin. Remis dans le noyau
+    (`artistAlbum.ts`) — seule la discographie/tracklist Spotify part en plugin.
+    Handler `artist:list` ré-enregistré dans `main.ts`.
+  - **Bug 3** : Le loader cherchait un `.js` compilé qui n'existait pas
+    (`tsc -b` avec `noEmit: true`, seule la compilation Vite émet). Corrigé en
+    ajoutant `plugins/spotify/index.ts` comme entrée Vite additionnelle +
+    fallback vers `dist-electron/` dans `loadPluginModule`.
+  - Anciens fichiers `electron/auth/`, `electron/spotify/`, `electron/import/`,
+    `electron/download/downloadManager.ts`, `electron/download/playlistDownload.ts`,
+    `electron/download/spotdlRunner.ts` supprimés (code mort).
+  - `tracks.ts` : références `download_queue` → `plugin_spotify_download_queue`.

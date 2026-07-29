@@ -120,7 +120,7 @@ function PlaylistCardMenu({
   )
 }
 
-// Grille façon Spotify (étape 10) : remplace l'ancienne liste exhaustive de
+// Grille standard (étape 10) : remplace l'ancienne liste exhaustive de
 // playlists dans la sidebar. Toutes les actions qui vivaient auparavant dans
 // Réglages (créer, renommer, supprimer, télécharger) sont désormais
 // directement ici, au plus près de la playlist concernée.
@@ -197,7 +197,7 @@ export default function PlaylistsGrid({
         {realPlaylists.length === 0 && (
           <div className="empty-state">
             <LayoutGrid size={40} opacity={0.25} />
-            <p className="small-text">Aucune playlist — importe depuis Spotify ou crée-en une ci-dessus.</p>
+            <p className="small-text">Aucune playlist — importe depuis une source externe ou crée-en une ci-dessus.</p>
           </div>
         )}
         {realPlaylists.map((p) => {

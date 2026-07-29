@@ -79,6 +79,52 @@ plugin Spotify, cf. question ouverte 1) ait des pochettes d'album — aujourd'hu
 pochettes embarquées dans les fichiers audio existants (`getTrackCoverFile`, `tracks.ts`) en
 tiennent lieu pour un tel profil.
 
+**Repli croisé portrait ↔ pochette — décidé le 29/07/2026, pas codé.** Quand une des deux images
+manque pour un artiste mais que l'autre existe, l'une sert de repli visuel pour l'autre (portrait
+seul → utilisé aussi comme visuel d'ambiance sur ses pages album ; pochette d'un de ses albums
+seule → utilisée comme portrait par défaut) plutôt que d'afficher un vide. Objectif explicite de
+l'utilisateur : « remplir les vides avec des choses belles et design pour que l'app reste stylée »
+— ordre de priorité complet pour le portrait d'un artiste :
+1. Portrait dédié (chaîne §2-§3, ou import utilisateur ci-dessous).
+2. Repli croisé : pochette d'un de ses albums (priorité aux albums les plus écoutés/récents —
+   critère à affiner en implémentation).
+3. `localCoverForArtist` (§2) : pochette d'un titre déjà téléchargé.
+4. Placeholder générique **soigné** (pas une icône système par défaut) — reste à designer, hors
+   périmètre de ce doc (UI, pas noyau de données).
+Même logique en miroir pour une pochette d'album manquante : portrait de l'artiste en repli avant
+le placeholder générique.
+
+## 4bis. Imports utilisateur (overrides locaux) — décidé le 29/07/2026, pas codé
+
+**Principe.** Pour toute donnée que ce module peut fournir (portrait d'artiste, pochette d'album —
+et, question ouverte, titre de piste corrigé, cf. note en fin de section), l'utilisateur doit
+pouvoir fournir son propre fichier/sa propre valeur, qui prend **toujours priorité sur les sources
+externes** (rang 0, avant §2-§3 et avant le repli croisé ci-dessus). Cas d'usage réel : artiste
+autoproduit absent de toute base (§4), ou désaccord avec l'image trouvée automatiquement.
+
+**Stockage — jamais en vrac à la racine.** Convention déjà en place pour le cache d'images
+(`electron/library/artistAlbum.ts` `artistImageCacheDir()` : `getProfileDataDir(profileId)/
+artist-image-cache/<artistId>_<hash8>.img` + `.meta` voisin) — les overrides utilisateur suivent le
+même principe d'organisation, dans un sous-dossier dédié et distinct du cache automatique (pour ne
+jamais être invalidé/écrasé par un rafraîchissement de cache) :
+- `getProfileDataDir(profileId)/user-overrides/artists/<artistId>.img` (+ `.meta`, `source:
+  'user'`, pas d'attribution CC à afficher puisque c'est un fichier fourni par l'utilisateur lui-même)
+- `getProfileDataDir(profileId)/user-overrides/albums/<albumId>.img` (+ `.meta` correspondant)
+
+Le fichier déposé par l'utilisateur (via un sélecteur de fichier, jamais un chemin tapé à la main —
+même invariant que le reste de l'app) est **copié** dans ce dossier sous ce nommage, jamais
+référencé par son chemin d'origine (qui peut disparaître/changer) — cohérent avec le pattern déjà
+utilisé pour l'import de pistes (copie en zone de staging puis déplacement final, `scanImport.ts`).
+
+**Question ouverte, pas noyau de ce module :** « les vrais titres » mentionnés par l'utilisateur —
+correction manuelle ou automatique du titre d'une piste — n'entre pas dans le périmètre actuel de
+ce module (identité d'artiste + pochettes). Une correction *manuelle* de titre par piste est une
+simple édition en base (`tracks.title`), déjà technique existante ailleurs dans l'app, pas une
+métadonnée externe — à documenter dans le module qui possède l'édition de piste plutôt qu'ici. Une
+correction *automatique* via une recherche `recording` MusicBrainz par titre+artiste serait une
+extension réelle du périmètre de ce module (nouvelle chaîne, nouveau risque de faux positifs comme
+en §7) — non cadrée, à trancher séparément si voulu.
+
 ## 5. Discogs — évalué, écarté pour le défaut du noyau
 
 **Écarté comme source par défaut.** Discogs exige une clé consumer (inscription développeur) même
@@ -154,6 +200,15 @@ module noyau dédié, SANS régression sur le comportement existant.
   portraits.
 - Comparaison de nom via normalizeArtist (dedupEngine.ts) réutilisée telle
   quelle, jamais un filtre sur le score de l'API.
+- Repli croisé portrait <-> pochette (§4) : ordre de priorité portrait =
+  dédié -> pochette d'un album de l'artiste -> localCoverForArtist -> aucun
+  (l'UI gère le placeholder générique, pas ce module) ; miroir pour une
+  pochette d'album manquante.
+- Overrides utilisateur (§4bis) : getProfileDataDir(profileId)/
+  user-overrides/artists/<artistId>.img (+.meta, source:'user') et
+  .../albums/<albumId>.img, toujours priorité 0 avant tout le reste. Fichier
+  copié depuis un sélecteur natif (jamais un chemin tapé), jamais référencé
+  par son chemin d'origine.
 Code complet et exécutable, chemins exacts, aucun placeholder.
 Termine par le rituel des 5 failles (§8 de DESPOTE_PHASE1.md).
 ```

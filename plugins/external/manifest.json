@@ -1,0 +1,70 @@
+{
+  "id": "spotify",
+  "version": "1.0.0",
+  "coreVersionRange": "^0.3.0",
+  "capabilities": {
+    "network": {
+      "domains": [
+        "api.spotify.com",
+        "accounts.spotify.com",
+        "i.scdn.co"
+      ]
+    },
+    "filesystem": {
+      "paths": [
+        "Artiste",
+        "Artiste/Album",
+        "Playlists",
+        "spotify-cover-cache"
+      ]
+    },
+    "database": {
+      "tablePrefix": "plugin_spotify_",
+      "columns": {
+        "tracks": ["spotify_id", "spotify_metadata_json", "removed_from_source"],
+        "artists": ["spotify_artist_id"],
+        "playlists": ["snapshot_id", "last_synced_at"]
+      }
+    },
+    "processes": {
+      "allowed": ["spotdl.exe", "python"]
+    },
+    "ipcChannels": [
+      "auth:status",
+      "auth:login",
+      "auth:logout",
+      "settings:getSpotifyClientId",
+      "settings:setSpotifyClientId",
+      "auth:validateClientId",
+      "auth:getRedirectUri",
+      "auth:openSpotifyDashboard",
+      "library:importFromSpotify",
+      "library:syncIncremental",
+      "library:reconcileLikedTracks",
+      "library:getLocalSpotifyTrackIds",
+      "library:getTracksByExternalIds",
+      "artist:getDiscography",
+      "artist:syncAllDiscographies",
+      "album:getTracks",
+      "album:resolveSpotifyId",
+      "download:enqueueGhostTrack",
+      "download:enqueueAll",
+      "download:status",
+      "download:start",
+      "download:stop",
+      "download:retryFailed",
+      "download:listFailed",
+      "download:retryFailedTrack",
+      "download:ignoreFailedTrack",
+      "download:enqueueAndPrioritize",
+      "download:track",
+      "download:playlist",
+      "download:pausePlaylist",
+      "download:listPlaylistFailed"
+    ]
+  },
+  "extensions": [
+    "import-source",
+    "audio-file-provider"
+  ]
+}

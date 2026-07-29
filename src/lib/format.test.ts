@@ -13,16 +13,16 @@ assert.equal(formatDuration(5), '0:05')
 assert.equal(
   formatIpcError(
     new Error(
-      "Error invoking remote method 'library:reconcileLikedTracks': SpotifyRateLimitedError: Limite de débit Spotify atteinte (réessaie dans 1097 min).",
+      "Error invoking remote method 'library:reconcileLikedTracks': externeRateLimitedError: Limite de débit externe atteinte (réessaie dans 1097 min).",
     ),
   ),
-  'Limite de débit Spotify atteinte (réessaie dans 1097 min).',
+  'Limite de débit externe atteinte (réessaie dans 1097 min).',
   "l'enveloppe IPC et le nom de classe disparaissent, le message utilisateur survit",
 )
 
 // --- Erreur IPC générique (Error, sans classe dédiée) ---
 assert.equal(
-  formatIpcError(new Error("Error invoking remote method 'library:importFromSpotify': Error: Réseau indisponible.")),
+  formatIpcError(new Error("Error invoking remote method 'library:importFromexterne': Error: Réseau indisponible.")),
   'Réseau indisponible.',
 )
 

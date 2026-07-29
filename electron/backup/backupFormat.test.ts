@@ -34,7 +34,7 @@ const validShape: BackupData = {
   playlist_tracks: [],
   liked_tracks: [],
   dedup_dismissals: [],
-  merged_spotify_ids: [],
+  merged_external_ids: [],
   app_state: [],
 }
 assert.ok(isBackupData(validShape), 'forme complète et vide → valide')
@@ -63,8 +63,8 @@ db.pragma('foreign_keys = ON')
 applySchema(db)
 
 // Bibliothèque "existante" à écraser : un artiste, deux titres, un like, un
-// refus de doublon, une playlist, une pierre tombale merged_spotify_ids, et
-// deux clés app_state — une qui SERA écrasée par le backup (spotify_client_id)
+// refus de doublon, une playlist, une pierre tombale merged_external_ids, et
+// deux clés app_state — une qui SERA écrasée par le backup (external_client_id)
 // et une qui ne doit PAS l'être (youtubeCookiesBrowser, locale à la machine).
 db.exec(`
   INSERT INTO artists (id, name) VALUES (10, 'Old Artist');
@@ -75,8 +75,8 @@ db.exec(`
   INSERT INTO dedup_dismissals (track_a, track_b) VALUES (10, 11);
   INSERT INTO playlists (id, name) VALUES (10, 'Old Playlist');
   INSERT INTO playlist_tracks (playlist_id, track_id, position) VALUES (10, 10, 0);
-  INSERT INTO merged_spotify_ids (spotify_id) VALUES ('old_spotify_id');
-  INSERT INTO app_state (key, value) VALUES ('spotify_client_id', 'OLD_CLIENT_ID');
+  INSERT INTO merged_external_ids (external_id) VALUES ('old_external_id');
+  INSERT INTO app_state (key, value) VALUES ('external_client_id', 'OLD_CLIENT_ID');
   INSERT INTO app_state (key, value) VALUES ('youtubeCookiesBrowser', 'chrome');
 `)
 assert.equal(isProfileEmpty(db), false, 'bibliothèque seedée → pas vierge')
@@ -96,17 +96,17 @@ const restoreData: BackupData = {
       duration_seconds: 200,
       file_path: 'C:\\Music\\new.mp3',
       lyrics_path: null,
-      spotify_id: 'new_spotify_id',
+      external_id: 'new_external_id',
       added_at: '2026-07-01',
-      spotify_metadata_json: null,
+      external_metadata_json: null,
     },
   ],
-  playlists: [{ id: 1, name: 'New Playlist', spotify_id: null, created_at: '2026-07-01', cover_path: null }],
+  playlists: [{ id: 1, name: 'New Playlist', external_id: null, created_at: '2026-07-01', cover_path: null }],
   playlist_tracks: [{ playlist_id: 1, track_id: 1, position: 0 }],
   liked_tracks: [{ track_id: 1, added_at: '2026-07-01' }],
   dedup_dismissals: [],
-  merged_spotify_ids: [],
-  app_state: [{ key: 'spotify_client_id', value: 'NEW_CLIENT_ID' }],
+  merged_external_ids: [],
+  app_state: [{ key: 'external_client_id', value: 'NEW_CLIENT_ID' }],
 }
 
 applyRestore(db, restoreData)
@@ -129,12 +129,12 @@ assert.deepEqual(
   'ancienne liaison playlist/titre disparue, nouvelle en place',
 )
 assert.equal(
-  (db.prepare('SELECT COUNT(*) AS c FROM merged_spotify_ids').get() as { c: number }).c,
+  (db.prepare('SELECT COUNT(*) AS c FROM merged_external_ids').get() as { c: number }).c,
   0,
   'pierres tombales de fusion vidées (aucune dans ce backup)',
 )
 assert.equal(
-  (db.prepare('SELECT value FROM app_state WHERE key = ?').get('spotify_client_id') as { value: string }).value,
+  (db.prepare('SELECT value FROM app_state WHERE key = ?').get('external_client_id') as { value: string }).value,
   'NEW_CLIENT_ID',
   'clé présente dans le backup → écrasée (upsert)',
 )
@@ -164,16 +164,16 @@ mdb.pragma('foreign_keys = ON')
 applySchema(mdb)
 mdb.exec(`
   INSERT INTO artists (id, name) VALUES (1, 'Shared Artist');
-  INSERT INTO tracks (id, artist_id, title, spotify_id, file_path, lyrics_path) VALUES (1, 1, 'Shared Track', 'shared_spotify_id', NULL, NULL);
-  INSERT INTO tracks (id, artist_id, title, spotify_id) VALUES (2, 1, 'Ambiguous Track', NULL);
+  INSERT INTO tracks (id, artist_id, title, external_id, file_path, lyrics_path) VALUES (1, 1, 'Shared Track', 'shared_external_id', NULL, NULL);
+  INSERT INTO tracks (id, artist_id, title, external_id) VALUES (2, 1, 'Ambiguous Track', NULL);
   INSERT INTO liked_tracks (track_id, added_at) VALUES (1, '2020-01-01');
-  INSERT INTO playlists (id, name, spotify_id) VALUES (1, 'Shared Playlist (local name)', 'shared_playlist_id');
+  INSERT INTO playlists (id, name, external_id) VALUES (1, 'Shared Playlist (local name)', 'shared_playlist_id');
   INSERT INTO playlist_tracks (playlist_id, track_id, position) VALUES (1, 1, 0);
   INSERT INTO playlist_tracks (playlist_id, track_id, position) VALUES (1, 2, 1);
-  INSERT INTO merged_spotify_ids (spotify_id) VALUES ('tombstoned_id');
+  INSERT INTO merged_external_ids (external_id) VALUES ('tombstoned_id');
 `)
 mdb
-  .prepare("INSERT INTO tracks (id, artist_id, title, spotify_id, file_path) VALUES (3, 1, 'Collision Holder', NULL, ?)")
+  .prepare("INSERT INTO tracks (id, artist_id, title, external_id, file_path) VALUES (3, 1, 'Collision Holder', NULL, ?)")
   .run(collidingFile)
 
 const mergeData: BackupData = {
@@ -183,7 +183,7 @@ const mergeData: BackupData = {
   artists: [{ id: 10, name: 'Shared Artist' }, { id: 11, name: 'Friend Only Artist' }],
   albums: [],
   tracks: [
-    // Même spotify_id que le titre local 1 : doit s'unifier (tracksMatched),
+    // Même external_id que le titre local 1 : doit s'unifier (tracksMatched),
     // pas de nouvelle ligne, enrichissement NULL-only (file_path/lyrics_path).
     {
       id: 100,
@@ -193,11 +193,11 @@ const mergeData: BackupData = {
       duration_seconds: 180,
       file_path: realFile,
       lyrics_path: realFile,
-      spotify_id: 'shared_spotify_id',
+      external_id: 'shared_external_id',
       added_at: '2026-01-01',
-      spotify_metadata_json: '{"from":"friend"}',
+      external_metadata_json: '{"from":"friend"}',
     },
-    // Même titre/artiste que le titre local 2, mais spotify_id différent :
+    // Même titre/artiste que le titre local 2, mais external_id différent :
     // doit créer une DEUXIÈME ligne distincte, jamais de fusion floue.
     {
       id: 101,
@@ -207,11 +207,11 @@ const mergeData: BackupData = {
       duration_seconds: null,
       file_path: null,
       lyrics_path: null,
-      spotify_id: 'ambiguous_but_different',
+      external_id: 'ambiguous_but_different',
       added_at: '2026-01-01',
-      spotify_metadata_json: null,
+      external_metadata_json: null,
     },
-    // spotify_id déjà tombstoné localement (merged_spotify_ids) : ignoré,
+    // external_id déjà tombstoné localement (merged_external_ids) : ignoré,
     // jamais ressuscité.
     {
       id: 102,
@@ -221,9 +221,9 @@ const mergeData: BackupData = {
       duration_seconds: null,
       file_path: null,
       lyrics_path: null,
-      spotify_id: 'tombstoned_id',
+      external_id: 'tombstoned_id',
       added_at: '2026-01-01',
-      spotify_metadata_json: null,
+      external_metadata_json: null,
     },
     // file_path inexistant sur cette machine : nullé, comptabilisé, pas de crash.
     {
@@ -234,9 +234,9 @@ const mergeData: BackupData = {
       duration_seconds: null,
       file_path: missingFile,
       lyrics_path: null,
-      spotify_id: null,
+      external_id: null,
       added_at: '2026-01-01',
-      spotify_metadata_json: null,
+      external_metadata_json: null,
     },
     // file_path réel mais déjà pris par un titre local (track 3) : nullé sans
     // planter la transaction (UNIQUE(file_path)).
@@ -248,16 +248,16 @@ const mergeData: BackupData = {
       duration_seconds: null,
       file_path: collidingFile,
       lyrics_path: null,
-      spotify_id: null,
+      external_id: null,
       added_at: '2026-01-01',
-      spotify_metadata_json: null,
+      external_metadata_json: null,
     },
   ],
   playlists: [
-    // Même spotify_id que la playlist locale : doit s'unifier (playlistsMatched).
-    { id: 200, name: 'Shared Playlist (friend name)', spotify_id: 'shared_playlist_id', created_at: '2026-01-01', cover_path: null },
-    // Pas de spotify_id : toujours une nouvelle playlist (pas de dédup par nom).
-    { id: 201, name: 'Friend Only Playlist', spotify_id: null, created_at: '2026-01-01', cover_path: null },
+    // Même external_id que la playlist locale : doit s'unifier (playlistsMatched).
+    { id: 200, name: 'Shared Playlist (friend name)', external_id: 'shared_playlist_id', created_at: '2026-01-01', cover_path: null },
+    // Pas de external_id : toujours une nouvelle playlist (pas de dédup par nom).
+    { id: 201, name: 'Friend Only Playlist', external_id: null, created_at: '2026-01-01', cover_path: null },
   ],
   playlist_tracks: [
     { playlist_id: 200, track_id: 100, position: 0 },
@@ -270,8 +270,8 @@ const mergeData: BackupData = {
     { track_id: 103, added_at: '2026-02-01' }, // nouveau like
   ],
   dedup_dismissals: [{ track_a: 100, track_b: 101, dismissed_at: '2026-01-01' }],
-  merged_spotify_ids: [{ spotify_id: 'new_from_friend', merged_at: '2026-01-01' }],
-  app_state: [{ key: 'spotify_client_id', value: 'FRIEND_CLIENT_ID' }],
+  merged_external_ids: [{ external_id: 'new_from_friend', merged_at: '2026-01-01' }],
+  app_state: [{ key: 'external_client_id', value: 'FRIEND_CLIENT_ID' }],
 }
 
 const mergeResult = applyMerge(mdb, mergeData)
@@ -283,29 +283,29 @@ assert.equal(
   'même nom des deux côtés → une seule ligne artiste',
 )
 
-assert.equal(mergeResult.tracksMatched, 1, 'spotify_id partagé → unification, pas de nouvelle ligne')
+assert.equal(mergeResult.tracksMatched, 1, 'external_id partagé → unification, pas de nouvelle ligne')
 assert.equal(
-  (mdb.prepare("SELECT COUNT(*) AS c FROM tracks WHERE spotify_id = 'shared_spotify_id'").get() as { c: number }).c,
+  (mdb.prepare("SELECT COUNT(*) AS c FROM tracks WHERE external_id = 'shared_external_id'").get() as { c: number }).c,
   1,
-  'toujours une seule ligne pour le spotify_id partagé',
+  'toujours une seule ligne pour le external_id partagé',
 )
-const sharedTrack = mdb.prepare("SELECT file_path, lyrics_path, spotify_metadata_json FROM tracks WHERE spotify_id = 'shared_spotify_id'").get() as {
+const sharedTrack = mdb.prepare("SELECT file_path, lyrics_path, external_metadata_json FROM tracks WHERE external_id = 'shared_external_id'").get() as {
   file_path: string | null
   lyrics_path: string | null
-  spotify_metadata_json: string | null
+  external_metadata_json: string | null
 }
 assert.equal(sharedTrack.file_path, realFile, 'enrichissement NULL-only : file_path local absent → rempli par le backup (fichier réel)')
-assert.equal(sharedTrack.spotify_metadata_json, '{"from":"friend"}', 'enrichissement NULL-only : métadonnées absentes → remplies')
+assert.equal(sharedTrack.external_metadata_json, '{"from":"friend"}', 'enrichissement NULL-only : métadonnées absentes → remplies')
 
 assert.equal(
   (mdb.prepare("SELECT COUNT(*) AS c FROM tracks WHERE title = 'Ambiguous Track'").get() as { c: number }).c,
   2,
-  'même titre/artiste mais spotify_id différent → DEUX lignes distinctes, aucune fusion floue',
+  'même titre/artiste mais external_id différent → DEUX lignes distinctes, aucune fusion floue',
 )
 
-assert.equal(mergeResult.tracksSkippedTombstoned, 1, 'spotify_id déjà tombstoné localement → ignoré')
+assert.equal(mergeResult.tracksSkippedTombstoned, 1, 'external_id déjà tombstoné localement → ignoré')
 assert.equal(
-  (mdb.prepare("SELECT COUNT(*) AS c FROM tracks WHERE spotify_id = 'tombstoned_id'").get() as { c: number }).c,
+  (mdb.prepare("SELECT COUNT(*) AS c FROM tracks WHERE external_id = 'tombstoned_id'").get() as { c: number }).c,
   0,
   'le titre tombstoné ne doit jamais être ressuscité',
 )
@@ -327,18 +327,18 @@ assert.equal(
   "le titre local qui détenait déjà ce chemin n'est pas affecté",
 )
 
-assert.equal(mergeResult.playlistsMatched, 1, 'spotify_id de playlist partagé → unification')
+assert.equal(mergeResult.playlistsMatched, 1, 'external_id de playlist partagé → unification')
 assert.equal(
-  (mdb.prepare("SELECT COUNT(*) AS c FROM playlists WHERE spotify_id = 'shared_playlist_id'").get() as { c: number }).c,
+  (mdb.prepare("SELECT COUNT(*) AS c FROM playlists WHERE external_id = 'shared_playlist_id'").get() as { c: number }).c,
   1,
-  'toujours une seule ligne playlist pour le spotify_id partagé',
+  'toujours une seule ligne playlist pour le external_id partagé',
 )
 assert.equal(
-  (mdb.prepare("SELECT name FROM playlists WHERE spotify_id = 'shared_playlist_id'").get() as { name: string }).name,
+  (mdb.prepare("SELECT name FROM playlists WHERE external_id = 'shared_playlist_id'").get() as { name: string }).name,
   'Shared Playlist (local name)',
   'le nom LOCAL est conservé, pas écrasé par celui du backup',
 )
-assert.equal(mergeResult.playlistsAdded, 1, 'playlist sans spotify_id → toujours une nouvelle ligne (pas de dédup par nom)')
+assert.equal(mergeResult.playlistsAdded, 1, 'playlist sans external_id → toujours une nouvelle ligne (pas de dédup par nom)')
 
 assert.equal(
   (mdb.prepare('SELECT COUNT(*) AS c FROM playlist_tracks').get() as { c: number }).c,
@@ -353,7 +353,7 @@ assert.deepEqual(
   [
     { trackId: 1, position: 0 }, // pré-existant local, jamais déplacé
     { trackId: 2, position: 1 }, // pré-existant local, jamais déplacé
-    { trackId: (mdb.prepare("SELECT id FROM tracks WHERE title = 'Ambiguous Track' AND spotify_id = 'ambiguous_but_different'").get() as { id: number }).id, position: 3 },
+    { trackId: (mdb.prepare("SELECT id FROM tracks WHERE title = 'Ambiguous Track' AND external_id = 'ambiguous_but_different'").get() as { id: number }).id, position: 3 },
   ],
   'la liaison fusionnée est décalée après le max local (2), pas insérée à sa position brute du backup (1), qui aurait collisionné avec le titre local 2',
 )
@@ -368,12 +368,12 @@ assert.equal(
 assert.equal(mergeResult.dedupDismissalsAdded, 1, 'le refus remappé est bien inséré')
 
 assert.equal(
-  (mdb.prepare("SELECT COUNT(*) AS c FROM merged_spotify_ids WHERE spotify_id = 'new_from_friend'").get() as { c: number }).c,
+  (mdb.prepare("SELECT COUNT(*) AS c FROM merged_external_ids WHERE external_id = 'new_from_friend'").get() as { c: number }).c,
   1,
   'les pierres tombales du backup sont unionnées',
 )
 assert.equal(
-  (mdb.prepare("SELECT value FROM app_state WHERE key = 'spotify_client_id'").get() as { value: string } | undefined),
+  (mdb.prepare("SELECT value FROM app_state WHERE key = 'external_client_id'").get() as { value: string } | undefined),
   undefined,
   'app_state ne doit JAMAIS être touché par une fusion (le client_id du profil actif — absent ici — ne doit pas apparaître)',
 )
@@ -408,16 +408,16 @@ const brokenData: BackupData = {
       duration_seconds: null,
       file_path: null,
       lyrics_path: null,
-      spotify_id: null,
+      external_id: null,
       added_at: '2026-01-01',
-      spotify_metadata_json: null,
+      external_metadata_json: null,
     },
   ],
   playlists: [],
   playlist_tracks: [],
   liked_tracks: [],
   dedup_dismissals: [],
-  merged_spotify_ids: [],
+  merged_external_ids: [],
   app_state: [],
 }
 let threw = false

@@ -15,7 +15,7 @@ import SourcesSection from './components/SourcesSection'
 import PlaylistView from './views/PlaylistView'
 import ArtistView from './views/ArtistView'
 import AlbumView, { type AlbumMeta } from './views/AlbumView'
-import type { SpotifyArtistAlbum } from '../electron/spotify/api'
+import type { ExternalArtistAlbum } from '../plugins/external/api'
 import { usePlayback, type ResumeState } from './hooks/usePlayback'
 import { useMediaSession } from './hooks/useMediaSession'
 import { useTheme } from './hooks/useTheme'
@@ -59,12 +59,12 @@ export default function App({ activeProfile, onSwitchProfile }: AppProps) {
   // sur le wizard au tout premier lancement.
   const [wizardOpen, setWizardOpen] = useState<boolean | null>(null)
   // Distingue le premier lancement (bloquant, pas de bouton Annuler) d'une
-  // réouverture volontaire depuis Réglages → "Modifier ma clé Spotify".
+  // réouverture volontaire depuis Réglages → "Modifier ma clé externe".
   const [wizardCancelable, setWizardCancelable] = useState(false)
   // Chemin choisi à l'écran 1 du wizard (cf. OnboardingWizard.tsx) — 'external'
-  // = bibliothèque sans Spotify (sources dossier/SFTP du module 03 uniquement).
+  // = bibliothèque sans externe (sources dossier/SFTP du module 03 uniquement).
   // null = jamais décidé (profil créé avant ce champ, ou onboarding pas fini).
-  const [onboardingSource, setOnboardingSource] = useState<'spotify' | 'external' | null>(null)
+  const [onboardingSource, setOnboardingSource] = useState<'external' | null>(null)
 
   const [electronVersion, setElectronVersion] = useState<string | null>(null)
   const [updateStatus, setUpdateStatus] = useState<UpdateStatus | null>(null)
@@ -154,7 +154,7 @@ export default function App({ activeProfile, onSwitchProfile }: AppProps) {
   // ne voyait rien du tout quand ce cas se produisait.
   const [finishedErrorMessage, setFinishedErrorMessage] = useState<string | null>(null)
   const [failedTracks, setFailedTracks] = useState<
-    { spotifyId: string; title: string; artist: string; error: string }[]
+    { externalId: string; title: string; artist: string; error: string }[]
   >([])
   // Plusieurs titres à la fois (CONCURRENT_DOWNLOADS=3 côté main process) :
   // une roue par titre réellement en cours, pas un seul indicateur global.
@@ -279,7 +279,7 @@ export default function App({ activeProfile, onSwitchProfile }: AppProps) {
   // "Artistes" de la sidebar, ou bibliothèque/playlist pour un clic sur un nom
   // d'artiste déjà affiché) — même principe que viewArtistId pour AlbumView.
   const [viewArtistFrom, setViewArtistFrom] = useState<'library' | 'artists-grid'>('library')
-  const [viewAlbumSpotifyId, setViewAlbumSpotifyId] = useState<string | null>(null)
+  const [viewAlbumExternalId, setViewAlbumExternalId] = useState<string | null>(null)
   const [viewAlbumFallbackName, setViewAlbumFallbackName] = useState('')
   const [viewAlbumMeta, setViewAlbumMeta] = useState<AlbumMeta | null>(null)
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
@@ -458,7 +458,7 @@ export default function App({ activeProfile, onSwitchProfile }: AppProps) {
 
   // Bouton ⏭ et fin de lecture naturelle : la file d'attente manuelle est
   // prioritaire sur le contexte de lecture (comportement attendu d'une vraie
-  // file, type lecteur Spotify), qui ne prend le relais qu'une fois la file
+  // file, type lecteur externe), qui ne prend le relais qu'une fois la file
   // manuelle épuisée. contextTrackId (pas currentTrackId) sert de repère pour
   // reprendre la bonne position : un titre joué depuis la file manuelle ne
   // doit jamais faire bouger le curseur dans le contexte.
@@ -531,7 +531,7 @@ export default function App({ activeProfile, onSwitchProfile }: AppProps) {
     }
   }
   // Étiquette "Suivant depuis : <contexte>" du panneau file d'attente (comme
-  // Spotify) — reflète la source de la continuation automatique, pas la file
+  // externe) — reflète la source de la continuation automatique, pas la file
   // manuelle (qui n'a pas de contexte, l'utilisateur l'a construite lui-même).
   const upNextContextLabel = !playbackContext
     ? null
@@ -547,15 +547,15 @@ export default function App({ activeProfile, onSwitchProfile }: AppProps) {
   // doit décider AVANT que quoi que ce soit d'autre ne s'affiche si le
   // wizard doit bloquer l'app (cf. CLAUDE.md, premier lancement).
   useEffect(() => {
-    Promise.all([window.despote.getSpotifyClientId(), window.despote.getAppState('onboardingSource')]).then(
+    Promise.all([window.despote.getExternalClientId(), window.despote.getAppState('onboardingSource')]).then(
       ([{ stored }, source]) => {
-        setOnboardingSource(source === 'external' ? 'external' : source === 'spotify' ? 'spotify' : null)
+        setOnboardingSource(source === 'external' ? 'external' : source === 'external' ? 'external' : null)
         // `stored` (PAS le clientId avec repli .env, cf. le commentaire du
         // handler dans main.ts) : un profil déjà configuré avant l'ajout de
         // ce champ (ancien onboarding Client-ID-only) a sa propre valeur en
         // base, donc `stored` reste vrai pour lui (migration-safe). Se fier
         // au clientId AVEC repli faisait sauter l'écran de choix pour chaque
-        // profil neuf dès qu'un SPOTIFY_CLIENT_ID traînait dans .env — un
+        // profil neuf dès qu'un EXTERNAL_CLIENT_ID traînait dans .env — un
         // profil de test n'a jamais rien "vu" du tout.
         setWizardOpen(!stored && source !== 'external')
         setWizardCancelable(false)
@@ -858,7 +858,7 @@ export default function App({ activeProfile, onSwitchProfile }: AppProps) {
     setSyncError(null)
     setImporting(true)
     try {
-      const result = await window.despote.importFromSpotify()
+      const result = await window.despote.importFromExternal()
       setImportResult(result)
       refreshPlaylists()
       performTrackListsRefresh()
@@ -907,7 +907,7 @@ export default function App({ activeProfile, onSwitchProfile }: AppProps) {
         setRestoreMessage(`Erreur : ${result.error ?? 'échec de la restauration.'}`)
         return
       }
-      setRestoreMessage('Bibliothèque restaurée. Reconnecte-toi à Spotify si besoin.')
+      setRestoreMessage('Bibliothèque restaurée. Reconnecte-toi à externe si besoin.')
       refreshPlaylists()
       performTrackListsRefresh()
     } finally {
@@ -936,7 +936,7 @@ export default function App({ activeProfile, onSwitchProfile }: AppProps) {
           `Fusion terminée : ${m.tracksAdded} titre(s) ajouté(s), ${m.tracksMatched} déjà présent(s), ${m.playlistsAdded} playlist(s) ajoutée(s).${duplicatesHint}`,
         )
       } else {
-        setRestoreMessage('Bibliothèque restaurée. Reconnecte-toi à Spotify si besoin.')
+        setRestoreMessage('Bibliothèque restaurée. Reconnecte-toi à externe si besoin.')
       }
       refreshPlaylists()
       performTrackListsRefresh()
@@ -1086,14 +1086,14 @@ export default function App({ activeProfile, onSwitchProfile }: AppProps) {
     refreshFailedTracks()
   }
 
-  async function handleRetryFailedTrack(spotifyId: string) {
-    await window.despote.retryFailedTrack(spotifyId)
+  async function handleRetryFailedTrack(externalId: string) {
+    await window.despote.retryFailedTrack(externalId)
     refreshDownloadStatus()
     refreshFailedTracks()
   }
 
-  async function handleIgnoreFailedTrack(spotifyId: string) {
-    await window.despote.ignoreFailedTrack(spotifyId)
+  async function handleIgnoreFailedTrack(externalId: string) {
+    await window.despote.ignoreFailedTrack(externalId)
     refreshDownloadStatus()
     refreshFailedTracks()
   }
@@ -1226,7 +1226,7 @@ export default function App({ activeProfile, onSwitchProfile }: AppProps) {
 
   // Retire un titre de la continuation automatique ("Suivant depuis :
   // <contexte>") sans toucher à la playlist elle-même — comme "Retirer de la
-  // file" sur un titre à venir dans Spotify, ça ne modifie que cette lecture.
+  // file" sur un titre à venir dans externe, ça ne modifie que cette lecture.
   function removeFromContext(trackId: number) {
     setPlaybackContext((ctx) => {
       if (!ctx) return ctx
@@ -1272,10 +1272,10 @@ export default function App({ activeProfile, onSwitchProfile }: AppProps) {
     })
   }
 
-  function openAlbumBySpotifyId(spotifyAlbumId: string, fallbackName: string, meta: AlbumMeta | null) {
+  function openAlbumByExternalId(externalAlbumId: string, fallbackName: string, meta: AlbumMeta | null) {
     withViewTransition(() => {
       setViewMode('album')
-      setViewAlbumSpotifyId(spotifyAlbumId)
+      setViewAlbumExternalId(externalAlbumId)
       setViewAlbumFallbackName(fallbackName)
       setViewAlbumMeta(meta)
       setNowPlayingExpanded(false)
@@ -1284,8 +1284,8 @@ export default function App({ activeProfile, onSwitchProfile }: AppProps) {
 
   // Depuis la grille de la page Artiste : la réponse de fetchArtistAlbums a
   // déjà tout (pochette/année/type) — pas d'appel supplémentaire.
-  function handleOpenAlbumFromDiscography(album: SpotifyArtistAlbum) {
-    openAlbumBySpotifyId(album.id, album.name, {
+  function handleOpenAlbumFromDiscography(album: ExternalArtistAlbum) {
+    openAlbumByExternalId(album.id, album.name, {
       images: album.images,
       releaseDate: album.release_date,
       albumType: album.album_type,
@@ -1293,20 +1293,20 @@ export default function App({ activeProfile, onSwitchProfile }: AppProps) {
   }
 
   // Depuis un titre déjà local (TrackTable/PlaylistView) : on n'a que l'id
-  // local de l'album, à résoudre en id Spotify (cf. resolveAlbumSpotifyId,
+  // local de l'album, à résoudre en id externe (cf. resolveAlbumExternalId,
   // artistAlbum.ts) avant de pouvoir charger sa page — null si cet album n'a
-  // jamais été importé avec ses métadonnées Spotify (ex. source 100% locale,
+  // jamais été importé avec ses métadonnées externe (ex. source 100% locale,
   // module 03), auquel cas il n'y a simplement rien à afficher.
   // viewArtistId remis à null : "Retour" depuis AlbumView doit revenir à la
   // bibliothèque, pas à un ancien passage sur une page Artiste sans rapport.
   async function handleOpenAlbumFromLocal(albumId: number, albumName: string) {
     setViewArtistId(null)
-    const spotifyAlbumId = await window.despote.resolveAlbumSpotifyId(albumId)
-    if (!spotifyAlbumId) {
-      addToast(`Pas de données Spotify pour l'album "${albumName}".`)
+    const externalAlbumId = await window.despote.resolveAlbumExternalId(albumId)
+    if (!externalAlbumId) {
+      addToast(`Pas de données externe pour l'album "${albumName}".`)
       return
     }
-    openAlbumBySpotifyId(spotifyAlbumId, albumName, null)
+    openAlbumByExternalId(externalAlbumId, albumName, null)
   }
 
   const activePlaylistInfo = playlists.find((p) => p.id === viewPlaylistId) ?? null
@@ -1337,7 +1337,7 @@ export default function App({ activeProfile, onSwitchProfile }: AppProps) {
 
   // Lecture directe d'un album (module 04, discographie + page Album) : la
   // liste jouée vient de l'appelant (ArtistView/AlbumView résolvent eux-mêmes
-  // leur tracklist Spotify vers les titres locaux, cf. getTracksBySpotifyIds)
+  // leur tracklist externe vers les titres locaux, cf. getTracksByexterneIds)
   // plutôt que d'un état déjà connu d'App.tsx, contrairement à
   // handlePlayFromLibrary/handlePlayFromPlaylist ci-dessus.
   const handlePlayAlbumTracks = useCallback(
@@ -1418,14 +1418,14 @@ export default function App({ activeProfile, onSwitchProfile }: AppProps) {
   )
 
   if (wizardOpen === null) {
-    // Bref instant entre le montage et la réponse IPC settings:getSpotifyClientId
+    // Bref instant entre le montage et la réponse IPC settings:getExternalClientId
     // — rien à afficher plutôt qu'un flash de l'app normale ou du wizard.
     return null
   }
 
   const showEmptyLibraryCta = libraryLoaded && connected && libraryTracks.length === 0 && librarySearch === ''
   // Même état vide, mais pas connecté — quelle qu'en soit la raison (choix
-  // "sans Spotify" à l'onboarding, profil configuré mais pas encore connecté,
+  // "sans externe" à l'onboarding, profil configuré mais pas encore connecté,
   // déconnexion...) : toujours proposer LES DEUX chemins plutôt qu'un seul
   // CTA conditionné à onboardingSource, qui pouvait rester `null` (profil
   // antérieur à ce champ) et laisser une bibliothèque vide sans aucune action
@@ -1438,7 +1438,7 @@ export default function App({ activeProfile, onSwitchProfile }: AppProps) {
   // position:fixed/inset:0/opaque dans index.css qui couvre tout), mais
   // JAMAIS démontés l'un sans l'autre au même niveau que <audio> ci-dessous :
   // l'élément <audio> reste un frère toujours monté des deux, pas un enfant
-  // de app-shell. Avant ce fix, ouvrir "Modifier ma clé Spotify" (Réglages)
+  // de app-shell. Avant ce fix, ouvrir "Modifier ma clé externe" (Réglages)
   // remplaçait tout l'arbre par le wizard, démontant <audio> — la lecture en
   // cours s'arrêtait net sans passer par pause() (donc isPlaying restait
   // bloqué à true), et à la fermeture du wizard un <audio> tout neuf sans
@@ -1453,9 +1453,9 @@ export default function App({ activeProfile, onSwitchProfile }: AppProps) {
           onComplete={(source) => {
             setWizardOpen(false)
             setOnboardingSource(source)
-            // Seul le chemin Spotify vient de réussir un vrai authLogin() —
-            // le choix "sans Spotify" ne doit jamais se faire passer pour connecté.
-            setConnected(source === 'spotify')
+            // Seul le chemin externe vient de réussir un vrai authLogin() —
+            // le choix "sans externe" ne doit jamais se faire passer pour connecté.
+            setConnected(source === 'external')
           }}
           onCancel={wizardCancelable ? () => setWizardOpen(false) : undefined}
         />
@@ -1538,14 +1538,14 @@ export default function App({ activeProfile, onSwitchProfile }: AppProps) {
             {viewMode === 'library' && showEmptyLibraryCta && (
               <div className="card empty-library-card">
                 <h2>Bienvenue dans Déspote Hi-Fi</h2>
-                <p>Commencez par importer vos playlists et titres likés depuis Spotify.</p>
+                <p>Commencez par importer vos playlists et titres likés depuis externe.</p>
                 <button className="btn-primary" onClick={() => handleImport(true)} disabled={importing}>
                   {importing ? (
                     <>
                       <Spinner /> Import en cours (peut prendre plusieurs minutes)...
                     </>
                   ) : (
-                    'Importer depuis Spotify'
+                    'Importer depuis externe'
                   )}
                 </button>
                 {importError && <p className="error-text">Erreur : {importError}</p>}
@@ -1555,7 +1555,7 @@ export default function App({ activeProfile, onSwitchProfile }: AppProps) {
             {viewMode === 'library' && showGetStartedCta && (
               <div className="get-started">
                 <h2>Aucun titre pour l'instant</h2>
-                <p className="small-text">Connectez Spotify ou ajoutez vos propres fichiers pour commencer.</p>
+                <p className="small-text">Connectez externe ou ajoutez vos propres fichiers pour commencer.</p>
                 {/* Même grille de choix que l'écran 1 du wizard (OnboardingWizard.tsx)
                     — poids visuel égal entre les deux options, pas de bouton principal
                     + lien annexe. SourcesSection est le même composant que Réglages →
@@ -1564,7 +1564,7 @@ export default function App({ activeProfile, onSwitchProfile }: AppProps) {
                     page. */}
                 <div className="choice-grid">
                   <div className="card">
-                    <h3>Spotify</h3>
+                    <h3>externe</h3>
                     <p className="small-text">Importe automatiquement playlists et titres likés.</p>
                     <button className="btn-primary" onClick={handleLogin} disabled={loggingIn}>
                       {loggingIn ? (
@@ -1572,7 +1572,7 @@ export default function App({ activeProfile, onSwitchProfile }: AppProps) {
                           <Spinner /> Connexion en cours (voir le navigateur)...
                         </>
                       ) : (
-                        'Se connecter à Spotify'
+                        'Se connecter à externe'
                       )}
                     </button>
                     {authError && <p className="error-text">Erreur : {authError}</p>}
@@ -1727,9 +1727,9 @@ export default function App({ activeProfile, onSwitchProfile }: AppProps) {
               />
             )}
 
-            {viewMode === 'album' && viewAlbumSpotifyId !== null && (
+            {viewMode === 'album' && viewAlbumExternalId !== null && (
               <AlbumView
-                albumSpotifyId={viewAlbumSpotifyId}
+                albumExternalId={viewAlbumExternalId}
                 fallbackName={viewAlbumFallbackName}
                 meta={viewAlbumMeta}
                 onBack={() => (viewArtistId !== null ? goToView('artist') : goToView('library'))}

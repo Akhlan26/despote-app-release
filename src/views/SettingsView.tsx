@@ -45,7 +45,7 @@ interface DownloadProgressInfo {
 }
 
 interface FailedTrack {
-  spotifyId: string
+  externalId: string
   title: string
   artist: string
   error: string
@@ -78,7 +78,7 @@ interface SettingsViewProps {
   onOpenDuplicates: () => void
 
   connected: boolean
-  // A choisi "sans Spotify" à l'onboarding (cf. OnboardingWizard.tsx) — évite
+  // A choisi "sans externe" à l'onboarding (cf. OnboardingWizard.tsx) — évite
   // que "non connecté" se lise comme une erreur pour ce profil.
   usingExternalSource: boolean
   authError: string | null
@@ -142,8 +142,8 @@ interface SettingsViewProps {
   onOpenMusicFolder: () => void
   onOpenErrorLog: () => void
   onRetryFailed: () => void
-  onRetryFailedTrack: (spotifyId: string) => void
-  onIgnoreFailedTrack: (spotifyId: string) => void
+  onRetryFailedTrack: (externalId: string) => void
+  onIgnoreFailedTrack: (externalId: string) => void
 
   backupStatus: {
     lastBackupAt: string | null
@@ -315,7 +315,7 @@ export default function SettingsView(props: SettingsViewProps) {
             Connecté en tant que <strong>{activeProfileName}</strong>
           </p>
           <p className="small-text">
-            Chaque profil a sa propre bibliothèque, son propre compte Spotify et son propre code de verrouillage.
+            Chaque profil a sa propre bibliothèque, son propre compte externe et son propre code de verrouillage.
           </p>
           <button onClick={onSwitchProfile}>Changer de profil</button>
         </div>
@@ -346,10 +346,10 @@ export default function SettingsView(props: SettingsViewProps) {
           </div>
           {updateStatus && <p className="small-text">{updateStatusLabel(updateStatus)}</p>}
 
-          <p className="settings-spotify-status">Spotify : {connected ? 'connecté' : 'non connecté'}</p>
+          <p className="settings-external-status">externe : {connected ? 'connecté' : 'non connecté'}</p>
           {!connected && usingExternalSource && (
             <p className="small-text">
-              Vous utilisez une source externe (dossier, NAS, SFTP) — connecter Spotify reste
+              Vous utilisez une source externe (dossier, NAS, SFTP) — connecter externe reste
               possible à tout moment.
             </p>
           )}
@@ -358,10 +358,10 @@ export default function SettingsView(props: SettingsViewProps) {
               <button onClick={onLogout}>Se déconnecter</button>
             ) : (
               <button className="btn-primary" onClick={onLogin} disabled={loggingIn}>
-                {loggingIn ? 'Connexion en cours (voir le navigateur)...' : 'Se connecter à Spotify'}
+                {loggingIn ? 'Connexion en cours (voir le navigateur)...' : 'Se connecter à externe'}
               </button>
             )}
-            <button onClick={onOpenOnboardingWizard}>Modifier ma clé Spotify</button>
+            <button onClick={onOpenOnboardingWizard}>Modifier ma clé externe</button>
           </div>
           {authError && <p className="error-text">Erreur : {authError}</p>}
 
@@ -423,7 +423,7 @@ export default function SettingsView(props: SettingsViewProps) {
                 </button>
               </div>
               <p className="small-text">
-                Pré-charge la discographie de chaque artiste connu depuis Spotify, en une seule fois — évite qu'ouvrir
+                Pré-charge la discographie de chaque artiste connu depuis externe, en une seule fois — évite qu'ouvrir
                 une page Artiste jamais visitée déclenche un appel réseau à chaque clic (endpoint au quota serré).
               </p>
               {syncDiscographiesResult && (
@@ -432,7 +432,7 @@ export default function SettingsView(props: SettingsViewProps) {
                   {syncDiscographiesResult.reason === 'done' &&
                     `Terminé : ${syncDiscographiesResult.synced} synchronisé(s), ${syncDiscographiesResult.skipped} déjà à jour ou ignoré(s), sur ${syncDiscographiesResult.total} artiste(s).`}
                   {syncDiscographiesResult.reason === 'rate-limited' &&
-                    `Limite Spotify atteinte après ${syncDiscographiesResult.synced} artiste(s) synchronisé(s) sur ${syncDiscographiesResult.total} — réessayez dans ${formatWaitDuration(syncDiscographiesResult.retryAfterSeconds ?? 0)}. Les artistes déjà synchronisés sont conservés, relancer reprendra là où ça s'est arrêté.`}
+                    `Limite externe atteinte après ${syncDiscographiesResult.synced} artiste(s) synchronisé(s) sur ${syncDiscographiesResult.total} — réessayez dans ${formatWaitDuration(syncDiscographiesResult.retryAfterSeconds ?? 0)}. Les artistes déjà synchronisés sont conservés, relancer reprendra là où ça s'est arrêté.`}
                 </p>
               )}
               {syncDiscographiesError && <p className="error-text">Erreur : {syncDiscographiesError}</p>}
@@ -506,7 +506,7 @@ export default function SettingsView(props: SettingsViewProps) {
           {failedTracks.length > 0 && (
             <div className="failed-tracks-list">
               {failedTracks.map((f) => (
-                <div key={f.spotifyId} className="failed-track-row">
+                <div key={f.externalId} className="failed-track-row">
                   <div className="failed-track-info">
                     <span className="failed-track-title">{f.title}</span>
                     <span className="failed-track-artist">{f.artist}</span>
@@ -515,12 +515,12 @@ export default function SettingsView(props: SettingsViewProps) {
                     </span>
                   </div>
                   <div className="failed-track-actions">
-                    <button onClick={() => onRetryFailedTrack(f.spotifyId)} title="Réessayer ce titre">
+                    <button onClick={() => onRetryFailedTrack(f.externalId)} title="Réessayer ce titre">
                       <RotateCcw size={14} />
                     </button>
                     <button
-                      onClick={() => onIgnoreFailedTrack(f.spotifyId)}
-                      title="Ignorer ce titre (ne sera plus jamais retenté, même après un nouvel import Spotify)"
+                      onClick={() => onIgnoreFailedTrack(f.externalId)}
+                      title="Ignorer ce titre (ne sera plus jamais retenté, même après un nouvel import externe)"
                     >
                       <Ban size={14} />
                     </button>
@@ -546,7 +546,7 @@ export default function SettingsView(props: SettingsViewProps) {
           {finishedReason === 'empty' && <p className="small-text">File d'attente terminée.</p>}
           {finishedReason === 'rate-limited' && (
             <p className="error-text">
-              Arrêté : limite de débit Spotify atteinte{rateLimitedSeconds ? ` — réessaie dans ${formatWaitDuration(rateLimitedSeconds)}` : ''}.
+              Arrêté : limite de débit externe atteinte{rateLimitedSeconds ? ` — réessaie dans ${formatWaitDuration(rateLimitedSeconds)}` : ''}.
               Les titres restants sont toujours en attente, rien n'est perdu — relance simplement plus tard.
             </p>
           )}

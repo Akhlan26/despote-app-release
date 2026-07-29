@@ -10,7 +10,7 @@ interface LyricsPanelProps {
 
 // Paroles synchronisées en grand, avec défilement automatique vers la ligne
 // active — cliquer une ligne saute à ce moment du titre (comme les paroles
-// intégrées de Spotify).
+// intégrées du fournisseur).
 export default function LyricsPanel({ lyrics, activeLyric, onSeek }: LyricsPanelProps) {
   const lineRefs = useRef<(HTMLParagraphElement | null)[]>([])
 

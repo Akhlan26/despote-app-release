@@ -1,20 +1,20 @@
 import { useState } from 'react'
 import { Music } from 'lucide-react'
 
-interface SpotifyCoverProps {
+interface RemoteCoverProps {
   images: { url: string }[]
   size?: number
   alt?: string
 }
 
 // Pochette artiste/album (module 04) — sert via le protocole despote-media
-// (route 'spotify-cover', cf. main.ts) qui fetch+cache l'image côté main
-// process : un <img src> direct vers i.scdn.co serait bloqué par la CSP du
+// (route 'remote-cover', cf. main.ts) qui fetch+cache l'image cote main
+// process : un <img src> direct vers i.scdn.co serait bloque par la CSP du
 // renderer (img-src 'self' data: despote-media: seulement) et contredirait
-// l'invariant "tout appel réseau externe passe par le main process". Spotify
-// trie déjà ses tableaux `images` du plus grand au plus petit — le premier
-// élément est toujours la meilleure résolution disponible.
-export default function SpotifyCover({ images, size = 160, alt = '' }: SpotifyCoverProps) {
+// l'invariant "tout appel reseau externe passe par le main process". Le
+// fournisseur trie deja ses tableaux `images` du plus grand au plus petit —
+// le premier element est toujours la meilleure resolution disponible.
+export default function RemoteCover({ images, size = 160, alt = '' }: RemoteCoverProps) {
   const [failed, setFailed] = useState(false)
   const url = images[0]?.url
 
@@ -32,7 +32,7 @@ export default function SpotifyCover({ images, size = 160, alt = '' }: SpotifyCo
       loading="lazy"
       width={size}
       height={size}
-      src={`despote-media://spotify-cover/x?src=${encodeURIComponent(url)}`}
+      src={`despote-media://remote-cover/x?src=${encodeURIComponent(url)}`}
       onError={() => setFailed(true)}
       alt={alt}
     />

@@ -147,7 +147,7 @@ export function usePlayback(currentTrack: PlayableTrack | null, resumeState: Res
     setCurrentTime(value)
   }
 
-  // Cycle façon Spotify : off → all → one → off.
+  // Cycle façon standard : off → all → one → off.
   function cycleRepeat() {
     setRepeatMode((m) => (m === 'off' ? 'all' : m === 'all' ? 'one' : 'off'))
   }

@@ -3,7 +3,7 @@
 // code catégorisant la cause — au lieu de dumps de stack trace en anglais
 // technique dans le panneau "Échecs" (Réglages) et le détail par piste. Les
 // messages déjà clairs (translateSpawnError, "Playlist introuvable.",
-// SpotifyRateLimitedError...) ne matchent aucun pattern ci-dessous et
+// ExternalRateLimitedError...) ne matchent aucun pattern ci-dessous et
 // ressortent donc inchangés (code 'other') — ce module ne fait qu'intercepter
 // les cas où le message brut serait incompréhensible pour un non-développeur.
 export type DownloadErrorCode =
@@ -11,8 +11,8 @@ export type DownloadErrorCode =
   | 'youtube-blocked'
   | 'youtube-download-failed'
   | 'lyrics-failed'
-  | 'spotify-rate-limited'
-  | 'spotify-api'
+  | 'external-rate-limited'
+  | 'external-api'
   | 'network'
   | 'other'
 
@@ -46,9 +46,9 @@ const PATTERNS: [RegExp, DownloadErrorCode, string][] = [
     'Introuvable sur YouTube — aucune correspondance fiable pour ce titre (probablement absent du catalogue, ou mal identifié).',
   ],
   [
-    /erreur api spotify \(http/i,
-    'spotify-api',
-    "Erreur de l'API Spotify — réessaie plus tard.",
+    /erreur api externe \(http/i,
+    'external-api',
+    "Erreur de l'API externe — réessaie plus tard.",
   ],
   [
     /econnreset|etimedout|enetunreach|enotfound|fetch failed/i,
@@ -71,7 +71,7 @@ const PATTERNS: [RegExp, DownloadErrorCode, string][] = [
 ]
 
 export function classifyDownloadError(raw: string): ClassifiedDownloadError {
-  if (raw.includes('Limite de débit Spotify')) return { code: 'spotify-rate-limited', message: raw }
+  if (raw.includes('Limite de débit externe')) return { code: 'external-rate-limited', message: raw }
   for (const [pattern, code, message] of PATTERNS) {
     if (pattern.test(raw)) return { code, message }
   }

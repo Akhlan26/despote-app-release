@@ -5,7 +5,7 @@ import TrackCover from './TrackCover'
 
 interface QueuePanelProps {
   // Piste en cours affichée en tête, comme la vue "File d'attente" de
-  // Spotify — utile notamment dans la petite pop-up ancrée à la barre du
+  // le fournisseur — utile notamment dans la petite pop-up ancrée à la barre du
   // bas, où rien d'autre ne montre déjà ce qui joue.
   currentTrack: { title: string; artist: string } | null
   cover: string | null
@@ -14,7 +14,7 @@ interface QueuePanelProps {
   // "Suivant" ne peuvent contenir le titre réellement en cours.
   isPlaying: boolean
   // Nom de la playlist/bibliothèque dont vient la suite automatique
-  // (affiché "Suivant depuis : <contexte>", comme Spotify) — null si aucune
+  // (affiché "Suivant depuis : <contexte>", comme le fournisseur) — null si aucune
   // lecture n'a de contexte (rien n'a encore été lancé).
   contextLabel: string | null
   queue: LibraryTrack[]
@@ -39,7 +39,7 @@ interface QueuePanelProps {
   onPlayUpcoming: (trackId: number) => void
 }
 
-// Réordonnancement par glisser-déposer (comme Spotify) via l'API HTML5
+// Réordonnancement par glisser-déposer (comme le fournisseur) via l'API HTML5
 // native — aucune dépendance ajoutée. Les boutons monter/descendre restent
 // en plus dans la file manuelle : repli utilisable sans souris.
 export default function QueuePanel({

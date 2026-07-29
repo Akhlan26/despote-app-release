@@ -5,7 +5,31 @@ import type { DedupCandidate } from './library/dedup'
 import type { MergeResult } from './backup/backupFormat'
 import type { SourceSummary, SourceType, SourceConfig } from './sources/sourceStore'
 import type { ScanProgress, ScanSummary } from './sources/scanImport'
-import type { SpotifyArtistAlbum, SpotifyAlbumTrackSimplified } from './spotify/api'
+interface ExternalArtist {
+  id: string
+  name: string
+}
+
+interface ExternalArtistAlbum {
+  id: string
+  name: string
+  album_type: 'album' | 'single' | 'compilation'
+  release_date: string
+  total_tracks: number
+  images: { url: string }[]
+  artists: ExternalArtist[]
+}
+
+interface ExternalAlbumTrackSimplified {
+  id: string
+  name: string
+  track_number: number
+  disc_number: number
+  duration_ms: number
+  explicit: boolean
+  is_local: boolean
+  artists: ExternalArtist[]
+}
 
 export type { SourceSummary, SourceType, SourceConfig, ScanProgress, ScanSummary }
 
@@ -86,19 +110,19 @@ const despoteApi = {
 
   // stored : vrai seulement si CE PROFIL a sa propre valeur en base (jamais
   // via le repli .env dev) — cf. le commentaire du handler dans main.ts.
-  getSpotifyClientId: (): Promise<{ clientId: string | null; stored: boolean }> =>
-    ipcRenderer.invoke('settings:getSpotifyClientId'),
-  setSpotifyClientId: (clientId: string): Promise<void> =>
-    ipcRenderer.invoke('settings:setSpotifyClientId', clientId),
+  getExternalClientId: (): Promise<{ clientId: string | null; stored: boolean }> =>
+    ipcRenderer.invoke('settings:getExternalClientId'),
+  setExternalClientId: (clientId: string): Promise<void> =>
+    ipcRenderer.invoke('settings:setExternalClientId', clientId),
   validateClientId: (clientId: string): Promise<{ valid: boolean; message?: string }> =>
     ipcRenderer.invoke('auth:validateClientId', clientId),
   getRedirectUri: (): Promise<string> => ipcRenderer.invoke('auth:getRedirectUri'),
-  openSpotifyDashboard: (): Promise<void> => ipcRenderer.invoke('auth:openSpotifyDashboard'),
-  importFromSpotify: (): Promise<{
+  openExternalDashboard: (): Promise<void> => ipcRenderer.invoke('auth:openExternalDashboard'),
+  importFromExternal: (): Promise<{
     playlistsImported: number
     playlistsSkipped: { name: string; reason: string }[]
     totalTracksInLibrary: number
-  }> => ipcRenderer.invoke('library:importFromSpotify'),
+  }> => ipcRenderer.invoke('library:importFromExternal'),
   syncIncremental: (): Promise<{
     playlistsFastPathSkipped: number
     playlistsRefetched: number
@@ -147,10 +171,10 @@ const despoteApi = {
   openErrorLog: (): Promise<void> => ipcRenderer.invoke('app:openErrorLog'),
 
   retryFailedDownloads: (): Promise<{ retried: number }> => ipcRenderer.invoke('download:retryFailed'),
-  listFailedDownloads: (): Promise<{ spotifyId: string; title: string; artist: string; error: string }[]> =>
+  listFailedDownloads: (): Promise<{ externalId: string; title: string; artist: string; error: string }[]> =>
     ipcRenderer.invoke('download:listFailed'),
-  retryFailedTrack: (spotifyId: string): Promise<void> => ipcRenderer.invoke('download:retryFailedTrack', spotifyId),
-  ignoreFailedTrack: (spotifyId: string): Promise<void> => ipcRenderer.invoke('download:ignoreFailedTrack', spotifyId),
+  retryFailedTrack: (externalId: string): Promise<void> => ipcRenderer.invoke('download:retryFailedTrack', externalId),
+  ignoreFailedTrack: (externalId: string): Promise<void> => ipcRenderer.invoke('download:ignoreFailedTrack', externalId),
 
   listPlaylists: (): Promise<
     { id: number; name: string; trackCount: number; downloadedCount: number; coverVersion: number | null }[]
@@ -261,7 +285,7 @@ const despoteApi = {
 
   // Module 04 — Pages Artiste/Album. getArtistDiscography renvoie un résultat
   // balisé (ok: false, reason: 'not-linked') plutôt que de jeter : cas attendu
-  // (artiste jamais importé avec ses métadonnées Spotify), pas une erreur
+  // (artiste jamais importé avec ses métadonnées externes), pas une erreur
   // IPC générique — cf. le commentaire du handler dans main.ts.
   listArtists: (): Promise<{ id: number; name: string; trackCount: number; downloadedCount: number }[]> =>
     ipcRenderer.invoke('artist:list'),
@@ -269,14 +293,14 @@ const despoteApi = {
     artistId: number,
     forceRefresh?: boolean,
   ): Promise<
-    | ({ ok: true } & { albums: SpotifyArtistAlbum[]; fetchedAt: string; stale: boolean })
+    | ({ ok: true } & { albums: ExternalArtistAlbum[]; fetchedAt: string; stale: boolean })
     | { ok: false; reason: 'not-linked' }
   > => ipcRenderer.invoke('artist:getDiscography', artistId, forceRefresh),
   getAlbumTracks: (
-    albumSpotifyId: string,
+    albumExternalId: string,
     forceRefresh?: boolean,
-  ): Promise<{ tracks: SpotifyAlbumTrackSimplified[]; fetchedAt: string; stale: boolean }> =>
-    ipcRenderer.invoke('album:getTracks', albumSpotifyId, forceRefresh),
+  ): Promise<{ tracks: ExternalAlbumTrackSimplified[]; fetchedAt: string; stale: boolean }> =>
+    ipcRenderer.invoke('album:getTracks', albumExternalId, forceRefresh),
   syncAllDiscographies: (): Promise<{
     reason: 'done' | 'rate-limited' | 'already-running'
     total: number
@@ -317,7 +341,7 @@ const despoteApi = {
     return () => ipcRenderer.removeListener('artistImages:finished', listener)
   },
   // Crédits du portrait servi (auteur + licence). null quand l'image ne vient
-  // pas d'une source à attribution — portrait custom, pochette locale, Spotify.
+  // pas d'une source à attribution — portrait custom, pochette locale, externe.
   getArtistImageCredit: (
     artistId: number,
   ): Promise<{
@@ -331,13 +355,13 @@ const despoteApi = {
     ipcRenderer.invoke('artist:getProprietarySources'),
   setArtistImageProprietarySources: (enabled: boolean): Promise<void> =>
     ipcRenderer.invoke('artist:setProprietarySources', enabled),
-  enqueueGhostTrackDownload: (spotifyTrackId: string): Promise<{ enqueued: boolean }> =>
-    ipcRenderer.invoke('download:enqueueGhostTrack', spotifyTrackId),
-  resolveAlbumSpotifyId: (albumId: number): Promise<string | null> =>
-    ipcRenderer.invoke('album:resolveSpotifyId', albumId),
-  getLocalSpotifyTrackIds: (): Promise<string[]> => ipcRenderer.invoke('library:getLocalSpotifyTrackIds'),
-  getTracksBySpotifyIds: (
-    spotifyIds: string[],
+  enqueueGhostTrackDownload: (externalTrackId: string): Promise<{ enqueued: boolean }> =>
+    ipcRenderer.invoke('download:enqueueGhostTrack', externalTrackId),
+  resolveAlbumExternalId: (albumId: number): Promise<string | null> =>
+    ipcRenderer.invoke('album:resolveExternalId', albumId),
+  getLocalExternalTrackIds: (): Promise<string[]> => ipcRenderer.invoke('library:getLocalExternalTrackIds'),
+  getTracksByExternalIds: (
+    externalIds: string[],
   ): Promise<
     {
       id: number
@@ -350,9 +374,9 @@ const despoteApi = {
       filePath: string | null
       artistId: number
       albumId: number | null
-      spotifyId: string
+      externalId: string
     }[]
-  > => ipcRenderer.invoke('library:getTracksBySpotifyIds', spotifyIds),
+  > => ipcRenderer.invoke('library:getTracksByExternalIds', externalIds),
 
   // Seed E2E (tests/dedup.spec.ts) — voir la garde côté main.ts
   // (!app.isPackaged && DESPOTE_E2E_SEED=1). Pas besoin de regarder cette
@@ -362,13 +386,13 @@ const despoteApi = {
     title: string
     artist: string
     duration: number | null
-    spotifyId?: string | null
+    externalId?: string | null
     downloaded?: boolean
     queuePending?: boolean
   }): Promise<{ trackId: number; filePath: string | null }> => ipcRenderer.invoke('test:seedTrack', input),
   __e2eSeedPlaylist: (name: string, trackIds: number[]): Promise<number> =>
     ipcRenderer.invoke('test:seedPlaylist', name, trackIds),
-  __e2eSeedOauthToken: (token: string): Promise<void> => ipcRenderer.invoke('test:seedOauthToken', token),
+  __e2eSeedExternalToken: (token: string): Promise<void> => ipcRenderer.invoke('test:seedExternalToken', token),
   __e2eSeedManyTracks: (count: number): Promise<{ seeded: number }> => ipcRenderer.invoke('test:seedManyTracks', count),
 
   enqueueAndPrioritize: (trackIds: number[]): Promise<{ enqueued: number }> =>

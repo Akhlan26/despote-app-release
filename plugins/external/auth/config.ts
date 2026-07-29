@@ -1,4 +1,4 @@
-import { getDb } from '../db/connection'
+import { getDb } from '../../../electron/db/connection'
 
 // Le Client ID Spotify n'est pas un secret au sens propre pour un flow PKCE
 // public client (RFC 7636) : Spotify part du principe qu'une app desktop ne

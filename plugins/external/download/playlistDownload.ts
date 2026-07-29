@@ -2,20 +2,20 @@ import fs from 'node:fs/promises'
 import path from 'node:path'
 import { randomUUID } from 'node:crypto'
 import type Database from 'better-sqlite3-multiple-ciphers'
-import { getDb } from '../db/connection'
+import { getDb } from '../../../electron/db/connection'
 import { sanitizeFilename } from './sanitize'
 import {
-  getMusicRoot,
   downloadTrackToLibrary,
   CONCURRENT_DOWNLOADS,
   MAX_ATTEMPTS,
   type TrackToDownload,
 } from './downloadManager'
-import { SpotifyRateLimitedError } from '../spotify/api'
-import { LIKED_SONGS_ID, getPlaylistCoverVersion } from '../library/playlists'
-import { isSwitchingProfile } from '../profiles/activeProfile'
+import { getMusicRoot } from '../../../electron/download/musicRoot'
+import { ExternalRateLimitedError } from '../api'
+import { LIKED_SONGS_ID, getPlaylistCoverVersion } from '../../../electron/library/playlists'
+import { isSwitchingProfile } from '../../../electron/profiles/activeProfile'
 import { classifyDownloadError, DownloadFailureError } from './downloadErrors'
-import { logError } from '../lib/errorLog'
+import { logError } from '../../../electron/lib/errorLog'
 
 // Réexporté : les autres modules (main.ts, library/tracks.ts) continuent de
 // l'importer depuis ce fichier, comme avant — seule sa définition a bougé
@@ -298,14 +298,14 @@ async function runPlaylistDownload(
     // Propriété d'objet plutôt que `let` capturé : TS ne "sur-rétrécit" pas
     // le type d'une propriété d'objet à travers les frontières de closures
     // (cf. le même commentaire dans downloadManager.ts).
-    const state: { rateLimitedBy: SpotifyRateLimitedError | null } = { rateLimitedBy: null }
+    const state: { rateLimitedBy: ExternalRateLimitedError | null } = { rateLimitedBy: null }
 
     // Même résilience que la queue principale (downloadManager.ts) : chaque
     // titre a droit à MAX_ATTEMPTS essais. Pas de coupe-circuit sur les
     // échecs "normaux" (contenu introuvable...) — un titre en échec ne doit
     // jamais arrêter les autres, l'utilisateur voit les échecs dans le
     // panneau dédié (getPlaylistFailures) et gère ça après coup. Un
-    // SpotifyRateLimitedError est différent : systémique, donc pas retenté
+    // ExternalRateLimitedError est différent : systémique, donc pas retenté
     // ici (cf. son commentaire dans spotify/api.ts) — il remonte tel quel.
     async function attemptTrack(track: PlaylistTrack): Promise<{ ok: boolean; error?: string }> {
       for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
@@ -333,7 +333,7 @@ async function runPlaylistDownload(
 
           return { ok: true }
         } catch (err) {
-          if (err instanceof SpotifyRateLimitedError) throw err
+          if (err instanceof ExternalRateLimitedError) throw err
           // Même consommation directe de DownloadFailureError que
           // downloadManager.ts : code et message déjà classifiés à la source.
           const raw =
@@ -381,7 +381,7 @@ async function runPlaylistDownload(
         try {
           result = await attemptTrack(track)
         } catch (err) {
-          if (err instanceof SpotifyRateLimitedError) {
+          if (err instanceof ExternalRateLimitedError) {
             state.rateLimitedBy = err
             return
           }

@@ -69,7 +69,7 @@ export default function ArtistsGrid({ onSelectArtist }: ArtistsGridProps) {
     return (
       <div className="empty-state">
         <Mic2 size={40} opacity={0.25} />
-        <p className="small-text">Aucun artiste — importe ta bibliothèque depuis Spotify ou une source.</p>
+        <p className="small-text">Aucun artiste — importe ta bibliothèque depuis une source externe ou une source.</p>
       </div>
     )
   }

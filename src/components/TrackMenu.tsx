@@ -20,7 +20,7 @@ interface TrackMenuProps {
 }
 
 // Remplace l'ancien menu déroulant "+ Playlist..." toujours visible par un
-// bouton discret (⋮, comme les "..." de Spotify) qui ouvre un petit menu avec
+// bouton discret (⋮, comme les "..." de le fournisseur) qui ouvre un petit menu avec
 // toutes les actions sur un titre — moins de bruit visuel dans la liste.
 export default function TrackMenu({
   track,

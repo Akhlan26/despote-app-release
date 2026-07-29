@@ -10,7 +10,7 @@ interface PlaylistCoverProps {
 }
 
 // Pochette de playlist : une image importée par l'utilisateur si elle
-// existe, sinon une mosaïque façon Spotify (4 quadrants, chacun une pochette
+// existe, sinon une mosaïque façon standard (4 quadrants, chacun une pochette
 // d'un titre téléchargé pris au hasard dans la playlist — cf.
 // getPlaylistCoverTrackIds côté main process, qui filtre déjà aux titres
 // avec pochette extractible). Repris en boucle (modulo) si la playlist a

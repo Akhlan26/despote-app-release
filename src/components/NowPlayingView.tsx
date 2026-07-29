@@ -38,7 +38,7 @@ interface NowPlayingViewProps {
 
 // Vue centrale déclenchée en cliquant sur la jaquette dans la barre
 // compacte : grande jaquette + panneau latéral façon "En cours de lecture"
-// Spotify. Le panneau latéral privilégie les paroles (onglet par défaut) —
+// du fournisseur. Le panneau latéral privilégie les paroles (onglet par défaut) —
 // la file d'attente reste accessible via l'onglet "File", à un clic.
 export default function NowPlayingView({
   currentTrack,

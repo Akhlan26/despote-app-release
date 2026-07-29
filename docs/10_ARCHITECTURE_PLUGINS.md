@@ -231,3 +231,7 @@ Termine par le rituel des 5 failles (§8 de DESPOTE_PHASE1.md).
   l'auditabilité, pas la défense contre un acteur malveillant. À revoir si Q4 bascule
   vers "plugins tiers un jour" (isolation `utilityProcess` nécessaire).
   Pas d'implémentation Spotify — le dossier `plugins/` ne contient qu'un `.gitkeep`.
+- **29/07/2026 (MAJ)** — `PluginModule` enrichi de hooks de cycle de vie
+  (`onProfileActivate`, `onProfileDeactivate`, `onAppQuit`) + registry
+  `registerRemoteCoverProvider`/`getRemoteCoverFile` pour les protocoles custom.
+  `loadPluginModule` mis à jour avec fallback vers `dist-electron/` (build Vite).

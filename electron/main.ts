@@ -6,33 +6,6 @@ import fs from 'node:fs/promises'
 import { autoUpdater } from 'electron-updater'
 import { getDb, closeDb, DatabaseKeyOrCorruptionError } from './db/connection'
 import { MigrationFailedError } from './db/migrations'
-import { login, logout, isConnected, resetAuthCache } from './auth/spotifyAuth'
-import {
-  REDIRECT_URI,
-  getSpotifyClientId,
-  getStoredSpotifyClientId,
-  setStoredSpotifyClientId,
-  validateClientIdFormat,
-} from './auth/config'
-import { importFromSpotify, syncIncremental, reconcileLikedTracks } from './import/spotifyImport'
-import {
-  enqueuePendingTracks,
-  getQueueSummary,
-  processQueue,
-  requestStop,
-  resetStaleDownloads,
-  isDownloading,
-  getMusicRoot,
-  retryFailedTracks,
-  retryFailedTrack,
-  ignoreFailedTrack,
-  getFailedTracks,
-  getSpotifyIdsForTracks,
-  enqueueAndPrioritize,
-  resetQueueState,
-  downloadSingleTrack,
-} from './download/downloadManager'
-import { killActiveSpotdlProcesses } from './download/spotdlRunner'
 import { runBackup, getBackupStatus, setBackupDir, getBackupDir, maybeAutoBackup } from './backup/export'
 import { runRestore, type RestoreMode } from './backup/restore'
 import {
@@ -46,22 +19,11 @@ import {
 import { testSftpConnection, HostKeyMismatchError } from './sources/sftpConnector'
 import { scanSource } from './sources/scanImport'
 import {
-  listPlaylists,
-  downloadPlaylist,
-  isPlaylistDownloading,
-  requestPlaylistStop,
-  getPlaylistFailures,
-  isAnyPlaylistDownloading,
-  requestAllPlaylistStops,
-  resetPlaylistDownloadState,
-} from './download/playlistDownload'
-import {
   getTracks,
   getLyrics,
   getTrackCover,
   getTrackCoverFile,
   getPlaylistTrackList,
-  getTracksBySpotifyIds,
   deleteTrack,
   mergeTracks,
   type TrackSortBy,
@@ -70,14 +32,6 @@ import {
 import { findDuplicates, dismissPair } from './library/dedup'
 import {
   listArtists,
-  getArtistDiscography,
-  getAlbumTracks,
-  enqueueGhostTrackDownload,
-  resolveAlbumSpotifyId,
-  getSpotifyCoverFile,
-  getSpotifyImageFromMemory,
-  SPOTIFY_MEMORY_PREFIX,
-  getLocalSpotifyTrackIds,
   setArtistCustomImage,
   removeArtistCustomImage,
   refreshArtistImage,
@@ -86,9 +40,6 @@ import {
   syncAllArtistImages,
   isArtistImageSyncing,
   requestArtistImageSyncStop,
-  syncAllArtistDiscographies,
-  isDiscographySyncing,
-  ArtistNotLinkedError,
 } from './library/artistAlbum'
 import { seedTrack, seedPlaylistWithTracks, seedOauthToken, seedManyTracks } from '../tests/testSeed'
 import {
@@ -123,6 +74,8 @@ import { setActiveProfile, setSwitchingProfile, getActiveProfile, hasActiveProfi
 import { resolveWithinRoot } from './lib/pathGuard'
 import { logError, getErrorLogPath } from './lib/errorLog'
 import { EncryptionKeyUnavailableError } from './db/encryptionKey'
+import { getMusicRoot } from './download/musicRoot'
+import { initializePlugins, setCoreVersion, notifyPluginsProfileActivate, notifyPluginsProfileDeactivate, notifyPluginsAppQuit, getRemoteCoverFile } from './plugins/loader'
 
 // webSecurity reste activé (cf. createWindow) : Chromium bloque donc le
 // chargement de file:// depuis une page dont l'origine n'est pas file:// —
@@ -171,13 +124,13 @@ function mimeTypeFor(filePath: string): string {
 }
 
 try {
-  // Charge SPOTIFY_CLIENT_ID depuis .env (non versionné, cf. .env.example).
-  // Absent en premier lancement tant que l'app Spotify Developer n'est pas
+  // Charge EXTERNAL_CLIENT_ID depuis .env (non versionné, cf. .env.example).
+  // Absent en premier lancement tant que l'app du tableau de bord développeur n'est pas
   // créée : pas bloquant, isConfigured() le signale à l'usage plutôt que de
   // planter au démarrage.
   process.loadEnvFile()
 } catch {
-  // .env absent : normal avant configuration Spotify.
+  // .env absent : normal avant configuration externe.
 }
 
 // En dev, Vite sert le renderer sur ce serveur ; en prod on charge le build statique.
@@ -346,7 +299,7 @@ ipcMain.handle('profiles:removePicture', (_event, profileId: string, currentPin:
 // l'UI pour ne l'appeler qu'après un déverrouillage réussi. Comme
 // window.despote.activateProfile est appelable directement (cf. preload.ts),
 // ça revenait à n'avoir AUCUNE protection réelle sur l'action la plus
-// sensible — ouvrir la bibliothèque et la session Spotify de quelqu'un
+// sensible — ouvrir la bibliothèque et la session externe de quelqu'un
 // d'autre. Corrigé : 'activate' revérifie lui-même, avec le même
 // anti-brute-force.
 const pinAttempts = new Map<string, { failCount: number; lockedUntil: number }>()
@@ -409,7 +362,7 @@ ipcMain.handle('profiles:activate', async (_event, profileId: string, pin: strin
   await setLastActiveProfile(profile.id)
 
   try {
-    await resetStaleDownloads()
+    await notifyPluginsProfileActivate()
   } catch (err) {
     if (err instanceof EncryptionKeyUnavailableError) {
       return { ok: false as const, reason: 'encryption-key-unavailable' as const }
@@ -430,6 +383,10 @@ ipcMain.handle('profiles:activate', async (_event, profileId: string, pin: strin
   // donc un profil déjà actif).
   maybeAutoBackup().catch((err) => logError('handled', err instanceof Error ? err : new Error(String(err))))
 
+  const pluginRoot = path.join(__dirname, '..', 'plugins')
+  setCoreVersion(app.getVersion())
+  initializePlugins(getDb(), pluginRoot, getMusicRoot(), app.getVersion(), (msg: string) => console.log(msg))
+
   return { ok: true as const, id: profile.id, name: profile.name }
 })
 
@@ -441,7 +398,7 @@ ipcMain.handle('profiles:activate', async (_event, profileId: string, pin: strin
 // actuellement actif (suppression déclenchée directement via IPC sans passer
 // par "Changer de profil" d'abord — cf. tests/app.spec.ts, où ça laissait le
 // renderer croire sa base encore valide). Dans les deux cas, l'état en
-// mémoire du profil précédent (token Spotify en cache, file de
+// mémoire du profil précédent (token externe en cache, file de
 // téléchargement, process spotDL actifs) ne doit jamais "fuiter" vers la
 // suite — qu'il s'agisse du profil suivant ou de rien du tout.
 //
@@ -466,19 +423,8 @@ ipcMain.handle('profiles:activate', async (_event, profileId: string, pin: strin
 async function shutdownActiveProfileState(): Promise<void> {
   setSwitchingProfile(true)
   try {
-    requestStop()
-    requestAllPlaylistStops()
-    killActiveSpotdlProcesses()
-
-    const deadline = Date.now() + 15_000
-    while ((isDownloading() || isAnyPlaylistDownloading()) && Date.now() < deadline) {
-      await new Promise((resolve) => setTimeout(resolve, 50))
-    }
-
+    await notifyPluginsProfileDeactivate()
     closeDb()
-    resetAuthCache()
-    resetQueueState()
-    resetPlaylistDownloadState()
   } finally {
     setSwitchingProfile(false)
   }
@@ -505,89 +451,6 @@ ipcMain.handle('db:health', () => {
   return { encrypted: true, tables: tables.map((t) => t.name), trackCount }
 })
 
-// Canaux IPC de l'étape 2 : le renderer ne voit jamais de token, seulement un
-// statut booléen et des erreurs textuelles. Le flow OAuth (PKCE, serveur de
-// callback local, échange de code) tourne entièrement dans le main process.
-ipcMain.handle('auth:status', () => ({ connected: isConnected() }))
-
-ipcMain.handle('auth:login', async () => {
-  try {
-    await login()
-    return { connected: isConnected() }
-  } finally {
-    // login() ouvre le navigateur système (shell.openExternal, cf. son
-    // commentaire) : la fenêtre perd le focus OS au profit du navigateur
-    // pendant toute la connexion, succès ou échec. Sur Windows, rien ne le
-    // lui rendait ensuite — la fenêtre restait visuellement au premier plan
-    // (curseur clignotant dans un champ) sans avoir réellement le focus
-    // clavier OS (verrou anti-vol de focus de Windows), rendant la saisie
-    // silencieusement inopérante jusqu'à un changement de focus OS légitime
-    // quelconque (alt-tab, raccourci de capture d'écran...).
-    if (mainWindow) {
-      if (mainWindow.isMinimized()) mainWindow.restore()
-      mainWindow.focus()
-    }
-  }
-})
-
-ipcMain.handle('auth:logout', () => {
-  logout()
-  return { connected: isConnected() }
-})
-
-// Canaux de l'assistant "Bring Your Own Client ID" (cf. CLAUDE.md) : le
-// Client ID n'est pas un secret pour un client PKCE public (RFC 7636), donc
-// stocké en clair dans app_state — pas de safeStorage ici, contrairement au
-// refresh token (tokenStore.ts). Validation de format côté main process en
-// plus du renderer (auth:validateClientId) : le renderer ne doit jamais être
-// la seule ligne de défense, même pour une donnée non sensible comme celle-ci.
-//
-// clientId (avec repli .env, cf. getSpotifyClientId) préremplit l'écran 4 du
-// wizard — convenance dev pour ne pas retaper le Client ID à chaque profil de
-// test. stored (SANS repli, cf. getStoredSpotifyClientId) sert en plus à
-// App.tsx pour décider si CE PROFIL a déjà été configuré (ancien onboarding
-// Client-ID-only, avant l'écran de choix Spotify/externe) : se fier au seul
-// clientId avec repli faisait sauter cet écran pour CHAQUE profil neuf dès
-// qu'un SPOTIFY_CLIENT_ID traînait dans .env — le repli dev masquait alors le
-// vrai onboarding, pas juste le formulaire Client ID (cf. App.tsx pour le
-// gating exact). `|| null`/`!!` préservent des contrats simples côté renderer.
-ipcMain.handle('settings:getSpotifyClientId', () => ({
-  clientId: getSpotifyClientId() || null,
-  stored: !!getStoredSpotifyClientId(),
-}))
-
-ipcMain.handle('settings:setSpotifyClientId', (_event, clientId: string) => {
-  const result = validateClientIdFormat(String(clientId))
-  if (!result.valid) throw new Error(result.message)
-  setStoredSpotifyClientId(String(clientId))
-})
-
-ipcMain.handle('auth:validateClientId', (_event, clientId: string) => validateClientIdFormat(String(clientId)))
-
-ipcMain.handle('auth:getRedirectUri', () => REDIRECT_URI)
-
-// Ouvre toujours la même URL fixe (jamais un paramètre venu du renderer) :
-// même si le renderer était compromis, il ne pourrait pas faire ouvrir une
-// page arbitraire au navigateur système via ce canal.
-ipcMain.handle('auth:openSpotifyDashboard', async () => {
-  await shell.openExternal('https://developer.spotify.com/dashboard')
-})
-
-// Canal IPC de l'étape 3 : import des playlists + titres likés depuis
-// Spotify (métadonnées uniquement, pas de téléchargement audio — ça viendra
-// à l'étape 4). Toute la logique réseau + écriture SQLite tourne dans le
-// main process.
-ipcMain.handle('library:importFromSpotify', () => importFromSpotify())
-
-// Module 02 — sync incrémentale : fast path snapshot_id par playlist +
-// curseur added_at pour les likés (réconciliation complète automatique en
-// interne si le total ne colle plus après, cf. spotifyImport.ts). Bien plus
-// rapide qu'un réimport complet une fois la bibliothèque déjà importée une
-// première fois — reconcileLikedTracks est aussi exposée séparément pour
-// l'action manuelle "Réconciliation complète" (§3 du doc module).
-ipcMain.handle('library:syncIncremental', () => syncIncremental())
-ipcMain.handle('library:reconcileLikedTracks', () => reconcileLikedTracks())
-
 // Canal IPC de l'étape 5 : bibliothèque "Tous les titres" avec tri et
 // recherche appliqués côté SQL (pas de filtrage/tri côté renderer sur
 // potentiellement des milliers de titres).
@@ -613,7 +476,7 @@ ipcMain.handle('library:getTrackCover', (_event, trackId: number) => getTrackCov
 // ligne SQL elle-même (cf. le commentaire de deleteTrack, tracks.ts).
 ipcMain.handle('library:deleteTrack', (_event, trackId: number) => deleteTrack(trackId))
 
-// Étape 8 : playlists créées localement (mêmes tables que l'import Spotify,
+// Étape 8 : playlists créées localement (mêmes tables que l'import externe,
 // cf. playlists.ts). Chaque appel renvoie/lève une erreur explicite plutôt
 // que d'échouer silencieusement (nom vide, etc.).
 ipcMain.handle('library:createPlaylist', (_event, name: string) => ({ id: createPlaylist(name) }))
@@ -682,44 +545,6 @@ ipcMain.handle('dedup:merge', (_event, keepId: unknown, dropId: unknown, fileAct
   mergeTracks(assertId(keepId, 'keepId'), assertId(dropId, 'dropId'), fileAction === 'trash' ? 'trash' : 'keep'),
 )
 
-// Module 04 (Pages Artiste/Album). spotify_track_id/spotify_album_id ne
-// transitent jamais que comme des id opaques (jamais un chemin, une URL, ni
-// de SQL libre) — validés ici contre le format réel des id Spotify (22
-// caractères base62) avant tout usage, même principe que assertId ci-dessus.
-const SPOTIFY_ID_PATTERN = /^[A-Za-z0-9]{22}$/
-const assertSpotifyId = (v: unknown, label: string): string => {
-  if (typeof v !== 'string' || !SPOTIFY_ID_PATTERN.test(v)) throw new Error(`${label} invalide : ${String(v)}`)
-  return v
-}
-
-// Page "Artistes" (sidebar, sous Playlists) : liste locale, aucune garde
-// spotifyId nécessaire (contrairement aux canaux ci-dessous, purement lecture
-// SQL sans paramètre venant du renderer).
-ipcMain.handle('artist:list', () => listArtists())
-
-// ArtistNotLinkedError est un cas attendu (artiste jamais importé avec ses
-// métadonnées Spotify), pas une exception — renvoyé en résultat balisé plutôt
-// que jeté à travers l'IPC, même convention que profiles:activate (reason).
-ipcMain.handle('artist:getDiscography', async (_event, artistId: unknown, forceRefresh?: unknown) => {
-  try {
-    const result = await getArtistDiscography(assertId(artistId, 'artistId'), forceRefresh === true)
-    return { ok: true as const, ...result }
-  } catch (err) {
-    if (err instanceof ArtistNotLinkedError) return { ok: false as const, reason: 'not-linked' as const }
-    throw err
-  }
-})
-
-// Synchronisation groupée des discographies (cf. artistAlbum.ts) : garde
-// anti-double-lancement ici, au niveau IPC — même convention que
-// download:start/isDownloading, pas à l'intérieur de la fonction elle-même.
-ipcMain.handle('artist:syncAllDiscographies', () => {
-  if (isDiscographySyncing()) {
-    return Promise.resolve({ reason: 'already-running' as const, total: 0, synced: 0, skipped: 0 })
-  }
-  return syncAllArtistDiscographies()
-})
-
 // Portrait custom : l'utilisateur choisit un fichier image local.
 ipcMain.handle('artist:setCustomImage', async (_event, artistId: unknown) => {
   const id = Number(artistId)
@@ -774,6 +599,8 @@ ipcMain.handle('artist:getImageCredit', async (_event, artistId: unknown) => {
   return getArtistImageCredit(id)
 })
 
+ipcMain.handle('artist:list', () => listArtists())
+
 // Réglage des sources propriétaires (Deezer/iTunes). La valeur écrite est
 // contrainte à 'on'/'off' ici plutôt que de laisser passer ce que le renderer
 // envoie : app_state est une whitelist de clés, pas de valeurs.
@@ -783,35 +610,9 @@ ipcMain.handle('artist:setProprietarySources', (_event, enabled: unknown) => {
   setAppState('artistImageProprietarySources', enabled === true ? 'on' : 'off')
 })
 
-ipcMain.handle('album:getTracks', (_event, albumSpotifyId: unknown, forceRefresh?: unknown) =>
-  getAlbumTracks(assertSpotifyId(albumSpotifyId, 'albumSpotifyId'), forceRefresh === true),
-)
-
-ipcMain.handle('download:enqueueGhostTrack', (_event, spotifyTrackId: unknown) =>
-  enqueueGhostTrackDownload(assertSpotifyId(spotifyTrackId, 'spotifyTrackId')),
-)
-
-// Résolution locale → Spotify pour ouvrir directement la page d'un album déjà
-// présent en bibliothèque (clic depuis TrackTable/PlaylistView) : null si cet
-// album n'a jamais été importé avec ses métadonnées Spotify (source 100%
-// locale, ex. module 03) — l'appelant affiche alors un message plutôt que de
-// naviguer vers une page qui ne pourrait rien charger.
-ipcMain.handle('album:resolveSpotifyId', (_event, albumId: unknown) => resolveAlbumSpotifyId(assertId(albumId, 'albumId')))
-
-ipcMain.handle('library:getLocalSpotifyTrackIds', () => getLocalSpotifyTrackIds())
-
-// Lecture directe d'un album (module 04, page Artiste/Album) : résout la
-// tracklist Spotify vers les titres locaux correspondants. Chaque id validé
-// individuellement (même garde que album:getTracks) — le renderer peut
-// passer jusqu'à une tracklist album entière, jamais de SQL libre.
-ipcMain.handle('library:getTracksBySpotifyIds', (_event, spotifyIds: unknown) => {
-  if (!Array.isArray(spotifyIds)) throw new Error('spotifyIds invalide')
-  return getTracksBySpotifyIds(spotifyIds.map((id) => assertSpotifyId(id, 'spotifyId')))
-})
-
 // Canaux de seed E2E (Playwright, tests/dedup.spec.ts) : créent des titres/
 // playlists synthétiques pour tester dédoublonnage/fusion sans vrai import
-// Spotify (OAuth indisponible en test). Double garde : app.isPackaged est
+// externe (OAuth indisponible en test). Double garde : app.isPackaged est
 // TOUJOURS true dans un build livré à un ami (electron-builder), donc cette
 // branche n'existe pas dans un exécutable réel ; DESPOTE_E2E_SEED doit en
 // plus être positionné explicitement, donc un `npm run dev` normal n'expose
@@ -852,130 +653,6 @@ ipcMain.handle('app:getState', (_event, key: unknown) => getAppState(assertAppSt
 ipcMain.handle('app:setState', (_event, key: unknown, value: string) =>
   setAppState(assertAppStateKey(key), value),
 )
-
-// Canaux IPC de l'étape 4 : téléchargement audio (wrapper spotDL) + tags +
-// paroles. Le téléchargement d'une bibliothèque complète peut prendre des
-// heures — 'download:start' ne bloque donc pas en attendant la fin, il lance
-// le traitement et pousse la progression via un événement, plutôt qu'une
-// seule grosse promesse IPC qui bloquerait le renderer.
-ipcMain.handle('download:enqueueAll', () => ({ enqueued: enqueuePendingTracks() }))
-
-ipcMain.handle('download:status', () => ({ ...getQueueSummary(), isDownloading: isDownloading() }))
-
-ipcMain.handle('download:stop', () => {
-  requestStop()
-})
-
-function startQueueProcessing(): void {
-  processQueue((progress) => {
-    mainWindow?.webContents.send('download:progress', progress)
-  }).then(
-    (result) => {
-      mainWindow?.webContents.send('download:finished', result)
-    },
-    // Filet de sécurité : processQueue() ne devrait plus jamais rejeter (cf.
-    // son commentaire), mais sans ce .catch, une régression future referait
-    // exactement le bug déjà rencontré — un rejet non géré ici, invisible
-    // dans l'UI, qui donne l'impression que le téléchargement "ne démarre
-    // juste pas".
-    (err) => {
-      mainWindow?.webContents.send('download:finished', {
-        reason: 'error',
-        message: err instanceof Error ? err.message : String(err),
-      })
-    },
-  )
-}
-
-ipcMain.handle('download:start', () => {
-  if (isDownloading()) return { started: false }
-  startQueueProcessing()
-  return { started: true }
-})
-
-// Réessaie les titres définitivement échoués : ils repartent en pending avec
-// des tentatives fraîches (cf. retryFailedTracks). Le petit panneau d'échecs
-// (getFailedTracks) donne juste titre/artiste/raison, sans détail technique.
-ipcMain.handle('download:retryFailed', () => ({ retried: retryFailedTracks() }))
-
-ipcMain.handle('download:listFailed', () => getFailedTracks())
-
-// Actions par ligne du panneau d'échecs (bouton dédié par titre, en plus du
-// "Réessayer les échecs (N)" groupé ci-dessus) : ids Spotify uniquement, déjà
-// renvoyés par download:listFailed — jamais un id interne à revalider ici.
-ipcMain.handle('download:retryFailedTrack', (_event, spotifyId: string) => {
-  if (typeof spotifyId !== 'string' || !spotifyId) return
-  retryFailedTrack(spotifyId)
-})
-
-ipcMain.handle('download:ignoreFailedTrack', (_event, spotifyId: string) => {
-  if (typeof spotifyId !== 'string' || !spotifyId) return
-  ignoreFailedTrack(spotifyId)
-})
-
-// Étape 10 : quand le contexte de lecture (bibliothèque/playlist en cours de
-// lecture) contient des titres pas encore téléchargés, on les télécharge en
-// fond en priorité sur le reste de la queue — sans bloquer la lecture des
-// titres déjà disponibles. Prend des ids de titres internes (pas des ids
-// Spotify) : le renderer n'a jamais besoin de connaître les ids Spotify.
-ipcMain.handle('download:enqueueAndPrioritize', (_event, trackIds: number[]) => {
-  const validIds = trackIds.filter((id) => Number.isInteger(id) && id > 0)
-  if (validIds.length === 0 && trackIds.length > 0) {
-    logError('handled', new Error(`download:enqueueAndPrioritize: trackIds invalides rejetés : ${JSON.stringify(trackIds)}`))
-  }
-  const spotifyIds = getSpotifyIdsForTracks(validIds)
-  const enqueued = enqueueAndPrioritize(spotifyIds)
-  if (enqueued > 0 && !isDownloading()) startQueueProcessing()
-  return { enqueued }
-})
-
-// Menu déroulant TrackMenu ("Télécharger ce titre") : téléchargement immédiat
-// d'un seul titre, volontairement séparé de download:enqueueAndPrioritize
-// ci-dessus (cf. le commentaire de downloadSingleTrack) pour ne jamais
-// relancer toute la queue partagée par effet de bord.
-ipcMain.handle('download:track', (_event, trackId: number) =>
-  downloadSingleTrack(trackId, (progress) => {
-    mainWindow?.webContents.send('download:progress', progress)
-  }),
-)
-
-// Canaux playlist : téléchargement indépendant de la queue principale, dans
-// Musique/Despote Hi-Fi/Playlists/<nom>/. Un titre déjà en bibliothèque est
-// simplement copié, jamais retéléchargé (cf. playlistDownload.ts).
-ipcMain.handle('library:listPlaylists', () => listPlaylists())
-
-ipcMain.handle('download:playlist', (_event, playlistId: number) => {
-  if (isPlaylistDownloading(playlistId)) return { started: false }
-
-  downloadPlaylist(playlistId, (progress) => {
-    mainWindow?.webContents.send('playlist:progress', { playlistId, ...progress })
-  }).then(
-    (result) => {
-      mainWindow?.webContents.send('playlist:finished', { playlistId, ...result })
-    },
-    // Même filet de sécurité que startQueueProcessing (cf. son commentaire) :
-    // downloadPlaylist() ne devrait plus jamais rejeter, mais un rejet non
-    // géré ici serait tout aussi invisible côté UI.
-    (err) => {
-      mainWindow?.webContents.send('playlist:finished', {
-        playlistId,
-        copied: 0,
-        failed: 0,
-        newlyDownloaded: 0,
-        stopReason: 'error',
-        message: err instanceof Error ? err.message : String(err),
-      })
-    },
-  )
-
-  return { started: true }
-})
-
-ipcMain.handle('download:pausePlaylist', (_event, playlistId: number) => {
-  requestPlaylistStop(playlistId)
-})
-
-ipcMain.handle('download:listPlaylistFailed', (_event, playlistId: number) => getPlaylistFailures(playlistId))
 
 // Module 06 — sauvegarde/restauration (06_MODULE_SAUVEGARDE.md). Export JSON
 // sans aucun secret (jamais oauth_tokens, cf. backup/export.ts) ; le
@@ -1201,7 +878,7 @@ app.whenReady().then(async () => {
 
   // Content-Security-Policy stricte appliquée à toutes les réponses.
   // 'self' uniquement : aucun script/style/media externe ne doit charger
-  // depuis le renderer. Les appels réseau (Spotify, spotDL...) passent tous
+  // depuis le renderer. Les appels réseau (externe, spotDL...) passent tous
   // par le main process, jamais par une requête initiée dans la page.
   //
   // En dev, Vite/React Fast Refresh injecte un script "preamble" inline dans
@@ -1270,27 +947,23 @@ app.whenReady().then(async () => {
         })
       }
 
-      // Route pochette Spotify (artiste/album, module 04) :
-      // despote-media://spotify-cover/x?src=<url encodée>. L'URL réelle vient
-      // du renderer (image renvoyée par l'API Spotify, publique, pas un
-      // secret) mais getSpotifyCoverFile revalide qu'elle correspond
-      // exactement à la forme d'une URL de pochette Spotify avant tout fetch
-      // — cf. son commentaire dans library/artistAlbum.ts pour le
-      // raisonnement complet (CSP + invariant "jamais d'appel réseau externe
-      // depuis le renderer").
-      if (url.host === 'spotify-cover') {
-        const src = url.searchParams.get('src')
-        if (!src) return new Response('Introuvable', { status: 404 })
-        const cover = await getSpotifyCoverFile(src)
-        if (!cover) return new Response('Introuvable', { status: 404 })
-        const stream = fsSync.createReadStream(cover.path)
+      // Route pochette distante : despote-media://remote-cover/<url-encodee>.
+      // Cache et sert une pochette distante via son URL source (cf. discography.ts).
+      if (url.host === 'remote-cover') {
+        const srcUrl = decodeURIComponent(url.pathname.replace(/^\//, ''))
+        if (!srcUrl) return new Response('Introuvable', { status: 404 })
+        const pending = getRemoteCoverFile(srcUrl)
+        if (!pending) return new Response('Introuvable', { status: 404 })
+        const file = await pending
+        if (!file) return new Response('Introuvable', { status: 404 })
+        const stream = fsSync.createReadStream(file.path)
         return new Response(Readable.toWeb(stream) as unknown as ReadableStream, {
           status: 200,
-          headers: { 'Content-Type': cover.contentType },
+          headers: { 'Content-Type': file.contentType },
         })
       }
 
-      // Route portrait d'artiste (complément non-Spotify, TheAudioDB) :
+      // Route portrait d'artiste (complément externe, TheAudioDB) :
       // despote-media://artist-image/<artistId>. Résolution + cache disque
       // gérés par getArtistImageFile (cf. artistAlbum.ts) — même schéma que
       // la route 'cover' ci-dessus.
@@ -1305,18 +978,6 @@ app.whenReady().then(async () => {
         // passage groupé syncAllArtistImages (Réglages).
         const image = await getArtistImageFileFast(artistId)
         if (!image) return new Response('Introuvable', { status: 404 })
-        // Portrait Spotify en cache mémoire (pas de fichier disque).
-        if (image.path.startsWith(SPOTIFY_MEMORY_PREFIX)) {
-          const memId = Number(image.path.slice(SPOTIFY_MEMORY_PREFIX.length))
-          const mem = getSpotifyImageFromMemory(memId)
-          if (mem) {
-            return new Response(new Uint8Array(mem.buffer), {
-              status: 200,
-              headers: { 'Content-Type': mem.contentType },
-            })
-          }
-          return new Response('Introuvable', { status: 404 })
-        }
         const stream = fsSync.createReadStream(image.path)
         return new Response(Readable.toWeb(stream) as unknown as ReadableStream, {
           status: 200,
@@ -1412,7 +1073,7 @@ app.on('window-all-closed', () => {
 // ça, un enfant Windows non détaché peut survivre à la fermeture de l'app
 // (cf. commentaire de killActiveSpotdlProcesses dans spotdlRunner.ts).
 app.on('before-quit', () => {
-  killActiveSpotdlProcesses()
+  notifyPluginsAppQuit()
 })
 
 // Défense en profondeur : bloque toute tentative d'ouvrir une nouvelle
