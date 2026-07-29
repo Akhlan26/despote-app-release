@@ -29,9 +29,10 @@ const POWERSHELL_ARGS = [
   '-Command',
 ]
 
-function psScript(ourPid: number): string {
+function psScript(ourPid: number, execPath: string): string {
   return `
 $pidDespote = ${ourPid}
+$cheminDespoteLit = '${execPath.replace(/'/g, "''")}'
 $code = @'
 using System;
 using System.Collections.Generic;
@@ -114,15 +115,10 @@ public interface IAudioMeterInformation {
 public static class AudioHelper {
     public static List<string> Diagnostics = new List<string>();
 
-    public static bool HasOtherActiveSession(int ourPid) {
+    public static bool HasOtherActiveSession(int ourPid, string notreChemin) {
         Diagnostics.Clear();
         try {
-            string cheminDespote = null;
-            try {
-                var p = System.Diagnostics.Process.GetProcessById(ourPid);
-                cheminDespote = p.MainModule.FileName;
-            } catch { }
-            Diagnostics.Add("DIAG_SELF cheminDespote=" + (cheminDespote ?? "null"));
+            Diagnostics.Add("DIAG_SELF cheminDespote=" + (notreChemin ?? "null"));
 
             IMMDeviceEnumerator enumerator = (IMMDeviceEnumerator)new _MMDeviceEnumerator();
             IMMDevice device;
@@ -168,7 +164,7 @@ public static class AudioHelper {
                     try {
                         var proc = System.Diagnostics.Process.GetProcessById((int)pid);
                         cheminSession = proc.MainModule.FileName;
-                        bool estNous = string.Equals(cheminSession, cheminDespote, StringComparison.OrdinalIgnoreCase)
+                        bool estNous = string.Equals(cheminSession, notreChemin, StringComparison.OrdinalIgnoreCase)
                                        || pid == (uint)ourPid;
                         jugee = estNous ? "NOUS" : "AUTRE";
                     } catch { jugee = (pid == (uint)ourPid) ? "NOUS" : "ERR_RESOLVE"; }
@@ -213,7 +209,7 @@ Write-Output "started"
 $dernier = ""
 while ($true) {
     try {
-        $autre = [AudioHelper]::HasOtherActiveSession($pidDespote)
+        $autre = [AudioHelper]::HasOtherActiveSession($pidDespote, $cheminDespoteLit)
         foreach ($ligne in [AudioHelper]::Diagnostics) { Write-Output $ligne }
         $etat = if ($autre) { "other_playing" } else { "silent" }
         if ($etat -ne $dernier) {
@@ -282,7 +278,7 @@ export function createAudioFocusMonitor(): AudioFocusMonitor {
     try {
       child = spawn(
         'powershell.exe',
-        [...POWERSHELL_ARGS, psScript(ourPid)],
+        [...POWERSHELL_ARGS, psScript(ourPid, process.execPath)],
         {
           stdio: ['ignore', 'pipe', 'pipe'],
           windowsHide: true,
