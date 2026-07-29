@@ -118,7 +118,14 @@ public static class AudioHelper {
     public static bool HasOtherActiveSession(int ourPid, string notreChemin) {
         Diagnostics.Clear();
         try {
-            Diagnostics.Add("DIAG_SELF cheminDespote=" + (notreChemin ?? "null"));
+            var nosPids = new System.Collections.Generic.HashSet<uint>();
+            try {
+                foreach (var p in System.Diagnostics.Process.GetProcessesByName("electron")) {
+                    try { nosPids.Add((uint)p.Id); } catch { }
+                }
+                nosPids.Add((uint)ourPid);
+            } catch { nosPids.Add((uint)ourPid); }
+            Diagnostics.Add("DIAG_SELF cheminDespote=" + (notreChemin ?? "null") + " nbNosPids=" + nosPids.Count);
 
             IMMDeviceEnumerator enumerator = (IMMDeviceEnumerator)new _MMDeviceEnumerator();
             IMMDevice device;
@@ -164,10 +171,10 @@ public static class AudioHelper {
                     try {
                         var proc = System.Diagnostics.Process.GetProcessById((int)pid);
                         cheminSession = proc.MainModule.FileName;
-                        bool estNous = string.Equals(cheminSession, notreChemin, StringComparison.OrdinalIgnoreCase)
-                                       || pid == (uint)ourPid;
+                        bool estNous = nosPids.Contains(pid)
+                                       || string.Equals(cheminSession, notreChemin, StringComparison.OrdinalIgnoreCase);
                         jugee = estNous ? "NOUS" : "AUTRE";
-                    } catch { jugee = (pid == (uint)ourPid) ? "NOUS" : "ERR_RESOLVE"; }
+                    } catch { jugee = nosPids.Contains(pid) ? "NOUS" : "ERR_RESOLVE"; }
                 }
 
                 string peakStr = "-";
