@@ -3,7 +3,7 @@ import { getSpotifyClientId, REDIRECT_URI, SPOTIFY_SCOPES } from './config'
 import { generateCodeVerifier, generateCodeChallenge, generateState } from './pkce'
 import { waitForOAuthCallback } from './callbackServer'
 import { saveRefreshToken, getRefreshToken, clearRefreshToken } from './tokenStore'
-import { ExternalRateLimitedError, RATE_LIMIT_AUTO_RETRY_CEILING_SECONDS } from '../rateLimitError'
+import { SpotifyRateLimitedError, RATE_LIMIT_AUTO_RETRY_CEILING_SECONDS } from '../rateLimitError'
 
 const TOKEN_ENDPOINT = 'https://accounts.spotify.com/api/token'
 const AUTHORIZE_ENDPOINT = 'https://accounts.spotify.com/authorize'
@@ -162,7 +162,7 @@ async function postToken(body: URLSearchParams): Promise<TokenResponse> {
     if (response.status === 429) {
       const retryAfterSeconds = Number(response.headers.get('Retry-After') ?? '1')
       if (retryAfterSeconds > RATE_LIMIT_AUTO_RETRY_CEILING_SECONDS) {
-        throw new ExternalRateLimitedError(retryAfterSeconds)
+        throw new SpotifyRateLimitedError(retryAfterSeconds)
       }
       await new Promise((resolve) => setTimeout(resolve, (retryAfterSeconds + 1) * 1000))
       continue

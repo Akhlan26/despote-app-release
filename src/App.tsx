@@ -15,7 +15,7 @@ import SourcesSection from './components/SourcesSection'
 import PlaylistView from './views/PlaylistView'
 import ArtistView from './views/ArtistView'
 import AlbumView, { type AlbumMeta } from './views/AlbumView'
-import type { ExternalArtistAlbum } from '../plugins/external/api'
+import type { SpotifyArtistAlbum } from '../plugins/spotify/api'
 import { usePlayback, type ResumeState } from './hooks/usePlayback'
 import { useMediaSession } from './hooks/useMediaSession'
 import { useTheme } from './hooks/useTheme'
@@ -1284,7 +1284,7 @@ export default function App({ activeProfile, onSwitchProfile }: AppProps) {
 
   // Depuis la grille de la page Artiste : la réponse de fetchArtistAlbums a
   // déjà tout (pochette/année/type) — pas d'appel supplémentaire.
-  function handleOpenAlbumFromDiscography(album: ExternalArtistAlbum) {
+  function handleOpenAlbumFromDiscography(album: SpotifyArtistAlbum) {
     openAlbumByExternalId(album.id, album.name, {
       images: album.images,
       releaseDate: album.release_date,

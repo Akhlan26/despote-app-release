@@ -18,7 +18,7 @@ import { SCHEMA_VERSION, type BackupData } from './backupFormat'
 // correspond à rien sur la machine cible casse 100% des téléchargements) et
 // `spotdl_ffmpeg_ready` (flag "ffmpeg déjà vérifié ICI") ne doivent jamais
 // traverser une restauration sur un autre poste.
-const APP_STATE_EXPORT_KEYS = ['external_client_id', 'theme', 'playback'] as const
+const APP_STATE_EXPORT_KEYS = ['spotify_client_id', 'theme', 'playback'] as const
 
 // Ne touche JAMAIS oauth_tokens (refresh token externe) ni download_queue
 // (état de file éphémère, pas de la bibliothèque) — cf. invariant CLAUDE.md

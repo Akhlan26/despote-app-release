@@ -1,30 +1,30 @@
 import { getValidAccessToken } from './auth/spotifyAuth'
-import { ExternalRateLimitedError, RATE_LIMIT_AUTO_RETRY_CEILING_SECONDS } from './rateLimitError'
+import { SpotifyRateLimitedError, RATE_LIMIT_AUTO_RETRY_CEILING_SECONDS } from './rateLimitError'
 
 const API_BASE = 'https://api.spotify.com/v1'
 
-export interface ExternalArtist {
+export interface SpotifyArtist {
   id: string
   name: string
 }
 
-export interface ExternalAlbum {
+export interface SpotifyAlbum {
   id: string
   name: string
   release_date: string
   total_tracks: number
-  artists: ExternalArtist[]
+  artists: SpotifyArtist[]
   images: { url: string }[]
 }
 
-// Superset de FullExternalTrack (cf. plus bas) : les endpoints d'import
+// Superset de FullSpotifyTrack (cf. plus bas) : les endpoints d'import
 // (/me/tracks, /playlists/{id}/items) renvoient déjà l'objet track complet
 // sur le réseau — le typer en entier ici (au lieu d'un sous-ensemble réduit
 // à ce que l'import utilisait jusque-là) permet de conserver tout ce dont
 // spotDL a besoin (ISRC, numéros de piste/disque, jaquette...) sans jamais
 // avoir à retaper l'API au moment du téléchargement. Voir spotifyImport.ts
 // (upsertTrack) et spotdlRunner.ts (fetchFullTrackCached).
-export interface ExternalTrack {
+export interface SpotifyTrack {
   id: string
   name: string
   duration_ms: number
@@ -33,8 +33,8 @@ export interface ExternalTrack {
   explicit: boolean
   external_urls: { spotify: string }
   external_ids: { isrc?: string }
-  artists: ExternalArtist[]
-  album: ExternalAlbum
+  artists: SpotifyArtist[]
+  album: SpotifyAlbum
   is_local: boolean
 }
 
@@ -42,7 +42,7 @@ export interface ExternalTrack {
 // de la playlist (ajout/retrait/réorganisation, et parfois un simple
 // renommage — cf. module 02 §3). Le fast path de la sync incrémentale
 // compare cette valeur au lieu du contenu : identique → zéro appel /items.
-export interface ExternalPlaylist {
+export interface SpotifyPlaylist {
   id: string
   name: string
   snapshot_id: string
@@ -50,7 +50,7 @@ export interface ExternalPlaylist {
 
 export interface ImportedEntry {
   addedAt: string
-  track: ExternalTrack
+  track: SpotifyTrack
 }
 
 interface PaginatedResponse<T> {
@@ -87,7 +87,7 @@ interface PaginatedResponse<T> {
 // Réexportée : downloadManager.ts/playlistDownload.ts importent déjà cette
 // erreur depuis ce module, pas la peine de leur faire pointer vers
 // rateLimitError.ts directement.
-export { ExternalRateLimitedError }
+export { SpotifyRateLimitedError }
 
 export async function spotifyFetch<T>(url: string): Promise<T> {
   for (;;) {
@@ -97,7 +97,7 @@ export async function spotifyFetch<T>(url: string): Promise<T> {
     if (res.status === 429) {
       const retryAfterSeconds = Number(res.headers.get('Retry-After') ?? '1')
       if (retryAfterSeconds > RATE_LIMIT_AUTO_RETRY_CEILING_SECONDS) {
-        throw new ExternalRateLimitedError(retryAfterSeconds)
+        throw new SpotifyRateLimitedError(retryAfterSeconds)
       }
       await new Promise((resolve) => setTimeout(resolve, (retryAfterSeconds + 1) * 1000))
       continue
@@ -129,14 +129,14 @@ async function paginateAll<T>(firstUrl: string): Promise<T[]> {
   return results
 }
 
-export async function fetchAllPlaylists(): Promise<ExternalPlaylist[]> {
-  return paginateAll<ExternalPlaylist>(`${API_BASE}/me/playlists?limit=50`)
+export async function fetchAllPlaylists(): Promise<SpotifyPlaylist[]> {
+  return paginateAll<SpotifyPlaylist>(`${API_BASE}/me/playlists?limit=50`)
 }
 
 interface PlaylistItemEntry {
   added_at: string
   is_local: boolean
-  item: (ExternalTrack & { type: 'track' }) | { type: 'episode' } | null
+  item: (SpotifyTrack & { type: 'track' }) | { type: 'episode' } | null
 }
 
 export async function fetchPlaylistItems(playlistId: string): Promise<ImportedEntry[]> {
@@ -146,7 +146,7 @@ export async function fetchPlaylistItems(playlistId: string): Promise<ImportedEn
 
   return raw
     .filter(
-      (entry): entry is PlaylistItemEntry & { item: ExternalTrack & { type: 'track' } } =>
+      (entry): entry is PlaylistItemEntry & { item: SpotifyTrack & { type: 'track' } } =>
         !entry.is_local && entry.item?.type === 'track',
     )
     .map((entry) => ({ addedAt: entry.added_at, track: entry.item }))
@@ -154,14 +154,14 @@ export async function fetchPlaylistItems(playlistId: string): Promise<ImportedEn
 
 interface SavedTrackEntry {
   added_at: string
-  track: ExternalTrack | null
+  track: SpotifyTrack | null
 }
 
 export async function fetchLikedTracks(): Promise<ImportedEntry[]> {
   const raw = await paginateAll<SavedTrackEntry>(`${API_BASE}/me/tracks?limit=50`)
 
   return raw
-    .filter((entry): entry is SavedTrackEntry & { track: ExternalTrack } => Boolean(entry.track) && !entry.track!.is_local)
+    .filter((entry): entry is SavedTrackEntry & { track: SpotifyTrack } => Boolean(entry.track) && !entry.track!.is_local)
     .map((entry) => ({ addedAt: entry.added_at, track: entry.track }))
 }
 
@@ -197,11 +197,11 @@ export async function fetchLikedTracksIncremental(sinceAddedAt: string | null): 
   return results
 }
 
-// Alias : ExternalTrack contient déjà tous les champs nécessaires à spotDL
+// Alias : SpotifyTrack contient déjà tous les champs nécessaires à spotDL
 // (cf. son commentaire plus haut). Gardé comme nom distinct côté appelants
 // (spotdlRunner.ts) car sémantiquement différent (métadonnées complètes mises
 // en cache, pas une entrée de playlist), mais structurellement identique.
-export type FullExternalTrack = ExternalTrack
+export type FullSpotifyTrack = SpotifyTrack
 
 // Objet track complet (utilisé pour construire un fichier .spotdl et éviter
 // que spotDL n'ait besoin de son propre appel à l'API Spotify — voir
@@ -217,21 +217,21 @@ export type FullExternalTrack = ExternalTrack
 // CLAUDE.md ("Points bloquants connus") pour le raisonnement complet et
 // pourquoi le rattrapage en masse se fait autrement (réimport, pas un appel
 // batch).
-export async function fetchFullTrack(spotifyId: string): Promise<FullExternalTrack> {
-  return spotifyFetch<FullExternalTrack>(`${API_BASE}/tracks/${spotifyId}`)
+export async function fetchFullTrack(spotifyId: string): Promise<FullSpotifyTrack> {
+  return spotifyFetch<FullSpotifyTrack>(`${API_BASE}/tracks/${spotifyId}`)
 }
 
 // Module 04 (Pages Artiste/Album). Endpoints vérifiés à la main le 27/07/2026
 // avant codage (règle §1bis, cf. Journal de 04_MODULE_PAGES_ARTISTE_ALBUM.md) :
 // réponses paginées normales, aucune dépréciation.
-export interface ExternalArtistAlbum {
+export interface SpotifyArtistAlbum {
   id: string
   name: string
   album_type: 'album' | 'single' | 'compilation'
   release_date: string
   total_tracks: number
   images: { url: string }[]
-  artists: ExternalArtist[]
+  artists: SpotifyArtist[]
 }
 
 // limit=10, PAS 20 : le correctif précédent (20) partait d'une fausse cause
@@ -247,20 +247,20 @@ export interface ExternalArtistAlbum {
 // et que /v1/albums/{id}/tracks (fetchAlbumTracks, ci-dessous) accepte lui
 // aussi 50 sans problème, vérifié dans la même session. Voir Journal de
 // 04_MODULE_PAGES_ARTISTE_ALBUM.md pour le détail de l'investigation.
-export async function fetchArtistAlbums(artistSpotifyId: string): Promise<ExternalArtistAlbum[]> {
-  return paginateAll<ExternalArtistAlbum>(
+export async function fetchArtistAlbums(artistSpotifyId: string): Promise<SpotifyArtistAlbum[]> {
+  return paginateAll<SpotifyArtistAlbum>(
     `${API_BASE}/artists/${artistSpotifyId}/albums?include_groups=album,single,compilation&limit=10`,
   )
 }
 
-// Objet track SIMPLIFIÉ (pas ExternalTrack) : cet endpoint ne renvoie ni
+// Objet track SIMPLIFIÉ (pas SpotifyTrack) : cet endpoint ne renvoie ni
 // `album` (déjà connu par l'appelant, on est sur SA page) ni `external_ids`
 // (ISRC) — vérifié en pratique le 27/07/2026, pas une supposition. Suffisant
 // pour l'affichage tracklist (présent vs fantôme) ; un fantôme mis en
 // téléchargement repasse par fetchFullTrack (métadonnées complètes requises
 // par spotDL, cf. son commentaire plus haut) avant d'entrer dans la
 // bibliothèque — voir library/artistAlbum.ts::enqueueGhostTrackDownload.
-export interface ExternalAlbumTrackSimplified {
+export interface SpotifyAlbumTrackSimplified {
   id: string
   name: string
   track_number: number
@@ -268,13 +268,13 @@ export interface ExternalAlbumTrackSimplified {
   duration_ms: number
   explicit: boolean
   is_local: boolean
-  artists: ExternalArtist[]
+  artists: SpotifyArtist[]
 }
 
 // limit=50 : testé en pratique le 27/07/2026 (même session que le correctif
 // de fetchArtistAlbums ci-dessus) avec `?limit=` explicite à 10/20/49/50 —
 // contrairement à /artists/{id}/albums, CET endpoint accepte 50 sans
 // problème (200 à chaque valeur), pas de plafond caché ici.
-export async function fetchAlbumTracks(albumSpotifyId: string): Promise<ExternalAlbumTrackSimplified[]> {
-  return paginateAll<ExternalAlbumTrackSimplified>(`${API_BASE}/albums/${albumSpotifyId}/tracks?limit=50`)
+export async function fetchAlbumTracks(albumSpotifyId: string): Promise<SpotifyAlbumTrackSimplified[]> {
+  return paginateAll<SpotifyAlbumTrackSimplified>(`${API_BASE}/albums/${albumSpotifyId}/tracks?limit=50`)
 }

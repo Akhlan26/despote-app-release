@@ -2,7 +2,7 @@ import { spawn, type ChildProcess } from 'node:child_process'
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import { app } from 'electron'
-import { fetchFullTrack, type FullExternalTrack } from '../api'
+import { fetchFullTrack, type FullSpotifyTrack } from '../api'
 import { getDb } from '../../../electron/db/connection'
 import {
   classifyDownloadError,
@@ -126,7 +126,7 @@ interface SpotdlSongFile {
   publisher: string
   url: string
   // Chaîne vide plutôt que null quand Spotify ne fournit pas d'ISRC pour ce
-  // titre (arrive réellement, cf. FullExternalTrack.external_ids.isrc
+  // titre (arrive réellement, cf. FullSpotifyTrack.external_ids.isrc
   // optionnel) : vérifié en pratique que spotDL 4.5.0 plante avec
   // "MetadataError: Failed to embed metadata to the song" en assignant un
   // tag ID3 depuis une valeur Python None sur un fichier mp3 (mutagen
@@ -143,14 +143,14 @@ interface SpotdlSongFile {
 // commentaire de la colonne dans db/schema.ts). C'est ce cache qui évite de
 // retaper l'API Spotify pour toute la bibliothèque à chaque relance de la
 // queue, et donc l'essentiel du risque de rate-limit rencontré en pratique.
-async function fetchFullTrackCached(spotifyId: string): Promise<FullExternalTrack> {
+async function fetchFullTrackCached(spotifyId: string): Promise<FullSpotifyTrack> {
   const db = getDb()
   const row = db
     .prepare('SELECT spotify_metadata_json AS json FROM tracks WHERE spotify_id = ?')
     .get(spotifyId) as { json: string | null } | undefined
 
   if (row?.json) {
-    return JSON.parse(row.json) as FullExternalTrack
+    return JSON.parse(row.json) as FullSpotifyTrack
   }
 
   const track = await fetchFullTrack(spotifyId)

@@ -5,9 +5,9 @@
 // de "blocage prolongé, on arrête tout proprement" (cf. leur usage respectif).
 export const RATE_LIMIT_AUTO_RETRY_CEILING_SECONDS = 30
 
-export class ExternalRateLimitedError extends Error {
+export class SpotifyRateLimitedError extends Error {
   constructor(public readonly retryAfterSeconds: number) {
     super(`Limite de débit Spotify atteinte (réessaie dans ${Math.ceil(retryAfterSeconds / 60)} min).`)
-    this.name = 'ExternalRateLimitedError'
+    this.name = 'SpotifyRateLimitedError'
   }
 }

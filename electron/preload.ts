@@ -5,22 +5,22 @@ import type { DedupCandidate } from './library/dedup'
 import type { MergeResult } from './backup/backupFormat'
 import type { SourceSummary, SourceType, SourceConfig } from './sources/sourceStore'
 import type { ScanProgress, ScanSummary } from './sources/scanImport'
-interface ExternalArtist {
+interface SpotifyArtist {
   id: string
   name: string
 }
 
-interface ExternalArtistAlbum {
+interface SpotifyArtistAlbum {
   id: string
   name: string
   album_type: 'album' | 'single' | 'compilation'
   release_date: string
   total_tracks: number
   images: { url: string }[]
-  artists: ExternalArtist[]
+  artists: SpotifyArtist[]
 }
 
-interface ExternalAlbumTrackSimplified {
+interface SpotifyAlbumTrackSimplified {
   id: string
   name: string
   track_number: number
@@ -28,7 +28,7 @@ interface ExternalAlbumTrackSimplified {
   duration_ms: number
   explicit: boolean
   is_local: boolean
-  artists: ExternalArtist[]
+  artists: SpotifyArtist[]
 }
 
 export type { SourceSummary, SourceType, SourceConfig, ScanProgress, ScanSummary }
@@ -293,13 +293,13 @@ const despoteApi = {
     artistId: number,
     forceRefresh?: boolean,
   ): Promise<
-    | ({ ok: true } & { albums: ExternalArtistAlbum[]; fetchedAt: string; stale: boolean })
+    | ({ ok: true } & { albums: SpotifyArtistAlbum[]; fetchedAt: string; stale: boolean })
     | { ok: false; reason: 'not-linked' }
   > => ipcRenderer.invoke('artist:getDiscography', artistId, forceRefresh),
   getAlbumTracks: (
     albumExternalId: string,
     forceRefresh?: boolean,
-  ): Promise<{ tracks: ExternalAlbumTrackSimplified[]; fetchedAt: string; stale: boolean }> =>
+  ): Promise<{ tracks: SpotifyAlbumTrackSimplified[]; fetchedAt: string; stale: boolean }> =>
     ipcRenderer.invoke('album:getTracks', albumExternalId, forceRefresh),
   syncAllDiscographies: (): Promise<{
     reason: 'done' | 'rate-limited' | 'already-running'

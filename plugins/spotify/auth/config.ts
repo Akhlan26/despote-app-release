@@ -16,7 +16,7 @@ import { getDb } from '../../../electron/db/connection'
 // colle son propre Client ID via le wizard (OnboardingWizard.tsx), au lieu
 // de dépendre d'un fichier .env qu'un utilisateur non technique ne peut pas
 // éditer.
-const CLIENT_ID_STATE_KEY = 'external_client_id'
+const CLIENT_ID_STATE_KEY = 'spotify_client_id'
 
 export function getStoredSpotifyClientId(): string | null {
   const row = getDb().prepare('SELECT value FROM app_state WHERE key = ?').get(CLIENT_ID_STATE_KEY) as

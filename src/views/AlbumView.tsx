@@ -4,7 +4,7 @@ import { Spinner } from '../components/Indicators'
 import RemoteCover from '../components/RemoteCover'
 import TrackMenu from '../components/TrackMenu'
 import { formatDuration, formatIpcError } from '../lib/format'
-import type { ExternalAlbumTrackSimplified } from '../../plugins/external/api'
+import type { SpotifyAlbumTrackSimplified } from '../../plugins/spotify/api'
 import type { LibraryTrack, PlaylistOption } from '../lib/types'
 
 export interface AlbumMeta {
@@ -44,7 +44,7 @@ const ALBUM_TYPE_LABEL: Record<string, string> = {
 type LoadState =
   | { status: 'loading' }
   | { status: 'error'; message: string }
-  | { status: 'ready'; tracks: ExternalAlbumTrackSimplified[]; fetchedAt: string; stale: boolean }
+  | { status: 'ready'; tracks: SpotifyAlbumTrackSimplified[]; fetchedAt: string; stale: boolean }
 
 // Page Album (module 04) : tracklist complete via l'API externe, presents vs
 // fantômes déterminés localement (getTracksByExternalIds, zéro appel réseau

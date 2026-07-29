@@ -7,7 +7,7 @@ import { getMusicRoot, getStagingRoot } from '../../../electron/download/musicRo
 import { runSpotdl, runSpotdlBatch, AUDIO_FORMAT, type SpotdlResult } from './spotdlRunner'
 import { sanitizeFilename } from './sanitize'
 import { moveFile } from './atomicMove'
-import { ExternalRateLimitedError } from '../api'
+import { SpotifyRateLimitedError } from '../api'
 import { isSwitchingProfile } from '../../../electron/profiles/activeProfile'
 import { classifyDownloadError, dropLyricsNoise, DownloadFailureError } from './downloadErrors'
 import { logError } from '../../../electron/lib/errorLog'
@@ -608,13 +608,13 @@ function markBatchTrackFailed(
 }
 
 interface BatchOutcome {
-  rateLimited?: ExternalRateLimitedError
+  rateLimited?: SpotifyRateLimitedError
 }
 
 // Traite un lot déjà réclamé (claimNextBatch) : un seul process spotDL pour
 // tout le lot (cf. runSpotdlBatch, spotdlRunner.ts) au lieu d'un process par
 // titre — voir QUEUE_BATCH_SIZE ci-dessus pour le raisonnement complet du
-// gain. Un ExternalRateLimitedError (levée en construisant la liste des
+// gain. Un SpotifyRateLimitedError (levée en construisant la liste des
 // titres du lot, cf. fetchFullTrackCached dans spotdlRunner.ts, ou par
 // runSpotdlBatch lui-même) n'est pas un échec du lot — systémique, donc tout
 // le lot repart 'pending' sans consommer de tentative, même traitement que
@@ -660,7 +660,7 @@ async function downloadBatch(
   } catch (err) {
     await fs.rm(stagingDir, { recursive: true, force: true }).catch(() => {})
 
-    if (err instanceof ExternalRateLimitedError) {
+    if (err instanceof SpotifyRateLimitedError) {
       const ids = batch.map((t) => t.queueId)
       db.prepare(
         `UPDATE plugin_spotify_download_queue SET status = 'pending' WHERE id IN (${ids.map(() => '?').join(',')})`,
@@ -749,7 +749,7 @@ export async function processQueue(
   stopRequested = false
 
   const db = getDb()
-  let rateLimitedBy: ExternalRateLimitedError | null = null
+  let rateLimitedBy: SpotifyRateLimitedError | null = null
 
   // processQueue() ne doit JAMAIS rejeter sa promesse : c'est ce qui garantit
   // que 'download:finished' est toujours émis côté main.ts, donc que l'UI

@@ -4,14 +4,14 @@ import { formatIpcError } from '../lib/format'
 import { Spinner } from '../components/Indicators'
 import RemoteCover from '../components/RemoteCover'
 import ArtistImage from '../components/ArtistImage'
-import type { ExternalArtistAlbum } from '../../plugins/external/api'
+import type { SpotifyArtistAlbum } from '../../plugins/spotify/api'
 import type { LibraryTrack } from '../lib/types'
 
 interface ArtistViewProps {
   artistId: number
   artistName: string
   onBack: () => void
-  onOpenAlbum: (album: ExternalArtistAlbum) => void
+  onOpenAlbum: (album: SpotifyArtistAlbum) => void
   onPlayAlbum: (tracks: LibraryTrack[], trackId: number, albumName: string) => void
   // Rituel des 5 failles (28/07/2026) : un échec réseau/rate-limit pendant
   // Télécharger/Lire l'album (getAlbumTracks) était avalé silencieusement
@@ -20,7 +20,7 @@ interface ArtistViewProps {
   onError: (message: string) => void
 }
 
-const ALBUM_TYPE_LABEL: Record<ExternalArtistAlbum['album_type'], string> = {
+const ALBUM_TYPE_LABEL: Record<SpotifyArtistAlbum['album_type'], string> = {
   album: 'Album',
   single: 'Single',
   compilation: 'Compilation',
@@ -30,7 +30,7 @@ type LoadState =
   | { status: 'loading' }
   | { status: 'not-linked' }
   | { status: 'error'; message: string }
-  | { status: 'ready'; albums: ExternalArtistAlbum[]; fetchedAt: string; stale: boolean }
+  | { status: 'ready'; albums: SpotifyArtistAlbum[]; fetchedAt: string; stale: boolean }
 
 type RefreshImageState = 'idle' | 'loading' | 'success' | 'notFound'
 
@@ -128,7 +128,7 @@ export default function ArtistView({ artistId, artistName, onBack, onOpenAlbum, 
   // complète), les autres restent accessibles via le toggle.
   const groups = useMemo(() => {
     if (state.status !== 'ready') return []
-    const byKey = new Map<string, ExternalArtistAlbum[]>()
+    const byKey = new Map<string, SpotifyArtistAlbum[]>()
     for (const album of state.albums) {
       const key = `${album.name.trim().toLowerCase()}::${album.release_date.slice(0, 4)}`
       const list = byKey.get(key) ?? []
@@ -199,7 +199,7 @@ export default function ArtistView({ artistId, artistName, onBack, onOpenAlbum, 
   // pipeline que le téléchargement titre par titre de la page Album
   // (enqueueGhostTrackDownload par titre manquant + un seul startDownloads),
   // pas de nouvelle route main process dédiée.
-  async function handleDownloadAlbum(album: ExternalArtistAlbum) {
+  async function handleDownloadAlbum(album: SpotifyArtistAlbum) {
     setDownloadingAlbums((prev) => new Set(prev).add(album.id))
     try {
       const { tracks } = await window.despote.getAlbumTracks(album.id)
@@ -224,7 +224,7 @@ export default function ArtistView({ artistId, artistName, onBack, onOpenAlbum, 
   // Lecture directe (une fois téléchargé) : résout la tracklist vers les
   // titres locaux réellement téléchargés, dans l'ordre des pistes — rien à
   // jouer tant qu'aucun titre de l'album n'a de fichier audio.
-  async function handlePlayAlbum(album: ExternalArtistAlbum) {
+  async function handlePlayAlbum(album: SpotifyArtistAlbum) {
     setLoadingPlayAlbum(album.id)
     try {
       const { tracks } = await window.despote.getAlbumTracks(album.id)

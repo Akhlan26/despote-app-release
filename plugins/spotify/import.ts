@@ -6,11 +6,16 @@ import {
   fetchLikedTracks,
   fetchLikedTracksIncremental,
   fetchLikedTracksTotal,
-  ExternalRateLimitedError,
-  type ExternalTrack,
-  type ExternalPlaylist,
+  SpotifyRateLimitedError,
+  type SpotifyTrack,
+  type SpotifyPlaylist,
   type ImportedEntry,
 } from './api'
+import { upsertArtist } from '../../electron/db/artists'
+import { upsertAlbum } from '../../electron/db/albums'
+
+export { upsertArtist } from '../../electron/db/artists'
+export { upsertAlbum } from '../../electron/db/albums'
 
 export interface ImportSummary {
   playlistsImported: number
@@ -22,65 +27,12 @@ function msToSeconds(ms: number): number {
   return Math.round(ms / 1000)
 }
 
-// Exportées pour reuse par sources/scanImport.ts (module 03) : même logique
-// d'upsert artiste/album qu'un import Spotify, la provenance de la piste ne
-// change rien à comment ranger son artiste/album.
-//
-// spotifyArtistId (module 04) : `artists.name` n'est plus UNIQUE depuis la
-// migration v5 (deux artistes homonymes réels ne doivent plus fusionner,
-// cf. 04_MODULE_PAGES_ARTISTE_ALBUM.md §2) — un simple `ON CONFLICT(name)`
-// n'est donc plus valide (aucune contrainte à cibler, SQLite refuse
-// l'instruction). Priorité à l'id Spotify (vraie identité) quand il est
-// connu : deux artistes de même nom mais d'id Spotify différents restent
-// deux lignes distinctes. Sans id Spotify (import 100% local, module 03),
-// dedup par nom comme avant — c'est la seule identité disponible dans ce cas,
-// même limite qu'avant ce module.
-export function upsertArtist(db: Database.Database, name: string, spotifyArtistId: string | null = null): number {
-  if (spotifyArtistId) {
-    const byId = db.prepare('SELECT id FROM artists WHERE spotify_artist_id = ?').get(spotifyArtistId) as
-      | { id: number }
-      | undefined
-    if (byId) return byId.id
-
-    // Reprend une ligne existante du même nom SANS id Spotify (déjà créée
-    // par un import antérieur à ce module, ou par une source locale) plutôt
-    // que de dupliquer la même personne réelle en deux lignes.
-    const byName = db.prepare('SELECT id FROM artists WHERE name = ? AND spotify_artist_id IS NULL').get(name) as
-      | { id: number }
-      | undefined
-    if (byName) {
-      db.prepare('UPDATE artists SET spotify_artist_id = ? WHERE id = ?').run(spotifyArtistId, byName.id)
-      return byName.id
-    }
-
-    return Number(
-      db.prepare('INSERT INTO artists (name, spotify_artist_id) VALUES (?, ?)').run(name, spotifyArtistId)
-        .lastInsertRowid,
-    )
-  }
-
-  const existing = db.prepare('SELECT id FROM artists WHERE name = ?').get(name) as { id: number } | undefined
-  if (existing) return existing.id
-  return Number(db.prepare('INSERT INTO artists (name) VALUES (?)').run(name).lastInsertRowid)
-}
-
-export function upsertAlbum(db: Database.Database, artistId: number, title: string): number {
-  db.prepare(
-    'INSERT INTO albums (artist_id, title) VALUES (?, ?) ON CONFLICT(artist_id, title) DO NOTHING',
-  ).run(artistId, title)
-  return (
-    db.prepare('SELECT id FROM albums WHERE artist_id = ? AND title = ?').get(artistId, title) as {
-      id: number
-    }
-  ).id
-}
-
 // Titre importé : file_path reste NULL jusqu'au téléchargement effectif par
 // spotDL (étape 4). L'objet track renvoyé par les endpoints d'import est déjà
 // complet (ISRC, jaquette, numéros de piste/disque...) — on le stocke tel
 // quel dans spotify_metadata_json pour que le téléchargement n'ait plus
 // jamais besoin de retaper l'API Spotify pour ce titre (cf. le commentaire de
-// ExternalTrack dans spotify/api.ts et fetchFullTrackCached dans
+// SpotifyTrack dans spotify/api.ts et fetchFullTrackCached dans
 // spotdlRunner.ts, qui lit cette colonne en priorité).
 //
 // ON CONFLICT met à jour spotify_metadata_json UNIQUEMENT s'il était NULL
@@ -106,7 +58,7 @@ function isMergedAway(db: Database.Database, spotifyId: string): boolean {
 // pour créer la ligne tracks d'un titre fantôme mis en téléchargement — même
 // garde merged-away, même remplissage de spotify_metadata_json, pas de code
 // dupliqué.
-export function upsertTrack(db: Database.Database, track: ExternalTrack, addedAt: string): number | null {
+export function upsertTrack(db: Database.Database, track: SpotifyTrack, addedAt: string): number | null {
   if (isMergedAway(db, track.id)) return null
 
   const artistName = track.artists[0]?.name ?? 'Artiste inconnu'
@@ -142,7 +94,7 @@ export function upsertTrack(db: Database.Database, track: ExternalTrack, addedAt
 // syncIncremental() suivant un import complet verrait snapshot_id NULL pour
 // tout le monde et referait un refetch complet une fois pour rien avant que
 // le fast path ne devienne utile.
-function upsertPlaylist(db: Database.Database, playlist: ExternalPlaylist): number {
+function upsertPlaylist(db: Database.Database, playlist: SpotifyPlaylist): number {
   db.prepare(
     `INSERT INTO playlists (name, spotify_id, snapshot_id, last_synced_at) VALUES (@name, @spotifyId, @snapshotId, @syncedAt)
      ON CONFLICT(spotify_id) DO UPDATE
@@ -167,7 +119,7 @@ export async function importFromSpotify(): Promise<ImportSummary> {
   // les grosses playlists / bibliothèques de titres likés, cf. test CLAUDE.md
   // sur les playlists 500+ titres).
   const playlists = await fetchAllPlaylists()
-  const playlistsWithEntries: { playlist: ExternalPlaylist; entries: ImportedEntry[] }[] = []
+  const playlistsWithEntries: { playlist: SpotifyPlaylist; entries: ImportedEntry[] }[] = []
   const playlistsSkipped: { name: string; reason: string }[] = []
 
   // Certaines playlists (éditoriales/algorithmiques ou de marque, suivies
@@ -329,7 +281,7 @@ export async function syncIncremental(): Promise<SyncSummary> {
       // (403) au lieu du vrai "attends et réessaie" — cf. le traitement
       // dédié déjà en place dans download/downloadManager.ts. On arrête la
       // sync entière et on laisse l'erreur remonter telle quelle.
-      if (err instanceof ExternalRateLimitedError) throw err
+      if (err instanceof SpotifyRateLimitedError) throw err
       // Sinon : playlist suivie mais non possédée (403, cf. api.ts) — même
       // traitement que l'import complet, on saute et on continue.
       playlistsSkipped.push({ name: playlist.name, reason: err instanceof Error ? err.message : String(err) })

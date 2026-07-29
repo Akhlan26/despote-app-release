@@ -6,9 +6,9 @@ import {
   fetchArtistAlbums,
   fetchAlbumTracks,
   fetchFullTrack,
-  ExternalRateLimitedError,
-  type ExternalArtistAlbum,
-  type ExternalAlbumTrackSimplified,
+  SpotifyRateLimitedError,
+  type SpotifyArtistAlbum,
+  type SpotifyAlbumTrackSimplified,
 } from '../api'
 import { upsertTrack } from '../import'
 import { getActiveProfile } from '../../../electron/profiles/activeProfile'
@@ -163,7 +163,7 @@ export function getLocalSpotifyTrackIds(): string[] {
 }
 
 export interface DiscographyResult {
-  albums: ExternalArtistAlbum[]
+  albums: SpotifyArtistAlbum[]
   fetchedAt: string
   stale: boolean
 }
@@ -177,7 +177,7 @@ export async function getArtistDiscography(artistId: number, forceRefresh = fals
   if (!spotifyArtistId) throw new ArtistNotLinkedError()
 
   const cacheKey = `spotify:artist-albums:${spotifyArtistId}`
-  const cached = readCache<ExternalArtistAlbum[]>(db, cacheKey)
+  const cached = readCache<SpotifyArtistAlbum[]>(db, cacheKey)
   if (cached?.isFresh && !forceRefresh) {
     return { albums: cached.payload, fetchedAt: cached.fetchedAt, stale: false }
   }
@@ -234,7 +234,7 @@ export async function syncAllArtistDiscographies(): Promise<DiscographySyncResul
         continue
       }
       const cacheKey = `spotify:artist-albums:${artist.spotifyArtistId}`
-      if (readCache<ExternalArtistAlbum[]>(db, cacheKey)?.isFresh) {
+      if (readCache<SpotifyArtistAlbum[]>(db, cacheKey)?.isFresh) {
         skipped++
         continue
       }
@@ -244,7 +244,7 @@ export async function syncAllArtistDiscographies(): Promise<DiscographySyncResul
         writeCache(db, cacheKey, albums)
         synced++
       } catch (err) {
-        if (err instanceof ExternalRateLimitedError) {
+        if (err instanceof SpotifyRateLimitedError) {
           return { reason: 'rate-limited', total: artists.length, synced, skipped, retryAfterSeconds: err.retryAfterSeconds }
         }
         // Échec ponctuel (réseau, id désormais invalide côté Spotify...) : ne
@@ -264,7 +264,7 @@ export async function syncAllArtistDiscographies(): Promise<DiscographySyncResul
 }
 
 export interface AlbumTracksResult {
-  tracks: ExternalAlbumTrackSimplified[]
+  tracks: SpotifyAlbumTrackSimplified[]
   fetchedAt: string
   stale: boolean
 }
@@ -272,7 +272,7 @@ export interface AlbumTracksResult {
 export async function getAlbumTracks(albumSpotifyId: string, forceRefresh = false): Promise<AlbumTracksResult> {
   const db = getDb()
   const cacheKey = `spotify:album-tracks:${albumSpotifyId}`
-  const cached = readCache<ExternalAlbumTrackSimplified[]>(db, cacheKey)
+  const cached = readCache<SpotifyAlbumTrackSimplified[]>(db, cacheKey)
   if (cached?.isFresh && !forceRefresh) {
     return { tracks: cached.payload, fetchedAt: cached.fetchedAt, stale: false }
   }

@@ -54,7 +54,7 @@ export default defineConfig({
       main: {
         entry: {
           main: 'electron/main.ts',
-          'plugins/spotify/index': 'plugins/external/index.ts',
+          'plugins/spotify/index': 'plugins/spotify/index.ts',
         },
         vite: {
           build: {

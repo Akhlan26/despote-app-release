@@ -231,13 +231,13 @@ ipcMain.handle('profiles:list', () => listProfiles())
 
 ipcMain.handle('profiles:getLastActive', () => getLastActiveProfileId())
 
-// Client ID externe (ex-Spotify, désormais générique) — doit être accessible
-// AVANT activation d'un profil (l'OnboardingWizard l'appelle à l'écran
-// d'accueil). Lit/écrit la clé 'external_client_id' dans app_state. Sans
-// profil actif, renvoie clientId:null/stored:false (aucune DB à interroger).
+// Client ID Spotify — doit être accessible AVANT activation d'un profil
+// (l'OnboardingWizard l'appelle à l'écran d'accueil). Lit/écrit la clé
+// 'spotify_client_id' dans app_state. Sans profil actif, renvoie
+// clientId:null/stored:false (aucune DB à interroger).
 ipcMain.handle('settings:getExternalClientId', () => {
   try {
-    const stored = getAppState('external_client_id' as AppStateKey)
+    const stored = getAppState('spotify_client_id' as AppStateKey)
     if (stored && stored.length > 0) return { clientId: stored, stored: true }
   } catch {
     // Pas de profil actif — pas d'erreur, juste pas de Client ID.
@@ -247,7 +247,7 @@ ipcMain.handle('settings:getExternalClientId', () => {
 
 ipcMain.handle('settings:setExternalClientId', (_event, clientId: unknown) => {
   if (typeof clientId !== 'string') throw new Error('clientId invalide')
-  setAppState('external_client_id' as AppStateKey, clientId.trim())
+  setAppState('spotify_client_id' as AppStateKey, clientId.trim())
 })
 
 // URI de redirection OAuth — constante, pas de dépendance DB. Enregistrée ici

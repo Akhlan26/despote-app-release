@@ -96,10 +96,10 @@ export function getTracks(options: GetTracksOptions = {}): LibraryTrack[] {
 // Résout des external_id (tracklist d'un album via l'API) vers les titres
 // LOCAUX correspondants (module 04, page Album/Artiste — lecture directe
 // d'un album). external_id renvoyé en plus des champs LibraryTrack : c'est la
-// seule clé commune entre la tracklist externe (ExternalAlbumTrackSimplified,
+// seule clé commune entre la tracklist externe (SpotifyAlbumTrackSimplified,
 // ordonnée par track_number) et ces lignes, indispensable pour reconstituer
 // l'ordre de lecture côté appelant.
-export function getTracksByExternalIds(externalIds: string[]): (LibraryTrack & { externalId: string })[] {
+export function getTracksByExternalIds(externalIds: string[]): (LibraryTrack & { spotifyId: string })[] {
   if (externalIds.length === 0) return []
   const db = getDb()
   const placeholders = externalIds.map(() => '?').join(',')
@@ -108,11 +108,11 @@ export function getTracksByExternalIds(externalIds: string[]): (LibraryTrack & {
       `SELECT
          t.id AS id, t.title AS title, a.name AS artist, al.title AS album,
          t.duration_seconds AS duration, t.added_at AS addedAt, t.file_path AS filePath,
-         t.artist_id AS artistId, t.album_id AS albumId, t.external_id AS externalId
+         t.artist_id AS artistId, t.album_id AS albumId, t.spotify_id AS spotifyId
        FROM tracks t
        JOIN artists a ON a.id = t.artist_id
        LEFT JOIN albums al ON al.id = t.album_id
-       WHERE t.external_id IN (${placeholders})`,
+       WHERE t.spotify_id IN (${placeholders})`,
     )
     .all(...externalIds) as {
     id: number
@@ -124,7 +124,7 @@ export function getTracksByExternalIds(externalIds: string[]): (LibraryTrack & {
     filePath: string | null
     artistId: number
     albumId: number | null
-    externalId: string
+    spotifyId: string
   }[]
 
   return rows.map((r) => ({ ...r, downloaded: r.filePath !== null }))
@@ -268,15 +268,15 @@ export { COVER_EXT_CONTENT_TYPE }
 export async function deleteTrack(trackId: number): Promise<void> {
   const db = getDb()
   const row = db
-    .prepare('SELECT file_path AS filePath, lyrics_path AS lyricsPath, external_id AS externalId FROM tracks WHERE id = ?')
-    .get(trackId) as { filePath: string | null; lyricsPath: string | null; externalId: string | null } | undefined
+    .prepare('SELECT file_path AS filePath, lyrics_path AS lyricsPath, spotify_id AS spotifyId FROM tracks WHERE id = ?')
+    .get(trackId) as { filePath: string | null; lyricsPath: string | null; spotifyId: string | null } | undefined
   if (!row) return
 
-  // Pas de FK entre plugin_external_download_queue et tracks (external_track_id est un TEXT
+  // Pas de FK entre plugin_spotify_download_queue et tracks (spotify_track_id est un TEXT
   // libre, cf. schema.ts) : un job encore en attente pour ce titre ne serait
   // jamais nettoyé tout seul sans cette suppression explicite.
-  if (row.externalId) {
-    db.prepare('DELETE FROM plugin_external_download_queue WHERE external_track_id = ?').run(row.externalId)
+  if (row.spotifyId) {
+    db.prepare('DELETE FROM plugin_spotify_download_queue WHERE spotify_track_id = ?').run(row.spotifyId)
   }
 
   db.prepare('DELETE FROM tracks WHERE id = ?').run(trackId)
@@ -316,8 +316,8 @@ export async function mergeTracks(keepId: number, dropId: number, fileAction: 't
   // Lu AVANT la transaction : après le DELETE, la ligne (et donc file_path)
   // n'existe plus pour décider quoi mettre à la corbeille.
   const drop = db
-    .prepare('SELECT file_path AS filePath, external_id AS externalId FROM tracks WHERE id = ?')
-    .get(dropId) as { filePath: string | null; externalId: string | null } | undefined
+    .prepare('SELECT file_path AS filePath, spotify_id AS spotifyId FROM tracks WHERE id = ?')
+    .get(dropId) as { filePath: string | null; spotifyId: string | null } | undefined
   if (!drop) return // déjà fusionné/supprimé — rien à faire (idempotent)
   if (!db.prepare('SELECT 1 FROM tracks WHERE id = ?').get(keepId)) {
     throw new Error('Le titre à conserver est introuvable.')
@@ -365,19 +365,19 @@ export async function mergeTracks(keepId: number, dropId: number, fileAction: 't
     db.prepare(
       `UPDATE tracks SET
          lyrics_path = COALESCE(lyrics_path, (SELECT lyrics_path FROM tracks WHERE id = @drop)),
-         external_metadata_json = COALESCE(external_metadata_json, (SELECT external_metadata_json FROM tracks WHERE id = @drop))
+          spotify_metadata_json = COALESCE(spotify_metadata_json, (SELECT spotify_metadata_json FROM tracks WHERE id = @drop))
        WHERE id = @keep`,
     ).run({ keep: keepId, drop: dropId })
 
-    // Même nettoyage plugin_external_download_queue que deleteTrack (pas de FK sur
-    // external_track_id) avant de retirer la ligne : un job de téléchargement
+    // Même nettoyage plugin_spotify_download_queue que deleteTrack (pas de FK sur
+    // spotify_track_id) avant de retirer la ligne : un job de téléchargement
     // encore en attente pour le titre absorbé n'a plus lieu d'être.
-    if (drop.externalId) {
-      db.prepare('DELETE FROM plugin_external_download_queue WHERE external_track_id = ?').run(drop.externalId)
+    if (drop.spotifyId) {
+      db.prepare('DELETE FROM plugin_spotify_download_queue WHERE spotify_track_id = ?').run(drop.spotifyId)
       // Pierre tombale : sans ça, relancer "Importer playlists + titres likés"
-      // recréerait ce doublon (upsertTrack insère par external_id). L'import
-      // saute désormais cet external_id (cf. isMergedAway, import.ts).
-      db.prepare('INSERT OR IGNORE INTO merged_external_ids (external_id) VALUES (?)').run(drop.externalId)
+      // recréerait ce doublon (upsertTrack insère par spotify_id). L'import
+      // saute désormais cet spotify_id (cf. isMergedAway, import.ts).
+      db.prepare('INSERT OR IGNORE INTO merged_external_ids (external_id) VALUES (?)').run(drop.spotifyId)
     }
     db.prepare('DELETE FROM tracks WHERE id = ?').run(dropId)
   })()
