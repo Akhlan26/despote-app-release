@@ -1,6 +1,7 @@
 import { ipcMain, shell } from 'electron'
 import type { PluginModule, PluginMigration } from '../../electron/plugins/types'
 import type Database from 'better-sqlite3-multiple-ciphers'
+import { getDb } from '../../electron/db/connection'
 import { login, logout, isConnected, resetAuthCache } from './auth/spotifyAuth'
 import {
   REDIRECT_URI,
@@ -161,6 +162,21 @@ export function activate(): void {
     'download:pausePlaylist',
     'download:listPlaylistFailed',
   ].forEach((ch) => ipcMain.removeHandler(ch))
+
+  // Les migrations de plugin dépendent de plugin_schema_versions pour
+  // déterminer si elles ont déjà été exécutées — or la migration noyau v8
+  // renomme ces tables (plugin_spotify_* → plugin_external_*) ce qui peut
+  // laisser l'entrée de version orpheline sans les tables. On garantit ici
+  // que les tables existent AVANT l'enregistrement des handlers, quel que
+  // soit l'état de plugin_schema_versions.
+  try {
+    const db = getDb()
+    db.exec('CREATE TABLE IF NOT EXISTS plugin_spotify_oauth_tokens (provider TEXT PRIMARY KEY, refresh_token TEXT NOT NULL, updated_at TEXT NOT NULL DEFAULT (datetime(\'now\')))')
+    db.exec('CREATE TABLE IF NOT EXISTS plugin_spotify_download_queue (id INTEGER PRIMARY KEY AUTOINCREMENT, spotify_track_id TEXT NOT NULL UNIQUE, status TEXT NOT NULL DEFAULT \'pending\', attempts INTEGER NOT NULL DEFAULT 0, last_error TEXT, created_at TEXT NOT NULL DEFAULT (datetime(\'now\')))')
+    db.exec('CREATE TABLE IF NOT EXISTS plugin_spotify_ignored_downloads (spotify_id TEXT PRIMARY KEY, ignored_at TEXT NOT NULL DEFAULT (datetime(\'now\')))')
+  } catch (err) {
+    log(`Création des tables du plugin ignorée — ${err instanceof Error ? err.message : String(err)}`)
+  }
 
   ipcMain.handle('auth:status', () => ({ connected: isConnected() }))
 
