@@ -254,15 +254,25 @@ ipcMain.handle('settings:setExternalClientId', (_event, clientId: unknown) => {
 // (main.ts) plutôt que dans le plugin pour être disponible avant
 // l'initialisation du plugin (l'OnboardingWizard l'appelle à l'écran
 // d'accueil, avant qu'aucun profil ne soit actif).
+// removeHandler() rend l'enregistrement idempotent : en dev (hot-reload Vite
+// de main.ts), le plugin a déjà posé son propre handler — sans removeHandler,
+// ce ipcMain.handle() lèverait "Attempted to register a second handler".
+ipcMain.removeHandler('auth:getRedirectUri')
 ipcMain.handle('auth:getRedirectUri', () => 'http://127.0.0.1:42813/callback')
 
 // Stubs pour les handlers du plugin Spotify — enregistrés ici pour que le
 // renderer ne reçoive pas "No handler registered" avant l'activation du
-// plugin (qui n'a lieu qu'après profiles:activate). Une fois le plugin activé,
-// ses propres ipcMain.handle écrasent ces stubs avec les vraies implémentations.
+// plugin (qui n'a lieu qu'après profiles:activate). removeHandler() avant
+// chaque handle() rend ces stubs idempotents : le plugin les remplace via
+// removeHandler + handle dans son activate(), et un hot-reload de main.ts ne
+// lèvera pas de "second handler" si le plugin est déjà actif.
+ipcMain.removeHandler('auth:status')
 ipcMain.handle('auth:status', () => ({ connected: false }))
+ipcMain.removeHandler('download:status')
 ipcMain.handle('download:status', () => ({ enqueued: 0, active: 0, paused: 0, completed: 0, failed: 0, pausedQueue: false, isDownloading: false }))
+ipcMain.removeHandler('download:listFailed')
 ipcMain.handle('download:listFailed', () => [])
+ipcMain.removeHandler('library:listPlaylists')
 ipcMain.handle('library:listPlaylists', () => [])
 
 ipcMain.handle('profiles:hasPin', (_event, profileId: string) => profileHasPin(profileId))
