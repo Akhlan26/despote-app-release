@@ -34,6 +34,7 @@ function psScript(ourPid: number): string {
 $pidDespote = ${ourPid}
 $code = @'
 using System;
+using System.Collections.Generic;
 using System.Runtime.InteropServices;
 
 [ComImport, Guid("BCDE0395-E52F-467C-8E3D-C4579291692E")]
@@ -105,13 +106,17 @@ public interface IAudioSessionControl2 {
 }
 
 public static class AudioHelper {
+    public static List<string> Diagnostics = new List<string>();
+
     public static bool HasOtherActiveSession(int ourPid) {
+        Diagnostics.Clear();
         try {
             string cheminDespote = null;
             try {
                 var p = System.Diagnostics.Process.GetProcessById(ourPid);
                 cheminDespote = p.MainModule.FileName;
             } catch { }
+            Diagnostics.Add("DIAG_SELF cheminDespote=" + (cheminDespote ?? "null"));
 
             IMMDeviceEnumerator enumerator = (IMMDeviceEnumerator)new _MMDeviceEnumerator();
             IMMDevice device;
@@ -131,27 +136,43 @@ public static class AudioHelper {
 
             int count;
             sessionEnum.GetCount(out count);
+            bool foundOther = false;
             for (int i = 0; i < count; i++) {
                 IAudioSessionControl control;
                 hr = sessionEnum.GetSession(i, out control);
-                if (hr != 0 || control == null) continue;
+                if (hr != 0 || control == null) {
+                    Diagnostics.Add("DIAG_SESSION index=" + i + " erreur_recup");
+                    continue;
+                }
                 IAudioSessionControl2 session2 = control as IAudioSessionControl2;
-                if (session2 == null) continue;
+                if (session2 == null) {
+                    Diagnostics.Add("DIAG_SESSION index=" + i + " pas_Control2");
+                    continue;
+                }
                 AudioSessionState state;
                 session2.GetState(out state);
-                if (state == AudioSessionState.Active) {
-                    uint pid;
-                    session2.GetProcessId(out pid);
-                    if (pid == 0) continue;
+                uint pid;
+                session2.GetProcessId(out pid);
+
+                string cheminSession = "?";
+                string jugee = "?";
+                if (pid == 0) {
+                    jugee = "PID0";
+                } else {
                     try {
                         var proc = System.Diagnostics.Process.GetProcessById((int)pid);
-                        string cheminSession = proc.MainModule.FileName;
-                        if (!string.Equals(cheminSession, cheminDespote, StringComparison.OrdinalIgnoreCase))
-                            return true;
-                    } catch { }
+                        cheminSession = proc.MainModule.FileName;
+                        jugee = string.Equals(cheminSession, cheminDespote, StringComparison.OrdinalIgnoreCase) ? "NOUS" : "AUTRE";
+                    } catch { jugee = "ERR_RESOLVE"; }
+                }
+
+                Diagnostics.Add("DIAG_SESSION pid=" + pid + " etat=" + state + " chemin=" + cheminSession + " jugee=" + jugee);
+
+                if (state == AudioSessionState.Active && pid != 0 && jugee == "AUTRE") {
+                    foundOther = true;
                 }
             }
-            return false;
+            return foundOther;
         } catch {
             return false;
         }
@@ -163,11 +184,14 @@ $erreur = $null
 try { Add-Type -TypeDefinition $code -ErrorAction Stop }
 catch { Write-Output "ADD_TYPE_ERROR:$($_.Exception.Message)" ; exit 1 }
 
+$cheminDespote = try { ([System.Diagnostics.Process]::GetProcessById($pidDespote)).MainModule.FileName } catch { "inconnu" }
+Write-Output "DIAG_OURPID=$pidDespote DIAG_CHEMIN_DESPOTE=$cheminDespote"
 Write-Output "started"
 $dernier = ""
 while ($true) {
     try {
         $autre = [AudioHelper]::HasOtherActiveSession($pidDespote)
+        foreach ($ligne in [AudioHelper]::Diagnostics) { Write-Output $ligne }
         $etat = if ($autre) { "other_playing" } else { "silent" }
         if ($etat -ne $dernier) {
             Write-Output $etat
@@ -203,6 +227,10 @@ export function createAudioFocusMonitor(): AudioFocusMonitor {
     for (const line of lines) {
       const trimmed = line.trim()
       if (!trimmed) continue
+      if (trimmed.startsWith('DIAG_')) {
+        console.log('[audioFocusMonitor]', trimmed)
+        continue
+      }
       if (trimmed.startsWith('ADD_TYPE_ERROR:') || trimmed.startsWith('CHECK_ERROR:')) {
         console.warn('[audioFocusMonitor]', trimmed)
         continue
