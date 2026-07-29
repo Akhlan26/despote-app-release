@@ -231,6 +231,31 @@ ipcMain.handle('profiles:list', () => listProfiles())
 
 ipcMain.handle('profiles:getLastActive', () => getLastActiveProfileId())
 
+// Client ID externe (ex-Spotify, désormais générique) — doit être accessible
+// AVANT activation d'un profil (l'OnboardingWizard l'appelle à l'écran
+// d'accueil). Lit/écrit la clé 'external_client_id' dans app_state. Sans
+// profil actif, renvoie clientId:null/stored:false (aucune DB à interroger).
+ipcMain.handle('settings:getExternalClientId', () => {
+  try {
+    const stored = getAppState('external_client_id' as AppStateKey)
+    if (stored && stored.length > 0) return { clientId: stored, stored: true }
+  } catch {
+    // Pas de profil actif — pas d'erreur, juste pas de Client ID.
+  }
+  return { clientId: null, stored: false }
+})
+
+ipcMain.handle('settings:setExternalClientId', (_event, clientId: unknown) => {
+  if (typeof clientId !== 'string') throw new Error('clientId invalide')
+  setAppState('external_client_id' as AppStateKey, clientId.trim())
+})
+
+// URI de redirection OAuth — constante, pas de dépendance DB. Enregistrée ici
+// (main.ts) plutôt que dans le plugin pour être disponible avant
+// l'initialisation du plugin (l'OnboardingWizard l'appelle à l'écran
+// d'accueil, avant qu'aucun profil ne soit actif).
+ipcMain.handle('auth:getRedirectUri', () => 'http://127.0.0.1:42813/callback')
+
 ipcMain.handle('profiles:hasPin', (_event, profileId: string) => profileHasPin(profileId))
 
 ipcMain.handle('profiles:create', (_event, name: string, pin: string | null) => createProfile(name, pin))
