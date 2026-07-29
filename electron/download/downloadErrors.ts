@@ -3,7 +3,7 @@
 // code catégorisant la cause — au lieu de dumps de stack trace en anglais
 // technique dans le panneau "Échecs" (Réglages) et le détail par piste. Les
 // messages déjà clairs (translateSpawnError, "Playlist introuvable.",
-// ExternalRateLimitedError...) ne matchent aucun pattern ci-dessous et
+// SpotifyRateLimitedError...) ne matchent aucun pattern ci-dessous et
 // ressortent donc inchangés (code 'other') — ce module ne fait qu'intercepter
 // les cas où le message brut serait incompréhensible pour un non-développeur.
 export type DownloadErrorCode =
