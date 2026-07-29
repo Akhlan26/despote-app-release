@@ -219,4 +219,15 @@ Termine par le rituel des 5 failles (§8 de DESPOTE_PHASE1.md).
 
 ## Journal des écarts
 
-*(vide — aucun code écrit pour cette phase)*
+- **29/07/2026** — Implémentation du chargeur de plugins (`electron/plugins/`) :
+  types des 4 points d'extension versionnés, validation de manifeste, enforcement
+  des capabilities à l'usage, runner de migration par plugin, table
+  `plugin_schema_versions` (migration v6). Découverte via scan `plugins/*/manifest.json`.
+  Activation/désactivation via `app_state` (`plugin_enabled:<id>`).
+  Question ouverte 2 tranchée (Option A/C fusion) : `uninstallPlugin()` supprime les
+  tables préfixées et colonnes déclarées, pas le contenu noyau.
+  Question ouverte 4 (plugins tiers / auteur seul) : construite pour le scénario
+  "auteur seul" avec commentaire explicite dans `enforcement.ts` — le manifeste sert
+  l'auditabilité, pas la défense contre un acteur malveillant. À revoir si Q4 bascule
+  vers "plugins tiers un jour" (isolation `utilityProcess` nécessaire).
+  Pas d'implémentation Spotify — le dossier `plugins/` ne contient qu'un `.gitkeep`.

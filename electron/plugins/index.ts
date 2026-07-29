@@ -1,0 +1,48 @@
+export type {
+  MetadataProvider,
+  MetadataProviderV1,
+  ImportSource,
+  ImportSourceV1,
+  AudioFileProvider,
+  AudioFileProviderV1,
+  LyricsSource,
+  LyricsSourceV1,
+  PluginManifest,
+  PluginCapabilities,
+  PluginModule,
+  PluginMigration,
+  PluginContext,
+  LoadedPlugin,
+  EnrichedArtist,
+  EnrichedAlbum,
+  EnrichedTrack,
+  TrackCandidate,
+  PlaylistCandidate,
+  AudioFileRequest,
+  AudioFileResult,
+  LyricsResult,
+} from './types'
+
+export { validateManifest, checkCoreVersion, ManifestValidationError } from './manifest'
+export { createEnforcement, CapabilityViolationError } from './enforcement'
+export { runPluginMigrations, PluginMigrationError } from './migration'
+export {
+  initializePlugins,
+  enablePlugin,
+  disablePlugin,
+  uninstallPlugin,
+  getMetadataProviders,
+  getImportSources,
+  getAudioFileProviders,
+  getLyricsSources,
+  getLoadedPlugins,
+  getPlugin,
+  isPluginEnabled,
+  setCoreVersion,
+  notifyPluginsProfileActivate,
+  notifyPluginsProfileDeactivate,
+  notifyPluginsAppQuit,
+  registerRemoteCoverProvider,
+  getRemoteCoverFile,
+  PluginLoadError,
+} from './loader'

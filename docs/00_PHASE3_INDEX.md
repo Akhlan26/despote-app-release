@@ -17,8 +17,17 @@ retirable en supprimant le dossier, sans casser la bibliothèque existante.
 Test décisif : `findstr /s /i "spotify" electron\ src\` hors du dossier `plugins/` → **zéro résultat**.
 Définition vérifiable complète en §E ci-dessous.
 
-L'app reste à usage privé et cercle proche — pas de distribution publique, pas de vente. Inchangé
-depuis Phase 1 (`DESPOTE_PHASE1.md`), non renégocié par cette refonte.
+**29/07/2026 — renégocié explicitement par l'utilisateur : passage en « mode légal total ».**
+L'app n'est plus scopée à un usage strictement privé pour cette refonte — une commercialisation est
+désormais envisagée, et le noyau doit être conçu pour être légalement vendable, pas seulement
+techniquement indépendant de Spotify. Ceci contredit la phrase originale de cette section
+(« inchangé depuis Phase 1, non renégocié par cette refonte ») — signalé plutôt que corrigé en
+silence, conformément à `CLAUDE.md`. Voir l'audit juridique complet (Deezer/iTunes/TheAudioDB/
+Discogs/MusicBrainz/Commons/YouTube/Spotify Developer Terms) mené le 29/07/2026, dont la conclusion
+directe est que la source audio du noyau (Q1 ci-dessous) et le statut du plugin Spotify (toujours
+non vendu) sont les deux leviers qui rendent un noyau vendable légalement propre.
+`docs/03_MODULE_SOURCES_LEGITIMES.md` conserve son périmètre Phase 2 inchangé ; c'est son usage qui
+change de statut ici (promu, cf. Q1).
 
 ---
 
@@ -56,7 +65,16 @@ Ces cinq questions conditionnent des pans entiers de l'architecture. Ce jeu de d
 propose des options et leurs conséquences, et **s'arrête avant de choisir**. Certaines bloquent
 d'autres documents — marquées explicitement.
 
-**1. Après retrait du plugin Spotify, d'où vient l'audio ?** (🔴 **bloquante pour `13_SOURCES_AUDIO_NOYAU.md`**)
+**1. Après retrait du plugin Spotify, d'où vient l'audio ?** — **TRANCHÉE le 29/07/2026 : Option B.**
+Sous « mode légal total », le module 03 (SFTP/dossier réseau/second compte) devient LA
+fonctionnalité centrale d'acquisition du noyau, à égalité avec Spotify dès l'écran d'accueil.
+Raison : c'est la seule option qui garantit que le noyau vendable ne dépend jamais de spotDL/YouTube
+(le risque juridique le plus grave identifié dans l'audit du 29/07/2026 — précédent YouTube-mp3.org
+vs. précédent youtube-dl). Spotify (et donc spotDL/YouTube) reste confiné au plugin, non vendu
+(§F). Conséquence directe à traiter dans `13_SOURCES_AUDIO_NOYAU.md` : repenser l'écran d'accueil
+pour mettre ce chemin en avant, et évaluer si module 03 doit être formellement "promu" hors de son
+statut actuel de module Phase 2 parmi d'autres. *(Texte original des trois options conservé
+ci-dessous pour mémoire.)*
 - *Option A — fichiers déjà possédés uniquement.* Rips CD, achats numériques déjà sur disque. Le
   noyau ne "découvre" jamais de nouveaux titres par lui-même, il range ce que l'utilisateur pointe.
 - *Option B — le module 03 (dossier/réseau/SFTP) devient LA fonctionnalité centrale d'acquisition
@@ -69,7 +87,14 @@ d'autres documents — marquées explicitement.
   "promu" hors de son statut actuel de module Phase 2 parmi d'autres.
 
 **2. Les données créées par le plugin (spotify_id, snapshot_id, tokens) survivent-elles à sa
-désinstallation ?** (🔴 **bloquante pour `10_ARCHITECTURE_PLUGINS.md` §"espace de schéma"**)
+désinstallation ?** — **TRANCHÉE le 29/07/2026 : Option A/C fusionnées, proposée par l'agent et non
+contredite par l'utilisateur (à confirmer explicitement si besoin de revenir dessus).** Désinstaller
+le plugin supprime exactement les tables/colonnes qu'il déclare posséder dans son manifeste (10) ;
+tout ce que le noyau a lui-même écrit reste, même dérivé d'un import Spotify passé (titre/artiste/
+durée/chemin — déjà noyau). Raison : c'est la seule lecture cohérente avec §E (définition vérifiable
+de "noyau propre" = zéro trace Spotify sans le plugin) une fois qu'on vise un noyau vendable, pas
+seulement une désinstallation propre en usage privé. *(Texte original des trois options conservé
+ci-dessous pour mémoire.)*
 - *Option A — tout part avec le plugin.* Désinstaller supprime les tables/colonnes qu'il possède.
   Le fichier audio et les métadonnées locales (titre/artiste/durée/chemin, toujours noyau) restent ;
   le lien vers le catalogue Spotify disparaît définitivement.
@@ -104,6 +129,34 @@ aujourd'hui, mais noter ce que l'architecture ne doit pas rendre impossible plus
   la meilleure garantie qu'une distribution payante d'extensions reste concevable sans casser
   l'usage gratuit de base — c'est une conséquence heureuse du principe, pas une raison de le
   renforcer artificiellement pour ce cas précis.
+
+**6. Phase 4 (déploiement Linux/Mac + développement mobile Android/iOS) — hors périmètre Phase 3,
+noté le 29/07/2026.** Annoncée par l'utilisateur avant la clôture de Phase 3, explicitement pour
+que l'architecture en cours ne l'ignore pas puis doive être refaite. Le mobile restera en
+développement "le plus longtemps possible" sans déploiement réel (stores) — même logique que Q5 :
+ne rien concevoir pour ça maintenant, seulement noter ce que Phase 3 ne doit pas rendre impossible.
+- **Desktop Linux/Mac** : risque faible, pas architectural. Electron est déjà multi-plateforme ;
+  le seul soin à avoir dans le code noyau écrit pendant Phase 3 est l'hygiène habituelle (
+  `app.getPath('userData')` plutôt que `%APPDATA%` en dur, `path.join` plutôt que des chemins à
+  backslashes). `vendor/spotdl/spotdl.exe` est Windows-only aujourd'hui — point de packaging pour
+  plus tard (spotDL publie des builds Linux/Mac), pas un problème de conception.
+- **Mobile Android/iOS** : rupture de runtime totale, pas un portage — Electron/Node ne tournent
+  pas sur mobile, ni `better-sqlite3-multiple-ciphers`, ni `@napi-rs/keyring`. Ce que ça implique
+  concrètement pour `10_ARCHITECTURE_PLUGINS.md` en cours de rédaction : le contrat logique du
+  noyau (signatures de fonctions, formes de données échangées) doit rester exprimable en données
+  simples indépendantes des types Electron (`ipcMain`/`contextBridge`) — pas une nouvelle couche
+  d'abstraction à construire maintenant, juste discipliner un pattern déjà largement en place
+  (`listArtists`, `getTracksBySpotifyIds`... : fonctions pures enveloppées par de fins handlers
+  IPC). `electron/db/schema.ts` (DDL SQL) est le contrat portable entre runtimes ; l'implémentation
+  d'accès aux données ne l'est pas et devra être entièrement réécrite pour mobile le moment venu —
+  ce n'est pas à résoudre aujourd'hui.
+- **Convergence avec Q1 (déjà tranchée)** : un noyau mobile ne pourrait de toute façon jamais
+  embarquer spotDL/YouTube — Apple App Store et Google Play interdisent tous deux le téléchargement
+  et l'exécution de code arbitraire, et sanctionnent le "stream ripping" bien plus agressivement
+  qu'un exécutable Windows discret. La décision Q1 (module 03 promu, Spotify/spotDL confiné au
+  plugin non vendu) est donc déjà alignée avec Phase 4 — aucune reprise à prévoir de ce côté.
+- Rien d'autre à trancher ici. Revisiter formellement à la clôture de Phase 3, pas avant — pas de
+  `00_PHASE4_INDEX.md` créé aujourd'hui, ce serait prématuré tant que Phase 3 n'est pas close.
 
 **Divergence signalée dans le prompt d'origine de cette phase, non tranchée ici :** la question 2
 est marquée comme bloquante pour les docs "10 et 17". Ce jeu de livrables ne contient que `00` et
@@ -153,7 +206,14 @@ nouveaux checks d'`audit.ps1` v3 (`16_BASCULE_ET_AUDIT.md`) :
 - Pas de fusion de bibliothèques entre humains distincts.
 - Le format `.lrc` et le moteur de **lecture** des paroles ne changent pas (`src/lib/lrc.ts`,
   `PlayerBar`) — seule l'**édition** s'ajoute (`14_MODULE_PAROLES_LRC.md`).
-- Le plugin Spotify n'est ni distribué ni vendu : usage privé, tests.
+- Le plugin Spotify n'est ni distribué ni vendu : usage privé, tests. **Précision du 29/07/2026,
+  suite à Q1 tranchée en Option B :** ceci couvre aussi spotDL/YouTube — le noyau vendable ne
+  télécharge jamais depuis YouTube, cette capacité reste entièrement confinée au plugin Spotify non
+  vendu. Les sources d'images propriétaires (Deezer, iTunes, Discogs — CGU confirmées le 29/07/2026
+  interdisant explicitement l'usage commercial des Restricted Data, aucune n'offre d'exception) et
+  l'accès API MusicBrainz au-delà d'un usage non-commercial (palier payant MetaBrainz dès qu'il y a
+  "revenue stream") suivent la même logique : à traiter dans `12_METADONNEES_NOYAU.md`, pas
+  supposées acquises pour le noyau vendable par défaut.
 
 ## §G — Règle de vie de ces docs
 
