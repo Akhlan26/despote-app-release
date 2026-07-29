@@ -1,25 +1,21 @@
 import { spawn, type ChildProcess } from 'node:child_process'
 import { EventEmitter } from 'node:events'
-import { platform } from 'node:os'
+import { platform, tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { writeFileSync, unlinkSync, existsSync } from 'node:fs'
+
+const FLAG_FILE = join(tmpdir(), 'despote-audiofocus-flag')
 
 // Surveille les sessions audio Windows (Core Audio API) pour détecter
 // quand une autre application commence à jouer du son — afin de mettre
-// Despote en pause automatiquement, façon "audio focus" mobile, mais
-// sur desktop. Un processus PowerShell unique tourne en continu et
-// notifie les changements d'état par ligne sur stdout, évitant les
-// spawns répétés toutes les 2s.
+// Despote en pause automatiquement.
 //
-// Sur macOS/Linux, start() est un no-op : la surveillance OS-level
-// n'est pas encore implémentée pour ces plateformes.
+// Principe : on compte les sessions audio avec peak > 0.001. Si Despote
+// joue et qu'il y a PLUS D'UNE session active avec du son réel, c'est
+// qu'une autre application joue aussi. Pas d'identification de processus.
 //
-// *** IMPLÉMENTATION ***
-// Le PowerShell compile une petite classe C# via Add-Type qui utilise
-// Windows Core Audio API (IMMDeviceEnumerator → IAudioSessionManager2
-// → IAudioSessionEnumerator → IAudioSessionControl2) pour énumérer les
-// sessions audio actives et leurs PID. Le marshaling COM est confié au
-// CLR via [MarshalAs(UnmanagedType.Interface)] sur chaque paramètre out
-// — pas de IntPtr manuel ni de Marshal.GetObjectForIUnknown, qui
-// posaient problème avec l'apartment COM en PowerShell.
+// IPC : un fichier temporaire (FLAG_FILE) contient "1" quand Despote joue,
+// "0" sinon. TypeScript l'écrit, PowerShell le lit chaque boucle.
 
 const POWERSHELL_ARGS = [
   '-STA',
@@ -29,10 +25,9 @@ const POWERSHELL_ARGS = [
   '-Command',
 ]
 
-function psScript(ourPid: number, execPath: string): string {
+function psScript(flagPath: string): string {
   return `
-$pidDespote = ${ourPid}
-$cheminDespoteLit = '${execPath.replace(/'/g, "''")}'
+$flagPath = '${flagPath.replace(/'/g, "''")}'
 $code = @'
 using System;
 using System.Collections.Generic;
@@ -82,8 +77,6 @@ public interface IAudioSessionEnumerator {
         [MarshalAs(UnmanagedType.Interface)] out IAudioSessionControl ppSession);
 }
 
-// Interface de base retournée par GetSession — on cast vers Control2
-// pour accéder à GetProcessId / GetState.
 [ComImport, Guid("F4B1A599-7266-4319-A8CA-E70ACB11E8CD"),
  InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
 public interface IAudioSessionControl { }
@@ -115,37 +108,30 @@ public interface IAudioMeterInformation {
 public static class AudioHelper {
     public static List<string> Diagnostics = new List<string>();
 
-    public static bool HasOtherActiveSession(int ourPid, string notreChemin, string nosPidsCsv) {
+    // Retourne le nombre de sessions audio actives dont le peak dépasse 0.001.
+    public static int CountActiveSessions() {
         Diagnostics.Clear();
         try {
-            var nosPids = new System.Collections.Generic.HashSet<uint>();
-            nosPids.Add((uint)ourPid);
-            if (!string.IsNullOrEmpty(nosPidsCsv)) {
-                foreach (var s in nosPidsCsv.Split(',')) {
-                    if (uint.TryParse(s, out uint parsed)) nosPids.Add(parsed);
-                }
-            }
-            Diagnostics.Add("DIAG_SELF cheminDespote=" + (notreChemin ?? "null") + " nbNosPids=" + nosPids.Count);
+            int actives = 0;
 
             IMMDeviceEnumerator enumerator = (IMMDeviceEnumerator)new _MMDeviceEnumerator();
             IMMDevice device;
             int hr = enumerator.GetDefaultAudioEndpoint(
                 EDataFlow.eRender, ERole.eMultimedia, out device);
-            if (hr != 0 || device == null) return false;
+            if (hr != 0 || device == null) return 0;
 
             Guid iid = typeof(IAudioSessionManager2).GUID;
             object managerObj;
             hr = device.Activate(ref iid, 0, IntPtr.Zero, out managerObj);
-            if (hr != 0 || managerObj == null) return false;
+            if (hr != 0 || managerObj == null) return 0;
             IAudioSessionManager2 manager = (IAudioSessionManager2)managerObj;
 
             IAudioSessionEnumerator sessionEnum;
             hr = manager.GetSessionEnumerator(out sessionEnum);
-            if (hr != 0 || sessionEnum == null) return false;
+            if (hr != 0 || sessionEnum == null) return 0;
 
             int count;
             sessionEnum.GetCount(out count);
-            bool foundOther = false;
             for (int i = 0; i < count; i++) {
                 IAudioSessionControl control;
                 hr = sessionEnum.GetSession(i, out control);
@@ -163,22 +149,8 @@ public static class AudioHelper {
                 uint pid;
                 session2.GetProcessId(out pid);
 
-                string cheminSession = "?";
-                string jugee = "?";
-                if (pid == 0) {
-                    jugee = "PID0";
-                } else {
-                    try {
-                        var proc = System.Diagnostics.Process.GetProcessById((int)pid);
-                        cheminSession = proc.MainModule.FileName;
-                        bool estNous = nosPids.Contains(pid)
-                                       || string.Equals(cheminSession, notreChemin, StringComparison.OrdinalIgnoreCase);
-                        jugee = estNous ? "NOUS" : "AUTRE";
-                    } catch { jugee = nosPids.Contains(pid) ? "NOUS" : "ERR_RESOLVE"; }
-                }
-
                 string peakStr = "-";
-                if (state == AudioSessionState.Active && pid != 0 && jugee == "AUTRE") {
+                if (state == AudioSessionState.Active) {
                     try {
                         IAudioMeterInformation meter = control as IAudioMeterInformation;
                         if (meter != null) {
@@ -186,7 +158,7 @@ public static class AudioHelper {
                             int hrPeak = meter.GetPeakValue(out peak);
                             if (hrPeak == 0) {
                                 peakStr = peak.ToString("F6");
-                                if (peak > 0.001f) foundOther = true;
+                                if (peak > 0.001f) actives++;
                             } else {
                                 peakStr = "HR_ERR=" + hrPeak;
                             }
@@ -196,11 +168,12 @@ public static class AudioHelper {
                     } catch { peakStr = "ERR_CAST"; }
                 }
 
-                Diagnostics.Add("DIAG_SESSION pid=" + pid + " etat=" + state + " chemin=" + cheminSession + " jugee=" + jugee + " peak=" + peakStr);
+                Diagnostics.Add("DIAG_SESSION pid=" + pid + " etat=" + state + " peak=" + peakStr);
             }
-            return foundOther;
+            Diagnostics.Add("DIAG_RESULT actives_avec_son=" + actives);
+            return actives;
         } catch {
-            return false;
+            return 0;
         }
     }
 }
@@ -210,32 +183,15 @@ $erreur = $null
 try { Add-Type -TypeDefinition $code -ErrorAction Stop }
 catch { Write-Output "ADD_TYPE_ERROR:$($_.Exception.Message)" ; exit 1 }
 
-$cheminDespote = try { ([System.Diagnostics.Process]::GetProcessById($pidDespote)).MainModule.FileName } catch { "inconnu" }
-Write-Output "DIAG_OURPID=$pidDespote DIAG_CHEMIN_DESPOTE=$cheminDespote"
-
-# Construit la liste de tous les PID descendants (BFS) pour exclure tous
-# les sous-processus Electron de la détection. Get-CimInstance est fiable
-# car le processus PowerShell est un enfant direct d'Electron.
-$tousNosPids = @($pidDespote)
-$idx = 0
-while ($idx -lt $tousNosPids.Count) {
-    $courant = $tousNosPids[$idx]
-    $idx++
-    $enfants = try {
-        @(Get-CimInstance Win32_Process -Filter "ParentProcessId = $courant" -ErrorAction Stop | ForEach-Object { $_.ProcessId })
-    } catch { @() }
-    foreach ($e in $enfants) {
-        if ($e -notin $tousNosPids) { $tousNosPids += $e }
-    }
-}
-$nosPidsCsv = $tousNosPids -join ','
-
 Write-Output "started"
 $dernier = ""
 while ($true) {
     try {
-        $autre = [AudioHelper]::HasOtherActiveSession($pidDespote, $cheminDespoteLit, $nosPidsCsv)
+        $despoteJoue = (Test-Path $flagPath) -and ((Get-Content $flagPath -Raw).Trim() -eq '1')
+        $nbActives = [AudioHelper]::CountActiveSessions()
         foreach ($ligne in [AudioHelper]::Diagnostics) { Write-Output $ligne }
+
+        $autre = $despoteJoue -and ($nbActives -gt 1)
         $etat = if ($autre) { "other_playing" } else { "silent" }
         if ($etat -ne $dernier) {
             Write-Output $etat
@@ -250,8 +206,9 @@ while ($true) {
 }
 
 export interface AudioFocusMonitor {
-  start(ourPid: number): void
+  start(): void
   stop(): void
+  setPlaying(playing: boolean): void
   on(event: 'interrupted', listener: () => void): this
   on(event: 'resumed', listener: () => void): this
   removeAllListeners(event?: string): this
@@ -263,6 +220,14 @@ export function createAudioFocusMonitor(): AudioFocusMonitor {
   let started = false
 
   let buffer = ''
+
+  function initFlagFile(): void {
+    try { writeFileSync(FLAG_FILE, '0', 'utf-8') } catch { /* rien */ }
+  }
+
+  function cleanupFlagFile(): void {
+    try { if (existsSync(FLAG_FILE)) unlinkSync(FLAG_FILE) } catch { /* rien */ }
+  }
 
   function onStdout(data: Buffer) {
     buffer += data.toString('utf-8')
@@ -297,15 +262,16 @@ export function createAudioFocusMonitor(): AudioFocusMonitor {
     console.warn('[audioFocusMonitor stderr]', data.toString('utf-8').trim())
   }
 
-  function start(ourPid: number): void {
+  function start(): void {
     if (started) return
     if (platform() !== 'win32') return
 
+    initFlagFile()
     started = true
     try {
       child = spawn(
         'powershell.exe',
-        [...POWERSHELL_ARGS, psScript(ourPid, process.execPath)],
+        [...POWERSHELL_ARGS, psScript(FLAG_FILE)],
         {
           stdio: ['ignore', 'pipe', 'pipe'],
           windowsHide: true,
@@ -332,7 +298,12 @@ export function createAudioFocusMonitor(): AudioFocusMonitor {
       try { child.kill() } catch { /* rien */ }
       child = null
     }
+    cleanupFlagFile()
   }
 
-  return Object.assign(emitter, { start, stop })
+  function setPlaying(playing: boolean): void {
+    try { writeFileSync(FLAG_FILE, playing ? '1' : '0', 'utf-8') } catch { /* rien */ }
+  }
+
+  return Object.assign(emitter, { start, stop, setPlaying })
 }

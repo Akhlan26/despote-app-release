@@ -21,6 +21,7 @@ import { useMediaSession } from './hooks/useMediaSession'
 import { useTheme } from './hooks/useTheme'
 import { useYoutubeCookiesBrowser } from './hooks/useYoutubeCookiesBrowser'
 import { useArtistImageSources } from './hooks/useArtistImageSources'
+import { useAudioFocus } from './hooks/useAudioFocus'
 import { shuffleArray } from './lib/shuffle'
 import { formatIpcError } from './lib/format'
 import { withViewTransition } from './lib/viewTransition'
@@ -317,6 +318,15 @@ export default function App({ activeProfile, onSwitchProfile }: AppProps) {
   const theme = useTheme()
   const youtubeCookies = useYoutubeCookiesBrowser()
   const artistImageSources = useArtistImageSources()
+  const audioFocus = useAudioFocus(
+    useCallback(() => {
+      if (playback.isPlaying) playback.togglePlay()
+    }, [playback.isPlaying, playback.togglePlay]),
+  )
+
+  useEffect(() => {
+    window.despote.notifyAudioFocusPlaying(playback.isPlaying)
+  }, [playback.isPlaying])
 
   const mergeTracksIntoCache = useCallback((tracks: LibraryTrack[]) => {
     setTrackCache((prev) => {
@@ -1847,6 +1857,8 @@ export default function App({ activeProfile, onSwitchProfile }: AppProps) {
 
                 plugins={plugins}
                 onTogglePlugin={handleTogglePlugin}
+                audioFocusEnabled={audioFocus.enabled}
+                onAudioFocusEnabledChange={audioFocus.setEnabled}
               />
             )}
           </>

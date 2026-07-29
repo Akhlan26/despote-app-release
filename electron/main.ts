@@ -44,6 +44,7 @@ import {
   requestArtistImageSyncStop,
 } from './library/artistAlbum'
 import { seedTrack, seedPlaylistWithTracks, seedOauthToken, seedManyTracks } from '../tests/testSeed'
+import { createAudioFocusMonitor } from './audioFocusMonitor'
 import {
   createPlaylist,
   renamePlaylist,
@@ -428,6 +429,7 @@ ipcMain.handle('profiles:activate', async (_event, profileId: string, pin: strin
   // point d'accroche que resetStaleDownloads() ci-dessus (nécessite getDb(),
   // donc un profil déjà actif).
   maybeAutoBackup().catch((err) => logError('handled', err instanceof Error ? err : new Error(String(err))))
+  maybeStartAudioFocusMonitorOnBoot()
 
   const pluginRoot = path.join(__dirname, '..', 'plugins')
   setCoreVersion(app.getVersion())
@@ -948,6 +950,52 @@ ipcMain.on('update:install', () => {
 
 // Réponse du renderer à 'app:beforeQuit' une fois la sauvegarde terminée
 // (l'appel setAppState lui-même a déjà abouti à ce moment, cf. commentaire
+// --- Audio Focus Monitor ---
+// Détecte quand une autre application commence à jouer du son sur Windows
+// (Core Audio API) pour mettre Despote en pause automatiquement. Le toggle
+// est persisté dans app_state comme les autres préférences.
+
+const audioFocusMonitor = createAudioFocusMonitor()
+let audioFocusStarted = false
+
+ipcMain.handle('audioFocus:getEnabled', () => getAppState('audioFocusEnabled') === 'on')
+
+ipcMain.handle('audioFocus:setEnabled', (_event, enabled: unknown) => {
+  const on = enabled === true
+  setAppState('audioFocusEnabled', on ? 'on' : 'off')
+  if (on) {
+    startAudioFocusMonitor()
+  } else {
+    stopAudioFocusMonitor()
+  }
+})
+
+ipcMain.on('audioFocus:notifyPlaying', (_event, playing: boolean) => {
+  audioFocusMonitor.setPlaying(playing)
+})
+
+function startAudioFocusMonitor(): void {
+  if (audioFocusStarted) return
+  audioFocusStarted = true
+  audioFocusMonitor.on('interrupted', () => {
+    mainWindow?.webContents.send('audioFocus:interrupted')
+  })
+  audioFocusMonitor.start()
+}
+
+function stopAudioFocusMonitor(): void {
+  audioFocusStarted = false
+  audioFocusMonitor.stop()
+  audioFocusMonitor.removeAllListeners('interrupted')
+}
+
+// Si le réglage était déjà activé au lancement, démarre le monitor dès
+// que la fenêtre est prête. Mis dans app.whenReady() plus bas parce qu'il
+// faut que la DB soit ouverte (profil actif) pour lire app_state.
+function maybeStartAudioFocusMonitorOnBoot(): void {
+  if (getAppState('audioFocusEnabled') === 'on') startAudioFocusMonitor()
+}
+
 // de readyToClose) : on peut fermer la fenêtre pour de vrai maintenant.
 ipcMain.on('app:confirmQuit', () => {
   if (closeHandshakeTimeout) {
@@ -1169,6 +1217,7 @@ app.on('window-all-closed', () => {
 // (cf. commentaire de killActiveSpotdlProcesses dans spotdlRunner.ts).
 app.on('before-quit', () => {
   notifyPluginsAppQuit()
+  stopAudioFocusMonitor()
 })
 
 // Défense en profondeur : bloque toute tentative d'ouvrir une nouvelle
