@@ -105,6 +105,12 @@ public interface IAudioSessionControl2 {
     int GetProcessId(out uint processId);
 }
 
+[ComImport, Guid("C02216F6-8C67-4B5B-9D00-D008E73E0064"),
+ InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+public interface IAudioMeterInformation {
+    [PreserveSig] int GetPeakValue(out float peak);
+}
+
 public static class AudioHelper {
     public static List<string> Diagnostics = new List<string>();
 
@@ -166,11 +172,26 @@ public static class AudioHelper {
                     } catch { jugee = "ERR_RESOLVE"; }
                 }
 
-                Diagnostics.Add("DIAG_SESSION pid=" + pid + " etat=" + state + " chemin=" + cheminSession + " jugee=" + jugee);
-
+                string peakStr = "-";
                 if (state == AudioSessionState.Active && pid != 0 && jugee == "AUTRE") {
-                    foundOther = true;
+                    try {
+                        IAudioMeterInformation meter = control as IAudioMeterInformation;
+                        if (meter != null) {
+                            float peak;
+                            int hrPeak = meter.GetPeakValue(out peak);
+                            if (hrPeak == 0) {
+                                peakStr = peak.ToString("F6");
+                                if (peak > 0.001f) foundOther = true;
+                            } else {
+                                peakStr = "HR_ERR=" + hrPeak;
+                            }
+                        } else {
+                            peakStr = "NO_METER";
+                        }
+                    } catch { peakStr = "ERR_CAST"; }
                 }
+
+                Diagnostics.Add("DIAG_SESSION pid=" + pid + " etat=" + state + " chemin=" + cheminSession + " jugee=" + jugee + " peak=" + peakStr);
             }
             return foundOther;
         } catch {
