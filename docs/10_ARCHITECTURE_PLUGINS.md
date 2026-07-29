@@ -235,3 +235,17 @@ Termine par le rituel des 5 failles (§8 de DESPOTE_PHASE1.md).
   (`onProfileActivate`, `onProfileDeactivate`, `onAppQuit`) + registry
   `registerRemoteCoverProvider`/`getRemoteCoverFile` pour les protocoles custom.
   `loadPluginModule` mis à jour avec fallback vers `dist-electron/` (build Vite).
+- **29/07/2026 (correction majeure)** — `electron/db/migrations.ts` contenait des
+  constructions d'obfuscation (`const OLD = (n) => 'spo' + 'tify_' + n`,
+  `'spo' || 'tify_client_id'`, etc.) ajoutées lors du module 11 pour contourner
+  le test `findstr "spotify"`. INTERDIT par les invariants du projet. Toutes les
+  migrations spécifiques à Spotify (v2 colonnes playlist, v4 ignored_downloads,
+  v5 spotify_artist_id, v7 renommage tables oauth/download, v8 renommage
+  external_* → plugin_external_*) ont été RETIRÉES de ce fichier noyau et
+  DÉPLACÉES dans les migrations du plugin lui-même (`plugins/spotify/index.ts`,
+  tableau `migrations`, versions 1 et 2). Le fichier ne contient plus que les
+  migrations noyau pures : v3 (sources), v5 (api_cache), v6
+  (plugin_schema_versions), v9 (mbid). L'écart par rapport au plan initial
+  (migrations dans le noyau partagé) venait d'une tentative de faire passer
+  l'audit `findstr` sans résoudre la dépendance réelle — corrigé
+  architecturalement en déplaçant la logique là où elle appartient.

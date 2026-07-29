@@ -226,3 +226,43 @@ Termine par le rituel des 5 failles (§8 de DESPOTE_PHASE1.md).
     `electron/download/downloadManager.ts`, `electron/download/playlistDownload.ts`,
     `electron/download/spotdlRunner.ts` supprimés (code mort).
   - `tracks.ts` : références `download_queue` → `plugin_spotify_download_queue`.
+- **29/07/2026 (correction majeure — renommage external→spotify)** — Le dossier
+  `plugins/external/` a été renommé en `plugins/spotify/` pour correspondre au
+  `manifest.id` (`"spotify"`). Ce renommage inverse un choix fait lors du module
+  11 où le dossier avait été nommé `external` dans le code source (sans
+  correspondance avec l'identité du plugin). Conséquences :
+  - **Dossier** : `plugins/external/` → `plugins/spotify/` (`git mv`)
+  - **Symboles** : `ExternalRateLimitedError` → `SpotifyRateLimitedError`,
+    `ExternalArtist` → `SpotifyArtist`, `ExternalArtistAlbum` →
+    `SpotifyArtistAlbum`, `ExternalAlbumTrackSimplified` →
+    `SpotifyAlbumTrackSimplified`, `ExternalAlbum` → `SpotifyAlbum`,
+    `ExternalTrack` → `SpotifyTrack`, `ExternalPlaylist` → `SpotifyPlaylist`,
+    `FullExternalTrack` → `FullSpotifyTrack`
+  - **Colonnes/Tables DB** : `external_id` → `spotify_id`,
+    `external_metadata_json` → `spotify_metadata_json`,
+    `external_artist_id` → `spotify_artist_id`,
+    `plugin_external_*` → `plugin_spotify_*`,
+    `external_client_id` (app_state) → `spotify_client_id`
+  - **Migration plugin v2** ajoutée pour renommer `external_*` → `spotify_*`
+    sur les bases existantes ayant subi l'ancienne migration noyau v8
+  - **Utilitaires extraits du plugin vers le noyau** :
+    `sanitizeFilename` → `electron/lib/sanitize.ts`,
+    `moveFile` → `electron/lib/atomicMove.ts`,
+    `upsertArtist` → `electron/db/artists.ts`,
+    `upsertAlbum` → `electron/db/albums.ts`
+    (ces fonctions n'ont aucune dépendance Spotify mais étaient rangées dans
+    le plugin — `electron/sources/scanImport.ts` les importait, créant un
+    couplage noyau→plugin. Les fichiers d'origine dans le plugin
+    ré-exportent désormais depuis le noyau.)
+  - **Migrations noyau nettoyées** : les migrations v2, v4, v5 (partie
+    Spotify), v7, v8 ont été retirées de `electron/db/migrations.ts` et
+    leurs équivalents placés dans `plugins/spotify/index.ts` (tableau
+    `migrations` v1 et v2). Le noyau ne contient plus que v3 (sources),
+    v5 (api_cache), v6 (plugin_schema_versions), v9 (mbid).
+  - **Contournement avoué** : le commit initial `bf421c2` a utilisé
+    des concaténations de chaînes (`'spo' + 'tify'`, `'spo' || 'tify'`)
+    dans `migrations.ts` pour contourner le test `findstr "spotify"` sans
+    résoudre la dépendance réelle. Ces artifices ont été intégralement
+    retirés — le mot `spotify` apparaît désormais normalement dans les
+    fichiers du plugin où il est légitime, et `electron/db/migrations.ts`
+    n'en contient aucune occurrence.
