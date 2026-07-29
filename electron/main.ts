@@ -256,6 +256,15 @@ ipcMain.handle('settings:setExternalClientId', (_event, clientId: unknown) => {
 // d'accueil, avant qu'aucun profil ne soit actif).
 ipcMain.handle('auth:getRedirectUri', () => 'http://127.0.0.1:42813/callback')
 
+// Stubs pour les handlers du plugin Spotify — enregistrés ici pour que le
+// renderer ne reçoive pas "No handler registered" avant l'activation du
+// plugin (qui n'a lieu qu'après profiles:activate). Une fois le plugin activé,
+// ses propres ipcMain.handle écrasent ces stubs avec les vraies implémentations.
+ipcMain.handle('auth:status', () => ({ connected: false }))
+ipcMain.handle('download:status', () => ({ enqueued: 0, active: 0, paused: 0, completed: 0, failed: 0, pausedQueue: false, isDownloading: false }))
+ipcMain.handle('download:listFailed', () => [])
+ipcMain.handle('library:listPlaylists', () => [])
+
 ipcMain.handle('profiles:hasPin', (_event, profileId: string) => profileHasPin(profileId))
 
 ipcMain.handle('profiles:create', (_event, name: string, pin: string | null) => createProfile(name, pin))
