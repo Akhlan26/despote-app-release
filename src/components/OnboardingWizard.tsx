@@ -29,14 +29,16 @@ export default function OnboardingWizard({ onComplete, onCancel }: OnboardingWiz
 
   const [choosingExternal, setChoosingExternal] = useState(false)
 
+  // Présence du plugin Spotify : détermine si l'entrée "Se connecter à
+  // Spotify" est affichée à l'écran d'accueil (module 13, Option B).
+  const [spotifyAvailable, setSpotifyAvailable] = useState(false)
+
   useEffect(() => {
     window.despote.getRedirectUri().then(setRedirectUri)
-    // Préremplit avec la valeur déjà en base (cas "Modifier ma clé externe") :
-    // évite qu'un ami qui a déjà un Client ID configuré voie un champ vide et
-    // croie devoir en recréer un.
     window.despote.getExternalClientId().then(({ clientId }) => {
       if (clientId) setClientIdInput(clientId)
     })
+    window.despote.isPluginEnabled('spotify').then(setSpotifyAvailable)
   }, [])
 
   async function handleCopyRedirectUri() {
@@ -118,30 +120,37 @@ export default function OnboardingWizard({ onComplete, onCancel }: OnboardingWiz
               dans Réglages.
             </p>
             <div className="choice-grid">
-              <div className="card">
-                <h3>externe</h3>
-                <p className="small-text">
-                  Importe automatiquement playlists et titres likés. Nécessite votre propre clé
-                  d'accès externe (quelques minutes, une seule fois).
-                </p>
-                <button className="btn-primary" onClick={() => setScreen(2)}>
-                  Se connecter à externe
-                </button>
-              </div>
-              {!onCancel && (
+              {spotifyAvailable && (
                 <div className="card">
-                  <h3>Mes fichiers</h3>
+                  <h3>Spotify</h3>
                   <p className="small-text">
-                    Dossier local, NAS, ou serveur SFTP — copiés dans votre bibliothèque.
+                    Importe automatiquement playlists et titres likés. Nécessite votre propre clé
+                    d'accès Spotify (quelques minutes, une seule fois).
                   </p>
-                  <button onClick={handleUseExternalSource} disabled={choosingExternal}>
-                    {choosingExternal ? 'Un instant...' : 'Utiliser mes fichiers'}
+                  <button className="btn-primary" onClick={() => setScreen(2)}>
+                    Se connecter à Spotify
                   </button>
                 </div>
               )}
+              <div
+                className="card"
+                style={
+                  !spotifyAvailable
+                    ? { borderColor: '#1db954', borderWidth: '2px' }
+                    : undefined
+                }
+              >
+                <h3>Mes fichiers</h3>
+                <p className="small-text">
+                  Dossier local, NAS, ou serveur SFTP — copiés dans votre bibliothèque.
+                </p>
+                <button onClick={handleUseExternalSource} disabled={choosingExternal}>
+                  {choosingExternal ? 'Un instant...' : 'Utiliser mes fichiers'}
+                </button>
+              </div>
             </div>
             <p className="small-text">
-              Usage strictement privé, sans garantie. Si vous connectez externe, le téléchargement
+              Usage strictement privé, sans garantie. Si vous connectez Spotify, le téléchargement
               des musiques passe par des sources tierces (YouTube) : une zone grise légale assumée
               pour un usage personnel — ne partagez jamais les fichiers obtenus. En continuant,
               vous acceptez ces conditions.

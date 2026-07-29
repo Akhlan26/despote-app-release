@@ -476,6 +476,8 @@ const despoteApi = {
     ipcRenderer.on('sources:scanProgress', listener)
     return () => ipcRenderer.removeListener('sources:scanProgress', listener)
   },
+
+  isPluginEnabled: (pluginId: string): Promise<boolean> => ipcRenderer.invoke('plugins:isEnabled', pluginId),
 }
 
 contextBridge.exposeInMainWorld('despote', despoteApi)
