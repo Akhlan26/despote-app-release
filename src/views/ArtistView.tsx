@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { ArrowLeft, Download, LayoutGrid, List, Play, RefreshCw } from 'lucide-react'
+import { ArrowLeft, CheckCircle, Download, LayoutGrid, List, Play, RefreshCw, Trash2, Upload, XCircle } from 'lucide-react'
 import { formatIpcError } from '../lib/format'
 import { Spinner } from '../components/Indicators'
 import SpotifyCover from '../components/SpotifyCover'
@@ -32,6 +32,26 @@ type LoadState =
   | { status: 'error'; message: string }
   | { status: 'ready'; albums: SpotifyArtistAlbum[]; fetchedAt: string; stale: boolean }
 
+type RefreshImageState = 'idle' | 'loading' | 'success' | 'notFound'
+
+interface ArtistImageCredit {
+  source: string
+  attribution?: { author?: string; license?: string; licenseUrl?: string; sourceUrl?: string }
+}
+
+// Nom lisible de la source d'un portrait. Sert à deux choses : créditer les
+// images sous licence CC (Commons/Wikipédia), et rendre visible d'un coup
+// d'œil quelles images proviennent d'une source propriétaire — l'information
+// à connaître avant toute distribution commerciale de l'app.
+const IMAGE_SOURCE_LABEL: Record<string, string> = {
+  'musicbrainz-commons': 'Wikimedia Commons',
+  wikipedia: 'Wikipédia',
+  theaudiodb: 'TheAudioDB',
+  discogs: 'Discogs',
+  deezer: 'Deezer',
+  itunes: 'Apple Music',
+}
+
 // Page Artiste (module 04) : discographie complète via l'API Spotify (cache
 // 7j côté main process, cf. artistAlbum.ts) — y compris les albums absents de
 // la bibliothèque locale, jamais téléchargés. Le dédoublonnage cosmétique par
@@ -46,6 +66,16 @@ export default function ArtistView({ artistId, artistName, onBack, onOpenAlbum, 
   const [viewMode, setViewMode] = useState<'tiles' | 'list'>('tiles')
   const [downloadingAlbums, setDownloadingAlbums] = useState<Set<string>>(new Set())
   const [loadingPlayAlbum, setLoadingPlayAlbum] = useState<string | null>(null)
+
+  // Gestion du portrait d'artiste
+  const [customImage, setCustomImage] = useState(false)
+  const [refreshImageState, setRefreshImageState] = useState<RefreshImageState>('idle')
+  const [settingCustomImage, setSettingCustomImage] = useState(false)
+  const [removingCustomImage, setRemovingCustomImage] = useState(false)
+  // Crédits du portrait (auteur + licence). Obligatoire pour les images
+  // Wikimedia Commons, dont les licences CC exigent de citer l'auteur dès
+  // qu'on redistribue l'image — donc dès que l'app sort du strict usage privé.
+  const [imageCredit, setImageCredit] = useState<ArtistImageCredit | null>(null)
 
   function load(forceRefresh: boolean) {
     if (forceRefresh) setRefreshing(true)
@@ -68,6 +98,30 @@ export default function ArtistView({ artistId, artistName, onBack, onOpenAlbum, 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [artistId])
 
+  // Réinitialise l'indicateur de rafraîchissement du portrait quand on change
+  // d'artiste.
+  useEffect(() => {
+    setRefreshImageState('idle')
+  }, [artistId])
+
+  // Les crédits sont lus dans le .meta du cache disque, donc APRÈS que le
+  // pipeline a téléchargé l'image. On les relit aussi après un
+  // rafraîchissement manuel, qui peut changer de source (et donc de licence).
+  useEffect(() => {
+    let cancelled = false
+    window.despote
+      .getArtistImageCredit(artistId)
+      .then((credit) => {
+        if (!cancelled) setImageCredit(credit)
+      })
+      .catch(() => {
+        if (!cancelled) setImageCredit(null)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [artistId, refreshImageState])
+
   // Regroupe par (nom normalisé + année de sortie) : plusieurs éditions
   // régionales/remasters du même album partagent cette clé. Représentant
   // affiché par défaut = celui avec le plus de titres (l'édition la plus
@@ -89,6 +143,57 @@ export default function ArtistView({ artistId, artistName, onBack, onOpenAlbum, 
 
   const hasMultiEditionGroups = groups.some((g) => g.editions.length > 1)
   const displayedAlbums = showAllEditions ? groups.flatMap((g) => g.editions) : groups.map((g) => g.representative)
+
+  // Rafraîchit le portrait de l'artiste : vide les caches et relance le
+  // pipeline de résolution (Spotify en dernier recours). Affiche un ✔ vert
+  // si trouvé, ✖ rouge si aucune source n'a abouti.
+  async function handleRefreshImage() {
+    setRefreshImageState('loading')
+    try {
+      const result = await window.despote.refreshImage(artistId)
+      if (result.ok) {
+        setRefreshImageState(result.found ? 'success' : 'notFound')
+      } else {
+        setRefreshImageState('idle')
+      }
+    } catch {
+      setRefreshImageState('idle')
+    }
+  }
+
+  // Ouvre le sélecteur de fichier pour choisir un portrait personnalisé.
+  // Le fichier est copié côté main process (artist-custom/). En cas de succès,
+  // on efface l'éventuel indicateur de rafraîchissement (✔/✖) précédent.
+  async function handleSetCustomImage() {
+    setSettingCustomImage(true)
+    try {
+      const result = await window.despote.setCustomImage(artistId)
+      if (result.ok) {
+        setCustomImage(true)
+        setRefreshImageState('idle')
+      }
+    } catch {
+      // Annulation du picker ou erreur silencieuse (le dialog est géré côté main)
+    } finally {
+      setSettingCustomImage(false)
+    }
+  }
+
+  // Supprime le portrait personnalisé : le pipeline retombe sur les sources
+  // API (TheAudioDB, MusicBrainz, etc.) puis Spotify en dernier recours.
+  async function handleRemoveCustomImage() {
+    setRemovingCustomImage(true)
+    try {
+      const result = await window.despote.removeCustomImage(artistId)
+      if (result.ok) {
+        setCustomImage(false)
+      }
+    } catch {
+      // Silencieux
+    } finally {
+      setRemovingCustomImage(false)
+    }
+  }
 
   // Télécharge tout l'album en un clic depuis la discographie : même
   // pipeline que le téléchargement titre par titre de la page Album
@@ -134,6 +239,33 @@ export default function ArtistView({ artistId, artistName, onBack, onOpenAlbum, 
     }
   }
 
+  // Icône du bouton de rafraîchissement du portrait selon l'état courant.
+  function renderRefreshImageIcon() {
+    switch (refreshImageState) {
+      case 'loading':
+        return <RefreshCw size={14} className="animate-spin" />
+      case 'success':
+        return <CheckCircle size={14} color="#16a34a" />
+      case 'notFound':
+        return <XCircle size={14} color="#dc2626" />
+      default:
+        return <RefreshCw size={14} />
+    }
+  }
+
+  function refreshImageTooltip(): string {
+    switch (refreshImageState) {
+      case 'loading':
+        return 'Recherche du portrait…'
+      case 'success':
+        return 'Portrait trouvé et mis à jour'
+      case 'notFound':
+        return 'Aucune source n\'a trouvé de portrait'
+      default:
+        return 'Rafraîchir le portrait depuis Spotify'
+    }
+  }
+
   return (
     <>
       <button className="view-back" onClick={onBack}>
@@ -143,6 +275,39 @@ export default function ArtistView({ artistId, artistName, onBack, onOpenAlbum, 
       <div className="playlist-hero">
         <div className="playlist-hero-cover">
           <ArtistImage artistId={artistId} size={160} alt="" />
+          {/* Boutons de gestion du portrait d'artiste */}
+          <div style={{ display: 'flex', gap: 4, justifyContent: 'center', marginTop: 6 }}>
+            <button
+              onClick={handleRefreshImage}
+              disabled={refreshImageState === 'loading'}
+              title={refreshImageTooltip()}
+            >
+              {renderRefreshImageIcon()}
+            </button>
+            <button
+              onClick={handleSetCustomImage}
+              disabled={settingCustomImage}
+              title="Définir un portrait personnalisé…"
+            >
+              {settingCustomImage ? <Spinner /> : <Upload size={14} />}
+            </button>
+            {customImage && (
+              <button
+                onClick={handleRemoveCustomImage}
+                disabled={removingCustomImage}
+                title="Supprimer le portrait personnalisé"
+              >
+                {removingCustomImage ? <Spinner /> : <Trash2 size={14} />}
+              </button>
+            )}
+          </div>
+          {imageCredit && !customImage && (
+            <p className="artist-image-credit">
+              {IMAGE_SOURCE_LABEL[imageCredit.source] ?? imageCredit.source}
+              {imageCredit.attribution?.author ? ` — ${imageCredit.attribution.author}` : ''}
+              {imageCredit.attribution?.license ? ` (${imageCredit.attribution.license})` : ''}
+            </p>
+          )}
         </div>
         <div className="playlist-hero-body">
           <h2 className="playlist-hero-title">{artistName}</h2>

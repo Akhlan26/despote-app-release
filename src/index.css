@@ -447,6 +447,20 @@ a {
   flex-shrink: 0;
 }
 
+/* Crédit du portrait d'artiste (source, auteur, licence). Discret par
+   construction : c'est une mention légale, pas une information de navigation —
+   mais elle doit rester lisible, les licences CC exigent une attribution
+   « raisonnable au regard du support ». */
+.artist-image-credit {
+  margin: 4px 0 0;
+  font-family: var(--font-mono);
+  font-size: 0.68rem;
+  line-height: 1.3;
+  color: var(--text-secondary);
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+
 .playlist-hero-body {
   flex: 1;
   min-width: 0;
@@ -1037,6 +1051,16 @@ a {
   display: flex;
   align-items: center;
   gap: 0.4em;
+  cursor: pointer;
+}
+
+/* Case à cocher d'un réglage, dans une carte des Réglages. */
+.checkbox-row {
+  display: flex;
+  align-items: center;
+  gap: 0.5em;
+  margin-top: 0.6em;
+  font-size: 0.85rem;
   cursor: pointer;
 }
 

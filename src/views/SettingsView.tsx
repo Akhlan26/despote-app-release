@@ -68,6 +68,13 @@ interface SettingsViewProps {
   youtubeCookiesBrowser: string | null
   onYoutubeCookiesBrowserChange: (browser: string | null) => void
 
+  artistImageProprietarySources: boolean
+  onArtistImageProprietarySourcesChange: (enabled: boolean) => void
+  // null = aucun passage en cours.
+  artistImageSync: { done: number; total: number; found: number; currentArtist: string } | null
+  onSyncArtistImages: () => void
+  onStopArtistImageSync: () => void
+
   onOpenDuplicates: () => void
 
   connected: boolean
@@ -193,6 +200,11 @@ export default function SettingsView(props: SettingsViewProps) {
     onThemeModeChange,
     onThemeAccentChange,
     youtubeCookiesBrowser,
+    artistImageProprietarySources,
+    onArtistImageProprietarySourcesChange,
+    artistImageSync,
+    onSyncArtistImages,
+    onStopArtistImageSync,
     onYoutubeCookiesBrowserChange,
     connected,
     usingExternalSource,
@@ -580,6 +592,51 @@ export default function SettingsView(props: SettingsViewProps) {
       <section className="settings-section">
         <div className="settings-section-header">
           <span className="settings-section-index">07</span>
+          <h2>Portraits d'artiste</h2>
+        </div>
+        <div className="card">
+          <p className="small-text">
+            Les portraits sont cherchés d'abord dans des bases ouvertes (MusicBrainz, Wikidata, Wikimedia Commons),
+            dont les images sont sous licence libre et affichées ici avec leur auteur et leur licence. Ces bases
+            seules ne couvrent qu'environ deux tiers des artistes.
+          </p>
+          <p className="small-text">
+            Deezer et Apple Music comblent le tiers restant (couverture quasi totale une fois activés), mais leurs
+            conditions d'utilisation encadrent l'usage commercial. Les laisser activés est sans conséquence pour un
+            usage privé ; les désactiver ramène l'app à des sources 100 % libres, au prix de portraits manquants.
+          </p>
+          <label className="checkbox-row">
+            <input
+              type="checkbox"
+              checked={artistImageProprietarySources}
+              onChange={(e) => onArtistImageProprietarySourcesChange(e.target.checked)}
+            />
+            Autoriser Deezer et Apple Music comme sources de portraits
+          </label>
+          <p className="small-text">
+            L'affichage d'un portrait ne déclenche jamais d'appel réseau : une grille d'artistes se peint
+            instantanément, avec la pochette d'un album de l'artiste tant qu'aucun portrait n'a encore été récupéré.
+            La récupération se fait ici, en une passe, et se poursuit là où elle s'est arrêtée si elle est
+            interrompue.
+          </p>
+          <div className="settings-actions">
+            <button onClick={onSyncArtistImages} disabled={artistImageSync !== null}>
+              {artistImageSync !== null ? <Spinner /> : null} Récupérer les portraits manquants
+            </button>
+            {artistImageSync !== null && <button onClick={onStopArtistImageSync}>Arrêter</button>}
+          </div>
+          {artistImageSync !== null && (
+            <p className="small-text">
+              {artistImageSync.done} / {artistImageSync.total} artistes — {artistImageSync.found} portraits trouvés
+              {artistImageSync.currentArtist ? ` · ${artistImageSync.currentArtist}` : ''}
+            </p>
+          )}
+        </div>
+      </section>
+
+      <section className="settings-section">
+        <div className="settings-section-header">
+          <span className="settings-section-index">08</span>
           <h2>Sauvegarde</h2>
         </div>
         <div className="card">
@@ -615,7 +672,7 @@ export default function SettingsView(props: SettingsViewProps) {
 
       <section className="settings-section">
         <div className="settings-section-header">
-          <span className="settings-section-index">08</span>
+          <span className="settings-section-index">09</span>
           <h2>Sources</h2>
         </div>
         <SourcesSection

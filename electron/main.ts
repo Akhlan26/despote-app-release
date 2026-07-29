@@ -75,8 +75,17 @@ import {
   enqueueGhostTrackDownload,
   resolveAlbumSpotifyId,
   getSpotifyCoverFile,
-  getArtistImageFile,
+  getSpotifyImageFromMemory,
+  SPOTIFY_MEMORY_PREFIX,
   getLocalSpotifyTrackIds,
+  setArtistCustomImage,
+  removeArtistCustomImage,
+  refreshArtistImage,
+  getArtistImageCredit,
+  getArtistImageFileFast,
+  syncAllArtistImages,
+  isArtistImageSyncing,
+  requestArtistImageSyncStop,
   syncAllArtistDiscographies,
   isDiscographySyncing,
   ArtistNotLinkedError,
@@ -711,6 +720,69 @@ ipcMain.handle('artist:syncAllDiscographies', () => {
   return syncAllArtistDiscographies()
 })
 
+// Portrait custom : l'utilisateur choisit un fichier image local.
+ipcMain.handle('artist:setCustomImage', async (_event, artistId: unknown) => {
+  const id = Number(artistId)
+  if (!Number.isInteger(id) || id <= 0) return { ok: false as const }
+  const result = await dialog.showOpenDialog({
+    properties: ['openFile'],
+    filters: [{ name: 'Images', extensions: ['jpg', 'jpeg', 'png', 'webp', 'gif'] }],
+  })
+  if (result.canceled || !result.filePaths[0]) return { ok: false as const }
+  await setArtistCustomImage(id, result.filePaths[0])
+  return { ok: true as const }
+})
+
+ipcMain.handle('artist:removeCustomImage', async (_event, artistId: unknown) => {
+  const id = Number(artistId)
+  if (!Number.isInteger(id) || id <= 0) return { ok: false as const }
+  await removeArtistCustomImage(id)
+  return { ok: true as const }
+})
+
+// Rafraîchit le portrait d'un artiste : vide les caches et relance le pipeline.
+ipcMain.handle('artist:refreshImage', async (_event, artistId: unknown) => {
+  const id = Number(artistId)
+  if (!Number.isInteger(id) || id <= 0) return { ok: false as const }
+  const found = await refreshArtistImage(id)
+  return { ok: true as const, found }
+})
+
+// Passage groupé de résolution des portraits. Ne bloque pas la promesse IPC
+// pendant toute la durée (une bibliothèque de 1300 artistes prend un moment) :
+// la progression est poussée par événement, comme le téléchargement.
+ipcMain.handle('artist:syncAllImages', async () => {
+  if (isArtistImageSyncing()) return { reason: 'already-running' as const }
+  const result = await syncAllArtistImages((progress) => {
+    mainWindow?.webContents.send('artistImages:progress', progress)
+  })
+  mainWindow?.webContents.send('artistImages:finished', result)
+  return result
+})
+
+ipcMain.handle('artist:stopImageSync', () => {
+  requestArtistImageSyncStop()
+})
+
+ipcMain.handle('artist:isImageSyncing', () => isArtistImageSyncing())
+
+// Crédits (auteur + licence) du portrait servi. Lecture seule d'un fichier du
+// cache déjà écrit par le main process — aucune entrée utilisateur en jeu.
+ipcMain.handle('artist:getImageCredit', async (_event, artistId: unknown) => {
+  const id = Number(artistId)
+  if (!Number.isInteger(id) || id <= 0) return null
+  return getArtistImageCredit(id)
+})
+
+// Réglage des sources propriétaires (Deezer/iTunes). La valeur écrite est
+// contrainte à 'on'/'off' ici plutôt que de laisser passer ce que le renderer
+// envoie : app_state est une whitelist de clés, pas de valeurs.
+ipcMain.handle('artist:getProprietarySources', () => getAppState('artistImageProprietarySources') !== 'off')
+
+ipcMain.handle('artist:setProprietarySources', (_event, enabled: unknown) => {
+  setAppState('artistImageProprietarySources', enabled === true ? 'on' : 'off')
+})
+
 ipcMain.handle('album:getTracks', (_event, albumSpotifyId: unknown, forceRefresh?: unknown) =>
   getAlbumTracks(assertSpotifyId(albumSpotifyId, 'albumSpotifyId'), forceRefresh === true),
 )
@@ -761,6 +833,12 @@ if (!app.isPackaged && process.env.DESPOTE_E2E_SEED === '1') {
 // seulement le typage TS, qui n'est qu'une contrainte de compilation côté
 // renderer) : une clé hors whitelist est rejetée plutôt que d'ouvrir un
 // stockage clé/valeur arbitraire.
+// 'artistImageProprietarySources' est volontairement ABSENTE de cette liste :
+// elle n'accepte que 'on'/'off' et dispose de ses propres handlers
+// (artist:getProprietarySources / artist:setProprietarySources) qui
+// contraignent la valeur. L'exposer via le canal générique app:setState
+// laisserait le renderer y écrire une chaîne quelconque — sans gravité, mais
+// sans raison non plus.
 const APP_STATE_KEYS: readonly AppStateKey[] = ['playback', 'theme', 'youtubeCookiesBrowser', 'onboardingSource']
 
 function assertAppStateKey(key: unknown): AppStateKey {
@@ -1218,9 +1296,27 @@ app.whenReady().then(async () => {
       // la route 'cover' ci-dessus.
       if (url.host === 'artist-image') {
         const artistId = Number(url.pathname.replace(/^\//, ''))
-        if (!Number.isInteger(artistId)) return new Response('Introuvable', { status: 404 })
-        const image = await getArtistImageFile(artistId)
+        if (!Number.isInteger(artistId) || artistId <= 0) return new Response('Introuvable', { status: 404 })
+        // Voie RAPIDE (disque seul, jamais le réseau) : une grille de 1300+
+        // artistes émet autant de requêtes sur cette route, et la résolution
+        // complète est sérialisée à 1,1 s par artiste par la politique
+        // MusicBrainz — l'appeler ici laissait l'écran blanc pendant des
+        // dizaines de minutes. La résolution réseau a lieu ailleurs, dans le
+        // passage groupé syncAllArtistImages (Réglages).
+        const image = await getArtistImageFileFast(artistId)
         if (!image) return new Response('Introuvable', { status: 404 })
+        // Portrait Spotify en cache mémoire (pas de fichier disque).
+        if (image.path.startsWith(SPOTIFY_MEMORY_PREFIX)) {
+          const memId = Number(image.path.slice(SPOTIFY_MEMORY_PREFIX.length))
+          const mem = getSpotifyImageFromMemory(memId)
+          if (mem) {
+            return new Response(new Uint8Array(mem.buffer), {
+              status: 200,
+              headers: { 'Content-Type': mem.contentType },
+            })
+          }
+          return new Response('Introuvable', { status: 404 })
+        }
         const stream = fsSync.createReadStream(image.path)
         return new Response(Readable.toWeb(stream) as unknown as ReadableStream, {
           status: 200,
@@ -1289,8 +1385,9 @@ app.whenReady().then(async () => {
           'Content-Type': contentType,
         },
       })
-    } catch {
-      return new Response('Introuvable', { status: 404 })
+    } catch (err) {
+      logError('handled', err instanceof Error ? err : new Error(String(err)))
+      return new Response('Introuvable', { status: 404, headers: { 'Content-Type': 'text/plain; charset=utf-8' } })
     }
   })
 

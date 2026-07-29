@@ -27,7 +27,7 @@ Toute divergence constatée se **signale**, ne se tranche pas silencieusement. C
 | 2 | Sauvegarde / restauration | `06_MODULE_SAUVEGARDE.md` | ✅ **Clôturé 21/07** — tests manuels §6 reportés en fin de projet (décision utilisateur), à faire avant distribution | Aucune |
 | 3 | Sync incrémentale (`snapshot_id`) | `02_MODULE_SYNC_INCREMENTALE.md` | ✅ **Clôturé 21/07** — tests manuels §6 reportés en fin de projet (décision utilisateur), à faire avant distribution | Infra de migrations (incluse dans le module) |
 | 4 | Sources légitimes (SFTP/dossier réseau/2e compte) | `03_MODULE_SOURCES_LEGITIMES.md` | ✅ **Clôturé 21/07** — tests manuels §5 reportés en fin de projet (décision utilisateur), à faire avant distribution | 01 (moteur), 02 (migrations) |
-| 5 | Pages Artiste/Album | `04_MODULE_PAGES_ARTISTE_ALBUM.md` | ⬜ Après Phase 2 | 02 (migrations) |
+| 5 | Pages Artiste/Album | `04_MODULE_PAGES_ARTISTE_ALBUM.md` | ✅ **Clôturé 28/07** — tests manuels §6 (11 tests) reportés en fin de projet (décision utilisateur), à faire avant distribution | 02 (migrations) |
 | 6 | Scan local + push métadonnées vers Spotify | `05_MODULE_SCAN_LOCAL_PUSH.md` | ⬜ Après Phase 2 | 01, 02, 03, 07 |
 | T | Outillage (`audit.ps1` v2, maintenance) | `07_OUTILLAGE_AUDIT.md` | ✅ **Clôturé 27/07** — codé/testé le 25/07, statut confirmé le 27/07 après ré-exécution complète (voir Journal du module) | Aucune |
 

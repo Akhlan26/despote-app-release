@@ -22,7 +22,20 @@ import { getDb } from '../db/connection'
 // de Client ID/OAuth Spotify (cf. le gating dans App.tsx). Absence de clé =
 // profil créé avant ce champ (ou onboarding jamais terminé) ; le gating
 // retombe alors sur la présence d'un Client ID, comme avant.
-export type AppStateKey = 'playback' | 'theme' | 'youtubeCookiesBrowser' | 'onboardingSource'
+// artistImageProprietarySources ('on' | 'off') : autorise ou non les sources
+// de portraits d'artiste dont les CGU encadrent l'usage commercial (Deezer,
+// iTunes) — cf. artistAlbum.ts::fetchArtistImageUrl. Activé par défaut (clé
+// absente = 'on') parce que sans elles la couverture mesurée le 29/07/2026
+// plafonne à 65 % des artistes contre ~100 % avec ; le réglage existe pour
+// pouvoir repasser l'app en 100 % sources ouvertes (MusicBrainz / Wikidata /
+// Commons, licences CC) d'un seul geste le jour d'une distribution
+// commerciale, sans retoucher le code.
+export type AppStateKey =
+  | 'playback'
+  | 'theme'
+  | 'youtubeCookiesBrowser'
+  | 'onboardingSource'
+  | 'artistImageProprietarySources'
 
 // Stockage générique clé/valeur (JSON côté appelant) pour l'état d'UI à faire
 // traverser les redémarrages — pour l'instant la reprise de la dernière

@@ -89,7 +89,7 @@ interface PaginatedResponse<T> {
 // rateLimitError.ts directement.
 export { SpotifyRateLimitedError }
 
-async function spotifyFetch<T>(url: string): Promise<T> {
+export async function spotifyFetch<T>(url: string): Promise<T> {
   for (;;) {
     const token = await getValidAccessToken()
     const res = await fetch(url, { headers: { Authorization: `Bearer ${token}` } })

@@ -20,6 +20,7 @@ import { usePlayback, type ResumeState } from './hooks/usePlayback'
 import { useMediaSession } from './hooks/useMediaSession'
 import { useTheme } from './hooks/useTheme'
 import { useYoutubeCookiesBrowser } from './hooks/useYoutubeCookiesBrowser'
+import { useArtistImageSources } from './hooks/useArtistImageSources'
 import { shuffleArray } from './lib/shuffle'
 import { formatIpcError } from './lib/format'
 import { withViewTransition } from './lib/viewTransition'
@@ -314,6 +315,7 @@ export default function App({ activeProfile, onSwitchProfile }: AppProps) {
   })
   const theme = useTheme()
   const youtubeCookies = useYoutubeCookiesBrowser()
+  const artistImageSources = useArtistImageSources()
 
   const mergeTracksIntoCache = useCallback((tracks: LibraryTrack[]) => {
     setTrackCache((prev) => {
@@ -1769,6 +1771,11 @@ export default function App({ activeProfile, onSwitchProfile }: AppProps) {
                 onThemeAccentChange={theme.setAccent}
                 youtubeCookiesBrowser={youtubeCookies.browser}
                 onYoutubeCookiesBrowserChange={youtubeCookies.setBrowser}
+                artistImageProprietarySources={artistImageSources.proprietaryEnabled}
+                onArtistImageProprietarySourcesChange={artistImageSources.setProprietaryEnabled}
+                artistImageSync={artistImageSources.sync}
+                onSyncArtistImages={artistImageSources.startSync}
+                onStopArtistImageSync={artistImageSources.stopSync}
                 connected={connected}
                 usingExternalSource={onboardingSource === 'external'}
                 authError={authError}

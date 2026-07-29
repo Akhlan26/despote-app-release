@@ -284,6 +284,53 @@ const despoteApi = {
     skipped: number
     retryAfterSeconds?: number
   }> => ipcRenderer.invoke('artist:syncAllDiscographies'),
+  setCustomImage: (artistId: number): Promise<{ ok: boolean }> =>
+    ipcRenderer.invoke('artist:setCustomImage', artistId),
+  removeCustomImage: (artistId: number): Promise<{ ok: boolean }> =>
+    ipcRenderer.invoke('artist:removeCustomImage', artistId),
+  refreshImage: (artistId: number): Promise<{ ok: boolean; found: boolean }> =>
+    ipcRenderer.invoke('artist:refreshImage', artistId),
+  // Passage groupé de résolution des portraits (Réglages). L'affichage ne
+  // déclenche plus aucun appel réseau : c'est ici que la résolution a lieu.
+  syncAllArtistImages: (): Promise<{
+    reason: 'done' | 'stopped' | 'already-running'
+    total?: number
+    found?: number
+    missing?: number
+  }> => ipcRenderer.invoke('artist:syncAllImages'),
+  stopArtistImageSync: (): Promise<void> => ipcRenderer.invoke('artist:stopImageSync'),
+  isArtistImageSyncing: (): Promise<boolean> => ipcRenderer.invoke('artist:isImageSyncing'),
+  onArtistImagesProgress: (
+    callback: (progress: { done: number; total: number; found: number; currentArtist: string }) => void,
+  ): (() => void) => {
+    const listener = (_e: unknown, progress: { done: number; total: number; found: number; currentArtist: string }) =>
+      callback(progress)
+    ipcRenderer.on('artistImages:progress', listener)
+    return () => ipcRenderer.removeListener('artistImages:progress', listener)
+  },
+  onArtistImagesFinished: (
+    callback: (result: { reason: string; total: number; found: number; missing: number }) => void,
+  ): (() => void) => {
+    const listener = (_e: unknown, result: { reason: string; total: number; found: number; missing: number }) =>
+      callback(result)
+    ipcRenderer.on('artistImages:finished', listener)
+    return () => ipcRenderer.removeListener('artistImages:finished', listener)
+  },
+  // Crédits du portrait servi (auteur + licence). null quand l'image ne vient
+  // pas d'une source à attribution — portrait custom, pochette locale, Spotify.
+  getArtistImageCredit: (
+    artistId: number,
+  ): Promise<{
+    source: string
+    attribution?: { author?: string; license?: string; licenseUrl?: string; sourceUrl?: string }
+  } | null> => ipcRenderer.invoke('artist:getImageCredit', artistId),
+  // Sources de portraits dont les CGU encadrent l'usage commercial (Deezer,
+  // iTunes) : activées par défaut, désactivables pour repasser l'app en
+  // 100 % sources ouvertes.
+  getArtistImageProprietarySources: (): Promise<boolean> =>
+    ipcRenderer.invoke('artist:getProprietarySources'),
+  setArtistImageProprietarySources: (enabled: boolean): Promise<void> =>
+    ipcRenderer.invoke('artist:setProprietarySources', enabled),
   enqueueGhostTrackDownload: (spotifyTrackId: string): Promise<{ enqueued: boolean }> =>
     ipcRenderer.invoke('download:enqueueGhostTrack', spotifyTrackId),
   resolveAlbumSpotifyId: (albumId: number): Promise<string | null> =>
