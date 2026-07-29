@@ -107,6 +107,12 @@ public interface IAudioSessionControl2 {
 public static class AudioHelper {
     public static bool HasOtherActiveSession(int ourPid) {
         try {
+            string cheminDespote = null;
+            try {
+                var p = System.Diagnostics.Process.GetProcessById(ourPid);
+                cheminDespote = p.MainModule.FileName;
+            } catch { }
+
             IMMDeviceEnumerator enumerator = (IMMDeviceEnumerator)new _MMDeviceEnumerator();
             IMMDevice device;
             int hr = enumerator.GetDefaultAudioEndpoint(
@@ -136,7 +142,13 @@ public static class AudioHelper {
                 if (state == AudioSessionState.Active) {
                     uint pid;
                     session2.GetProcessId(out pid);
-                    if (pid != 0 && pid != (uint)ourPid) return true;
+                    if (pid == 0) continue;
+                    try {
+                        var proc = System.Diagnostics.Process.GetProcessById((int)pid);
+                        string cheminSession = proc.MainModule.FileName;
+                        if (!string.Equals(cheminSession, cheminDespote, StringComparison.OrdinalIgnoreCase))
+                            return true;
+                    } catch { }
                 }
             }
             return false;
