@@ -115,16 +115,16 @@ public interface IAudioMeterInformation {
 public static class AudioHelper {
     public static List<string> Diagnostics = new List<string>();
 
-    public static bool HasOtherActiveSession(int ourPid, string notreChemin) {
+    public static bool HasOtherActiveSession(int ourPid, string notreChemin, string nosPidsCsv) {
         Diagnostics.Clear();
         try {
             var nosPids = new System.Collections.Generic.HashSet<uint>();
-            try {
-                foreach (var p in System.Diagnostics.Process.GetProcessesByName("electron")) {
-                    try { nosPids.Add((uint)p.Id); } catch { }
+            nosPids.Add((uint)ourPid);
+            if (!string.IsNullOrEmpty(nosPidsCsv)) {
+                foreach (var s in nosPidsCsv.Split(',')) {
+                    if (uint.TryParse(s, out uint parsed)) nosPids.Add(parsed);
                 }
-                nosPids.Add((uint)ourPid);
-            } catch { nosPids.Add((uint)ourPid); }
+            }
             Diagnostics.Add("DIAG_SELF cheminDespote=" + (notreChemin ?? "null") + " nbNosPids=" + nosPids.Count);
 
             IMMDeviceEnumerator enumerator = (IMMDeviceEnumerator)new _MMDeviceEnumerator();
@@ -212,11 +212,29 @@ catch { Write-Output "ADD_TYPE_ERROR:$($_.Exception.Message)" ; exit 1 }
 
 $cheminDespote = try { ([System.Diagnostics.Process]::GetProcessById($pidDespote)).MainModule.FileName } catch { "inconnu" }
 Write-Output "DIAG_OURPID=$pidDespote DIAG_CHEMIN_DESPOTE=$cheminDespote"
+
+# Construit la liste de tous les PID descendants (BFS) pour exclure tous
+# les sous-processus Electron de la détection. Get-CimInstance est fiable
+# car le processus PowerShell est un enfant direct d'Electron.
+$tousNosPids = @($pidDespote)
+$idx = 0
+while ($idx -lt $tousNosPids.Count) {
+    $courant = $tousNosPids[$idx]
+    $idx++
+    $enfants = try {
+        @(Get-CimInstance Win32_Process -Filter "ParentProcessId = $courant" -ErrorAction Stop | ForEach-Object { $_.ProcessId })
+    } catch { @() }
+    foreach ($e in $enfants) {
+        if ($e -notin $tousNosPids) { $tousNosPids += $e }
+    }
+}
+$nosPidsCsv = $tousNosPids -join ','
+
 Write-Output "started"
 $dernier = ""
 while ($true) {
     try {
-        $autre = [AudioHelper]::HasOtherActiveSession($pidDespote, $cheminDespoteLit)
+        $autre = [AudioHelper]::HasOtherActiveSession($pidDespote, $cheminDespoteLit, $nosPidsCsv)
         foreach ($ligne in [AudioHelper]::Diagnostics) { Write-Output $ligne }
         $etat = if ($autre) { "other_playing" } else { "silent" }
         if ($etat -ne $dernier) {
@@ -266,8 +284,10 @@ export function createAudioFocusMonitor(): AudioFocusMonitor {
         continue
       }
       if (trimmed === 'other_playing') {
+        console.log('[audioFocusMonitor] >>> other_playing')
         emitter.emit('interrupted')
       } else if (trimmed === 'silent') {
+        console.log('[audioFocusMonitor] >>> silent')
         emitter.emit('resumed')
       }
     }
