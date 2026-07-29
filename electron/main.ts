@@ -37,6 +37,8 @@ import {
   refreshArtistImage,
   getArtistImageCredit,
   getArtistImageFileFast,
+  setUserArtistOverride,
+  setUserAlbumOverride,
   syncAllArtistImages,
   isArtistImageSyncing,
   requestArtistImageSyncStop,
@@ -571,6 +573,34 @@ ipcMain.handle('artist:refreshImage', async (_event, artistId: unknown) => {
   if (!Number.isInteger(id) || id <= 0) return { ok: false as const }
   const found = await refreshArtistImage(id)
   return { ok: true as const, found }
+})
+
+// Override utilisateur pour le portrait d'un artiste. Ouvre un sélecteur de
+// fichier natif (jamais un chemin tapé à la main par le renderer), copie le
+// fichier dans user-overrides/artists/<artistId>.img (+ .meta).
+ipcMain.handle('artist:setOverrideImage', async (_event, artistId: unknown) => {
+  const id = Number(artistId)
+  if (!Number.isInteger(id) || id <= 0) return { ok: false as const }
+  const result = await dialog.showOpenDialog({
+    properties: ['openFile'],
+    filters: [{ name: 'Images', extensions: ['jpg', 'jpeg', 'png', 'webp', 'gif', 'bmp'] }],
+  })
+  if (result.canceled || !result.filePaths[0]) return { ok: false as const }
+  await setUserArtistOverride(id, result.filePaths[0])
+  return { ok: true as const }
+})
+
+// Override utilisateur pour la pochette d'un album.
+ipcMain.handle('album:setOverrideImage', async (_event, albumId: unknown) => {
+  const id = Number(albumId)
+  if (!Number.isInteger(id) || id <= 0) return { ok: false as const }
+  const result = await dialog.showOpenDialog({
+    properties: ['openFile'],
+    filters: [{ name: 'Images', extensions: ['jpg', 'jpeg', 'png', 'webp', 'gif', 'bmp'] }],
+  })
+  if (result.canceled || !result.filePaths[0]) return { ok: false as const }
+  await setUserAlbumOverride(id, result.filePaths[0])
+  return { ok: true as const }
 })
 
 // Passage groupé de résolution des portraits. Ne bloque pas la promesse IPC

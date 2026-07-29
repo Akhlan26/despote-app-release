@@ -248,6 +248,19 @@ const MIGRATIONS: Migration[] = [
       db.exec("UPDATE app_state SET key = 'external_client_id' WHERE key = 'spo' || 'tify_client_id'")
     },
   },
+  {
+    // Module 12 (Métadonnées noyau, cf. 12_METADONNEES_NOYAU.md §3).
+    // MBID comme identifiant d'identité du noyau, coexiste sans dépendance
+    // avec external_artist_id (plugin). Index unique PARTIEL : plusieurs NULL
+    // tolérés (artistes absents de MusicBrainz, autoproduits, etc.).
+    version: 9,
+    up(db) {
+      if (!hasColumn(db, 'artists', 'mbid')) {
+        db.exec('ALTER TABLE artists ADD COLUMN mbid TEXT')
+        db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_artists_mbid ON artists(mbid) WHERE mbid IS NOT NULL')
+      }
+    },
+  },
 ]
 
 export const LATEST_VERSION = MIGRATIONS.length > 0 ? MIGRATIONS[MIGRATIONS.length - 1].version : 1

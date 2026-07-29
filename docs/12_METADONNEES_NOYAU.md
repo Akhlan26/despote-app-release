@@ -1,8 +1,9 @@
 # Module 12 — Métadonnées noyau (MusicBrainz + Cover Art Archive)
 
-> **Statut : ⬜ Phase 3, documentation seule.** Aucun code écrit pour cette phase — mais s'appuie
-> sur une brique déjà construite et vérifiée le 28/07/2026 dans le cadre du module 04 (portraits
-> d'artiste), à relocaliser plutôt qu'à réinventer (`11_PLUGIN_SPOTIFY.md §3`).
+> **Statut : ✅ Codé le 29/07/2026** — extraction + backfill MBID + Cover Art Archive + repli croisé
+> + overrides utilisateur. `npm run typecheck` et `npm run build` verts. S'appuie sur la brique
+> déjà construite le 28/07/2026 dans le cadre du module 04 (portraits d'artiste), relocalisée
+> ici plutôt que réinventée (`11_PLUGIN_SPOTIFY.md §3`).
 > **Principe directeur (rappelé) :** cette source de métadonnées doit fonctionner sans aucun
 > plugin installé — c'est elle qui rend le principe "le noyau fonctionne intégralement sans
 > plugin" vrai pour tout ce qui touche portraits, désambiguïsation d'artiste et, à terme,
@@ -215,4 +216,25 @@ Termine par le rituel des 5 failles (§8 de DESPOTE_PHASE1.md).
 
 ## Journal des écarts
 
-*(vide — aucun code écrit pour cette phase)*
+- **29/07/2026 — Module codé.** Extraction de toutes les fonctions image/métadonnées
+  d'`electron/library/artistAlbum.ts` vers le nouveau `electron/library/coreMetadata.ts`.
+  `artistAlbum.ts` ne conserve que `listArtists` + `ArtistSummary` (son unique fonction
+  non-image) et réexporte tout le reste pour la rétrocompatibilité.
+  - **Migration v9** : `artists.mbid TEXT`, index unique partiel `WHERE mbid IS NOT NULL`.
+  - **Backfill paresseux** : `ensureArtistMbid()` appelle MusicBrainz par nom (throttlé),
+    cache `core:artist-mbid:<id>` TTL 24h-introuvable/5ans-trouvé, persisté dans la colonne.
+  - **Cover Art Archive** : `fetchCoverArtArchive(mbidReleaseGroup)` → cache disque
+    `album-cover-cache/`, même schéma `.img`+`.meta` que les portraits.
+  - **Repli croisé** : `getArtistImageFile`/`getArtistImageFileFast` servent la pochette
+    d'un album de l'artiste si aucun portrait dédié n'existe ; `artistPortraitFallbackForAlbum`
+    pour le chemin inverse. Ordre : override > dédié > repli croisé > localCoverForArtist > null.
+  - **Overrides utilisateur** : `setUserArtistOverride`/`setUserAlbumOverride` copient le
+    fichier dans `user-overrides/artists/` et `user-overrides/albums/` (dossier distinct du
+    cache automatique, jamais nettoyé). `.meta` voisin avec `contentType`. Les anciens
+    fichiers dans `artist-custom/` sont migrés automatiquement au premier accès.
+  - **IPC** : nouveaux canaux `artist:setOverrideImage` et `album:setOverrideImage`, chacun
+    avec `dialog.showOpenDialog` natif (filtre images), jamais un chemin tapé au renderer.
+  - Appels API MusicBrainz/Wikidata/Cover Art Archive reproduits et vérifiés via `fetch()`
+    depuis le main process avant de coder (cf. compte-rendu de session) : tous fonctionnels.
+  - `npm run typecheck` et `npm run build` verts. Pas de régression : toutes les fonctions
+    exportées existantes restent accessibles via `artistAlbum.ts` (réexport).
