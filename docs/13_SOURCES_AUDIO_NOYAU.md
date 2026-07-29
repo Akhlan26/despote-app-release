@@ -116,3 +116,4 @@ Termine par le rituel des 5 failles (§8 de DESPOTE_PHASE1.md).
 ## Journal des écarts
 
 - **29/07/2026** — Module 13/16 (Option B) implémenté : canal IPC `plugins:isEnabled` dans `electron/main.ts` + `electron/preload.ts`, `OnboardingWizard.tsx` écran 1 affiche "Se connecter à Spotify" uniquement si le plugin Spotify est présent et activé, "Mes fichiers" toujours visible et mis en avant visuellement (bordure verte #1db954) si Spotify n'est pas disponible. Les fichiers sous `electron/sources/` n'ont pas été modifiés.
+- **29/07/2026** — Gestion des plugins depuis Réglages : canaux IPC `plugins:list`/`plugins:enable`/`plugins:disable`, section "Modules" dans `SettingsView.tsx` (activé/désactivé par interrupteur segmenté). Corrections de messages d'erreur dans `loader.ts` (cause détaillée) et `migration.ts` (message de cause inclus). Migration v8 du plugin Spotify rendue idempotente si `spotify_client_id` existe déjà.

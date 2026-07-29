@@ -181,8 +181,17 @@ const migrations: PluginMigration[] = [
         }
       }
 
-      // app_state : external_client_id → spotify_client_id
-      db.exec("UPDATE app_state SET key = 'spotify_client_id' WHERE key = 'external_client_id'")
+      // app_state : external_client_id → spotify_client_id.
+      // Si spotify_client_id existe déjà (coexistence temporaire laissée par
+      // une migration noyau antérieure), on le garde (le plus récent a priori)
+      // et on supprime l'ancienne clé au lieu de la renommer — un UPDATE
+      // échouerait sur la contrainte UNIQUE de app_state.key.
+      const exists = db.prepare("SELECT 1 FROM app_state WHERE key = 'spotify_client_id'").get()
+      if (exists) {
+        db.exec("DELETE FROM app_state WHERE key = 'external_client_id'")
+      } else {
+        db.exec("UPDATE app_state SET key = 'spotify_client_id' WHERE key = 'external_client_id'")
+      }
     },
   },
 ]

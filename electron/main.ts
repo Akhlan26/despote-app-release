@@ -77,7 +77,7 @@ import { resolveWithinRoot } from './lib/pathGuard'
 import { logError, getErrorLogPath } from './lib/errorLog'
 import { EncryptionKeyUnavailableError } from './db/encryptionKey'
 import { getMusicRoot } from './download/musicRoot'
-import { initializePlugins, setCoreVersion, notifyPluginsProfileActivate, notifyPluginsProfileDeactivate, notifyPluginsAppQuit, getRemoteCoverFile, isPluginEnabled } from './plugins/loader'
+import { initializePlugins, setCoreVersion, notifyPluginsProfileActivate, notifyPluginsProfileDeactivate, notifyPluginsAppQuit, getRemoteCoverFile, isPluginEnabled, getLoadedPlugins, enablePlugin, disablePlugin } from './plugins/loader'
 
 // webSecurity reste activé (cf. createWindow) : Chromium bloque donc le
 // chargement de file:// depuis une page dont l'origine n'est pas file:// —
@@ -854,6 +854,22 @@ ipcMain.handle('sources:scan', async (_event, id: number) => {
 // renderer (par ex. pour décider d'afficher ou non l'entrée Spotify à l'écran
 // d'accueil). Ne dépend pas de getDb() — la Map plugins est en mémoire.
 ipcMain.handle('plugins:isEnabled', (_event, pluginId: string) => isPluginEnabled(pluginId))
+
+ipcMain.handle('plugins:list', () =>
+  getLoadedPlugins().map((p) => ({
+    id: p.manifest.id,
+    version: p.manifest.version,
+    enabled: p.enabled,
+  })),
+)
+
+ipcMain.handle('plugins:enable', (_event, pluginId: string) =>
+  enablePlugin(pluginId, (msg: string) => console.log(msg)),
+)
+
+ipcMain.handle('plugins:disable', (_event, pluginId: string) =>
+  disablePlugin(pluginId, (msg: string) => console.log(msg)),
+)
 
 // Ouvre le dossier de la bibliothèque dans l'explorateur Windows. shell.openPath
 // est l'API Electron dédiée à ça (pas de spawn manuel d'explorer.exe) ; le

@@ -128,6 +128,7 @@ export default function App({ activeProfile, onSwitchProfile }: AppProps) {
     retryAfterSeconds?: number
   } | null>(null)
   const [syncDiscographiesError, setSyncDiscographiesError] = useState<string | null>(null)
+  const [plugins, setPlugins] = useState<{ id: string; version: string; enabled: boolean }[]>([])
   // Affiché juste après un import déclenché depuis l'état vide de la
   // bibliothèque (pas depuis Réglages → réimporter, pour ne pas relancer ce
   // choix à chaque réimport d'un utilisateur déjà installé).
@@ -568,6 +569,7 @@ export default function App({ activeProfile, onSwitchProfile }: AppProps) {
     window.despote.dbHealth().then(setDbHealth).catch(() => setDbHealth('error'))
     window.despote.getBackupStatus().then(setBackupStatus)
     window.despote.listSources().then(setSources)
+    window.despote.listPlugins().then(setPlugins)
     window.despote.authStatus().then((s) => setConnected(s.connected))
     refreshDownloadStatus()
     refreshFailedTracks()
@@ -1039,6 +1041,15 @@ export default function App({ activeProfile, onSwitchProfile }: AppProps) {
 
   function refreshSources() {
     window.despote.listSources().then(setSources)
+  }
+
+  async function handleTogglePlugin(pluginId: string, enable: boolean) {
+    if (enable) {
+      await window.despote.enablePlugin(pluginId)
+    } else {
+      await window.despote.disablePlugin(pluginId)
+    }
+    window.despote.listPlugins().then(setPlugins)
   }
 
   async function handleCreateSource(
@@ -1833,6 +1844,9 @@ export default function App({ activeProfile, onSwitchProfile }: AppProps) {
                 sourceScanProgress={sourceScanProgress}
                 sourceScanResult={sourceScanResult}
                 sourceScanError={sourceScanError}
+
+                plugins={plugins}
+                onTogglePlugin={handleTogglePlugin}
               />
             )}
           </>

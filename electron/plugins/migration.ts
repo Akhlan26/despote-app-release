@@ -18,7 +18,8 @@ export class PluginMigrationError extends Error {
     public readonly version: number,
     cause: unknown,
   ) {
-    super(`[${pluginId}] La migration de schéma vers la version ${version} a échoué.`, { cause })
+    const causeMsg = cause instanceof Error ? cause.message : String(cause)
+    super(`[${pluginId}] La migration de schéma vers la version ${version} a échoué — ${causeMsg}`, { cause })
     this.name = 'PluginMigrationError'
   }
 }

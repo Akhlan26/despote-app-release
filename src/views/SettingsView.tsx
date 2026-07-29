@@ -179,6 +179,9 @@ interface SettingsViewProps {
   sourceScanProgress: ScanProgress | null
   sourceScanResult: ScanSummary | null
   sourceScanError: string | null
+
+  plugins: { id: string; version: string; enabled: boolean }[]
+  onTogglePlugin: (pluginId: string, enable: boolean) => void
 }
 
 // Les playlists (créer/renommer/supprimer/télécharger) ne sont plus gérées
@@ -263,6 +266,8 @@ export default function SettingsView(props: SettingsViewProps) {
     sourceScanProgress,
     sourceScanResult,
     sourceScanError,
+    plugins,
+    onTogglePlugin,
   } = props
 
   return (
@@ -688,6 +693,64 @@ export default function SettingsView(props: SettingsViewProps) {
           scanError={sourceScanError}
         />
       </section>
+
+      {plugins.length > 0 && (
+        <section className="settings-section">
+          <div className="settings-section-header">
+            <span className="settings-section-index">10</span>
+            <h2>Modules</h2>
+          </div>
+          <div className="card">
+            <p className="small-text">
+              Les modules ajoutent des fonctionnalités à l'app (import externe, téléchargement
+              de titres...). Chaque module s'active et se désactive ici — désactivé, aucun de
+              ses boutons ou menus ne sera visible ailleurs dans l'app.
+            </p>
+            {plugins.map((p) => (
+              <div key={p.id} className="settings-row" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
+                <div>
+                  <strong>{pluginLabel(p.id)}</strong>{' '}
+                  <span className="small-text">v{p.version}</span>
+                  <br />
+                  <span className="small-text">{pluginDescription(p.id)}</span>
+                </div>
+                <div className="segmented" role="group" aria-label={`État du module ${p.id}`}>
+                  <button
+                    aria-pressed={p.enabled}
+                    onClick={() => onTogglePlugin(p.id, true)}
+                  >
+                    Activé
+                  </button>
+                  <button
+                    aria-pressed={!p.enabled}
+                    onClick={() => onTogglePlugin(p.id, false)}
+                  >
+                    Désactivé
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
     </>
   )
+}
+
+function pluginLabel(id: string): string {
+  switch (id) {
+    case 'spotify':
+      return 'Spotify'
+    default:
+      return id
+  }
+}
+
+function pluginDescription(id: string): string {
+  switch (id) {
+    case 'spotify':
+      return 'Connexion à un compte Spotify, import de playlists et titres likés, téléchargement via spotDL.'
+    default:
+      return ''
+  }
 }

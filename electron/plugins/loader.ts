@@ -185,7 +185,8 @@ function activatePlugin(
       runPluginMigrations(manifest.id, db, mod.migrations)
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err)
-      log(`Plugin "${manifest.id}" : échec des migrations — désactivé. ${msg}`)
+      const causeDetail = err instanceof Error && err.cause ? ` (cause: ${err.cause instanceof Error ? err.cause.message : String(err.cause)})` : ''
+      log(`Plugin "${manifest.id}" : échec des migrations — désactivé. ${msg}${causeDetail}`)
       setPluginEnabledFlag(manifest.id, false)
       return null
     }

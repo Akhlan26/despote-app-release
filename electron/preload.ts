@@ -478,6 +478,10 @@ const despoteApi = {
   },
 
   isPluginEnabled: (pluginId: string): Promise<boolean> => ipcRenderer.invoke('plugins:isEnabled', pluginId),
+  listPlugins: (): Promise<{ id: string; version: string; enabled: boolean }[]> =>
+    ipcRenderer.invoke('plugins:list'),
+  enablePlugin: (pluginId: string): Promise<boolean> => ipcRenderer.invoke('plugins:enable', pluginId),
+  disablePlugin: (pluginId: string): Promise<boolean> => ipcRenderer.invoke('plugins:disable', pluginId),
 }
 
 contextBridge.exposeInMainWorld('despote', despoteApi)
