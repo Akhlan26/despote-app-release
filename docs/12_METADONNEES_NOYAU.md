@@ -238,3 +238,9 @@ Termine par le rituel des 5 failles (§8 de DESPOTE_PHASE1.md).
     depuis le main process avant de coder (cf. compte-rendu de session) : tous fonctionnels.
   - `npm run typecheck` et `npm run build` verts. Pas de régression : toutes les fonctions
     exportées existantes restent accessibles via `artistAlbum.ts` (réexport).
+  - **30/07/2026 — Vérification de non-régression.** Appels MusicBrainz (recherche artiste,
+  relations Wikidata), Wikidata (P18 portrait via Q20685120 — Perturbator), et Cover Art
+  Archive (5 release-groups Perturbator, tous `200 image/jpeg`) reproduits avec `fetch()`
+  depuis le main process réel : tous fonctionnels. `npm run typecheck` et `npm run build`
+  verts, `git status` clean. Module inchangé depuis le 29/07 — tout était déjà codé,
+  testé et commité dans la session précédente.
