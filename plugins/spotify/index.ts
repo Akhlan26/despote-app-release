@@ -38,9 +38,6 @@ import {
   resetPlaylistDownloadState,
 } from './download/playlistDownload'
 import {
-  getTracksByExternalIds,
-} from '../../electron/library/tracks'
-import {
   getArtistDiscography,
   getAlbumTracks,
   enqueueGhostTrackDownload,
@@ -52,7 +49,23 @@ import {
   getSpotifyCoverFile,
 } from './library/discography'
 import { killActiveSpotdlProcesses } from './download/spotdlRunner'
-import { registerRemoteCoverProvider } from '../../electron/plugins/loader'
+import { registerRemoteCoverProvider, registerDiscographyProvider } from '../../electron/plugins/loader'
+import type { SpotifyArtistAlbum } from './api'
+
+// Vocabulaire MusicBrainz (module 12) côté noyau : Spotify ne distingue
+// jamais live/compilation/remix/etc. autrement que par son groupe
+// "compilation" — secondaryTypes reste donc toujours vide, sauf pour ce seul
+// cas où on le rapproche du plus proche équivalent MusicBrainz (Compilation)
+// plutôt que de laisser un vrai album de compilation Spotify atterrir dans
+// la section "Albums studio" de la page Artiste (ArtistView.tsx, module 12 §3).
+function toPrimaryAndSecondaryTypes(albumType: SpotifyArtistAlbum['album_type']): {
+  primaryType: string
+  secondaryTypes: string[]
+} {
+  if (albumType === 'single') return { primaryType: 'Single', secondaryTypes: [] }
+  if (albumType === 'compilation') return { primaryType: 'Album', secondaryTypes: ['Compilation'] }
+  return { primaryType: 'Album', secondaryTypes: [] }
+}
 
 const SPOTIFY_ID_PATTERN = /^[A-Za-z0-9]{22}$/
 const assertSpotifyId = (v: unknown, label: string): string => {
@@ -221,13 +234,10 @@ export function activate(): void {
     'library:importFromSpotify',
     'library:syncIncremental',
     'library:reconcileLikedTracks',
-    'artist:getDiscography',
     'artist:syncAllDiscographies',
-    'album:getTracks',
     'download:enqueueGhostTrack',
     'album:resolveSpotifyId',
     'library:getLocalSpotifyTrackIds',
-    'library:getTracksByExternalIds',
     'download:enqueueAll',
     'download:status',
     'download:stop',
@@ -303,26 +313,12 @@ export function activate(): void {
   ipcMain.handle('library:syncIncremental', () => syncIncremental())
   ipcMain.handle('library:reconcileLikedTracks', () => reconcileLikedTracks())
 
-  ipcMain.handle('artist:getDiscography', async (_event, artistId: unknown, forceRefresh?: unknown) => {
-    try {
-      const result = await getArtistDiscography(assertId(artistId, 'artistId'), forceRefresh === true)
-      return { ok: true as const, ...result }
-    } catch (err) {
-      if (err instanceof ArtistNotLinkedError) return { ok: false as const, reason: 'not-linked' as const }
-      throw err
-    }
-  })
-
   ipcMain.handle('artist:syncAllDiscographies', () => {
     if (isDiscographySyncing()) {
       return Promise.resolve({ reason: 'already-running' as const, total: 0, synced: 0, skipped: 0 })
     }
     return syncAllArtistDiscographies()
   })
-
-  ipcMain.handle('album:getTracks', (_event, albumSpotifyId: unknown, forceRefresh?: unknown) =>
-    getAlbumTracks(assertSpotifyId(albumSpotifyId, 'albumSpotifyId'), forceRefresh === true),
-  )
 
   ipcMain.handle('download:enqueueGhostTrack', (_event, spotifyTrackId: unknown) =>
     enqueueGhostTrackDownload(assertSpotifyId(spotifyTrackId, 'spotifyTrackId')),
@@ -331,11 +327,6 @@ export function activate(): void {
   ipcMain.handle('album:resolveSpotifyId', (_event, albumId: unknown) => resolveAlbumSpotifyId(assertId(albumId, 'albumId')))
 
   ipcMain.handle('library:getLocalSpotifyTrackIds', () => getLocalSpotifyTrackIds())
-
-  ipcMain.handle('library:getTracksByExternalIds', (_event, externalIds: unknown) => {
-    if (!Array.isArray(externalIds)) throw new Error('externalIds invalide')
-    return getTracksByExternalIds(externalIds.map((id) => assertSpotifyId(id, 'externalId')))
-  })
 
   ipcMain.handle('download:enqueueAll', () => ({ enqueued: enqueuePendingTracks() }))
   ipcMain.handle('download:status', () => ({ ...getQueueSummary(), isDownloading: isDownloading() }))
@@ -434,6 +425,29 @@ export function activate(): void {
 
   registerRemoteCoverProvider(getSpotifyCoverFile)
 
+  // Discographie (Phase 3, module 11/12) : artist:getDiscography,
+  // album:getTracks et library:getTracksByExternalIds sont désormais des
+  // canaux IPC NOYAU (main.ts) — le plugin ne les enregistre plus lui-même,
+  // il s'enregistre comme fournisseur (retombe sur MusicBrainz côté noyau
+  // pour un artiste sans lien Spotify, cf. electron/plugins/loader.ts).
+  registerDiscographyProvider({
+    async getArtistDiscography(artistId, forceRefresh) {
+      try {
+        const result = await getArtistDiscography(artistId, forceRefresh)
+        return {
+          ok: true,
+          ...result,
+          albums: result.albums.map((a) => ({ ...a, ...toPrimaryAndSecondaryTypes(a.album_type) })),
+        }
+      } catch (err) {
+        if (err instanceof ArtistNotLinkedError) return { ok: false, reason: 'not-linked' }
+        throw err
+      }
+    },
+    getAlbumTracks: (albumExternalId, forceRefresh) =>
+      getAlbumTracks(assertSpotifyId(albumExternalId, 'albumExternalId'), forceRefresh),
+  })
+
   log('Plugin Spotify activé — handlers IPC enregistrés.')
 }
 
@@ -443,9 +457,8 @@ export function deactivate(): void {
     'settings:getSpotifyClientId', 'settings:setSpotifyClientId',
     'auth:validateClientId', 'auth:getRedirectUri', 'auth:openSpotifyDashboard',
     'library:importFromSpotify', 'library:syncIncremental', 'library:reconcileLikedTracks',
-    'library:getLocalSpotifyTrackIds', 'library:getTracksByExternalIds',
-    'artist:getDiscography', 'artist:syncAllDiscographies',
-    'album:getTracks', 'album:resolveSpotifyId',
+    'library:getLocalSpotifyTrackIds',
+    'artist:syncAllDiscographies', 'album:resolveSpotifyId',
     'download:enqueueGhostTrack', 'download:enqueueAll', 'download:status',
     'download:start', 'download:stop', 'download:retryFailed', 'download:listFailed',
     'download:retryFailedTrack', 'download:ignoreFailedTrack',

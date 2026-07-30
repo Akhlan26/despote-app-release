@@ -4,13 +4,23 @@ import { Spinner } from '../components/Indicators'
 import RemoteCover from '../components/RemoteCover'
 import TrackMenu from '../components/TrackMenu'
 import { formatDuration, formatIpcError } from '../lib/format'
-import type { SpotifyAlbumTrackSimplified } from '../../plugins/spotify/api'
+import type { ExternalAlbumTrackSimplified } from '../../electron/preload'
 import type { LibraryTrack, PlaylistOption } from '../lib/types'
 
 export interface AlbumMeta {
   images: { url: string }[]
   releaseDate: string
   albumType: string
+  // Contexte noyau optionnel (module 12 §4/§4bis) : id ARTISTE LOCAL,
+  // nécessaire à RemoteCover pour appliquer la chaîne de repli complète
+  // (override > Cover Art Archive > pochette locale > portrait artiste, cf.
+  // getAlbumCoverCore/coreDiscography.ts) plutôt qu'un simple fetch direct.
+  // Non renseigné aujourd'hui par le seul appelant (App.tsx,
+  // handleOpenAlbumFromDiscography) — hors périmètre de cette session, cf.
+  // Journal des écarts du module 12 : sans lui, la pochette de la page Album
+  // atteint quand même Cover Art Archive (étape 1), juste pas les étapes
+  // 0/2/3 de la chaîne.
+  coreArtistId?: number
 }
 
 interface AlbumViewProps {
@@ -38,13 +48,19 @@ interface AlbumViewProps {
 const ALBUM_TYPE_LABEL: Record<string, string> = {
   album: 'Album',
   single: 'Single',
+  ep: 'EP',
   compilation: 'Compilation',
 }
+
+// cf. ArtistView.tsx : un titre "fantôme" dont l'id est un MBID (discographie
+// noyau, coreDiscography.ts) n'a aucun fournisseur de fichier audio — pas de
+// bouton Télécharger fonctionnel à proposer pour celui-là.
+const RECORDING_MBID_SHAPE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 type LoadState =
   | { status: 'loading' }
   | { status: 'error'; message: string }
-  | { status: 'ready'; tracks: SpotifyAlbumTrackSimplified[]; fetchedAt: string; stale: boolean }
+  | { status: 'ready'; tracks: ExternalAlbumTrackSimplified[]; fetchedAt: string; stale: boolean }
 
 // Page Album (module 04) : tracklist complete via l'API externe, presents vs
 // fantômes déterminés localement (getTracksByExternalIds, zéro appel réseau
@@ -77,6 +93,15 @@ export default function AlbumView({
   // downloaded=false affiche encore le bouton Télécharger, via TrackMenu.
   const [localTracks, setLocalTracks] = useState<Map<string, LibraryTrack>>(new Map())
   const [downloading, setDownloading] = useState<Set<string>>(new Set())
+  // Présélection au simple clic, même mécanique que TrackTable.tsx (clic =
+  // surbrillance accent, double-clic = lecture) : par défaut (rien cliqué
+  // depuis le dernier changement de piste), c'est le titre EN COURS DE
+  // LECTURE qui la porte, cf. effectiveSelectedId plus bas. Indexée par id
+  // EXTERNE (t.id, toujours présent) plutôt que l'id local (absent pour un
+  // titre fantôme jamais téléchargé).
+  const [selectedExternalId, setSelectedExternalId] = useState<string | null>(null)
+  useEffect(() => setSelectedExternalId(null), [albumExternalId])
+  useEffect(() => setSelectedExternalId(null), [currentTrackId])
 
   function load(forceRefresh: boolean) {
     if (forceRefresh) setRefreshing(true)
@@ -125,6 +150,12 @@ export default function AlbumView({
 
   const totalSeconds = state.status === 'ready' ? state.tracks.reduce((acc, t) => acc + t.duration_ms / 1000, 0) : 0
 
+  // Id externe du titre EN COURS DE LECTURE (s'il appartient à cet album) :
+  // sert de présélection par défaut, même principe que TrackTable.tsx.
+  const currentExternalId =
+    state.status === 'ready' ? (state.tracks.find((t) => localTracks.get(t.id)?.id === currentTrackId)?.id ?? null) : null
+  const effectiveSelectedId = selectedExternalId ?? currentExternalId
+
   return (
     <>
       <button className="view-back" onClick={onBack}>
@@ -134,7 +165,14 @@ export default function AlbumView({
       <div className="playlist-hero">
         {meta && (
           <div className="playlist-hero-cover">
-            <RemoteCover images={meta.images} size={160} alt="" />
+            <RemoteCover
+              images={meta.images}
+              size={160}
+              alt=""
+              coreAlbumContext={
+                meta.coreArtistId != null ? { artistId: meta.coreArtistId, albumTitle: fallbackName } : undefined
+              }
+            />
           </div>
         )}
         <div className="playlist-hero-body">
@@ -186,7 +224,25 @@ export default function AlbumView({
             {state.tracks.map((t) => {
               const local = localTracks.get(t.id)
               return (
-                <tr key={t.id} className={local ? undefined : 'album-track-ghost'}>
+                <tr
+                  key={t.id}
+                  className={
+                    [
+                      local && local.id === currentTrackId ? 'active' : null,
+                      t.id === effectiveSelectedId ? 'selected' : null,
+                      local ? null : 'album-track-ghost',
+                    ]
+                      .filter(Boolean)
+                      .join(' ') || undefined
+                  }
+                  onClick={() => setSelectedExternalId(t.id)}
+                  // Double-clic = lecture directe (comme le bouton Lire), même
+                  // convention que TrackTable.tsx : rien à télécharger, pas de
+                  // stopPropagation nécessaire sur les boutons enfants.
+                  onDoubleClick={() =>
+                    local?.downloaded && (local.id === currentTrackId ? onTogglePlay() : handlePlay(local.id))
+                  }
+                >
                   <td style={{ textAlign: 'right' }}>{t.track_number}</td>
                   <td className="track-table-title">
                     <div className="track-cell-main">
@@ -218,6 +274,10 @@ export default function AlbumView({
                       </>
                     ) : downloading.has(t.id) ? (
                       <Spinner />
+                    ) : RECORDING_MBID_SHAPE.test(t.id) ? (
+                      <span className="small-text" title="Aucune source de téléchargement pour ce titre (catalogue MusicBrainz)">
+                        —
+                      </span>
                     ) : (
                       <button className="track-row-icon-btn" onClick={() => handleDownload(t.id)} title="Télécharger">
                         <Download size={16} />

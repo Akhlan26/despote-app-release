@@ -26,7 +26,17 @@ export function applySchema(db: Database.Database): void {
       -- en SQLite, donc pas de conflit entre titres en attente.
       file_path TEXT UNIQUE,
       lyrics_path TEXT,
-      added_at TEXT NOT NULL DEFAULT (datetime('now'))
+      added_at TEXT NOT NULL DEFAULT (datetime('now')),
+      -- Phase 3 — colonne noyau générique, anciennement spotify_id :
+      -- identifiant de catalogue externe, indépendant du plugin qui l'a fourni.
+      -- UNIQUE sur la colonne (pas un index partiel) : un external_id NULL
+      -- tolère les doublons (titre local sans id externe), un external_id
+      -- renseigné garantit l'absence de doublon d'import (même rôle que
+      -- spotify_id UNIQUE avant la Phase 3).
+      external_id TEXT UNIQUE,
+      -- Métadonnées brutes du catalogue externe (JSON). NULL pour un titre
+      -- importé depuis un dossier local (pas de source catalogue).
+      external_metadata_json TEXT
     );
     CREATE INDEX IF NOT EXISTS idx_tracks_album ON tracks(album_id);
     CREATE INDEX IF NOT EXISTS idx_tracks_artist ON tracks(artist_id);
@@ -35,7 +45,11 @@ export function applySchema(db: Database.Database): void {
     CREATE TABLE IF NOT EXISTS playlists (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       name TEXT NOT NULL,
-      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      -- Phase 3 — identifiant externe générique (anciennement spotify_id).
+      -- Sert de clé d'unification pour applyMerge (même playlist importée
+      -- depuis un catalogue externe).
+      external_id TEXT UNIQUE
     );
 
     CREATE TABLE IF NOT EXISTS playlist_tracks (

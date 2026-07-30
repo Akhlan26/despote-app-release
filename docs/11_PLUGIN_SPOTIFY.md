@@ -266,3 +266,17 @@ Termine par le rituel des 5 failles (§8 de DESPOTE_PHASE1.md).
     retirés — le mot `spotify` apparaît désormais normalement dans les
     fichiers du plugin où il est légitime, et `electron/db/migrations.ts`
     n'en contient aucune occurrence.
+- **30/07/2026 — Correction d'un écart signalé par ce même journal** (§ ci-dessus disait
+  "les handlers Spotify (..., `artist:getDiscography`, `album:getTracks`, etc.) sont
+  enregistrés par le plugin (`activate()`)") : ce n'est plus vrai. Constat utilisateur que
+  la discographie restait 100 % dépendante de Spotify (absente si le plugin est désactivé/
+  retiré), alors que le §3 de ce document notait déjà que la moitié "portraits" d'
+  `artistAlbum.ts` était indépendante — seule la moitié discographie ne l'était pas.
+  `artist:getDiscography`, `album:getTracks` et `library:getTracksByExternalIds` sont
+  désormais des canaux **noyau** (`main.ts`), retirés de la liste `ipcChannels` du manifeste
+  et du bloc `removeHandler`/`deactivate()` du plugin. Le plugin s'enregistre à la place
+  comme fournisseur (`registerDiscographyProvider`, `electron/plugins/loader.ts` — même
+  pattern que `registerRemoteCoverProvider`, déjà utilisé pour les pochettes) : le noyau
+  l'appelle en priorité pour un artiste/album que le plugin reconnaît, et retombe sur sa
+  propre discographie MusicBrainz (`electron/library/coreDiscography.ts`,
+  `12_METADONNEES_NOYAU.md`) sinon. Détail complet côté noyau dans le Journal du module 12.

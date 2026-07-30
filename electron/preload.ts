@@ -5,22 +5,35 @@ import type { DedupCandidate } from './library/dedup'
 import type { MergeResult } from './backup/backupFormat'
 import type { SourceSummary, SourceType, SourceConfig } from './sources/sourceStore'
 import type { ScanProgress, ScanSummary } from './sources/scanImport'
-interface SpotifyArtist {
+// Formes noyau, génériques : n'importe quel plugin catalogue (Spotify
+// aujourd'hui) peut alimenter getArtistDiscography/getAlbumTracks avec ces
+// formes — le noyau ne doit connaître aucun nom de plugin (cf. CLAUDE.md,
+// principe directeur Phase 3).
+interface ExternalArtist {
   id: string
   name: string
 }
 
-interface SpotifyArtistAlbum {
+interface ExternalArtistAlbum {
   id: string
   name: string
-  album_type: 'album' | 'single' | 'compilation'
+  // 'ep' : MusicBrainz distingue les EP (discographie noyau,
+  // coreDiscography.ts) — Spotify ne les distingue jamais, cette valeur
+  // n'apparaît donc que pour un album fourni par le noyau, jamais le plugin.
+  album_type: 'album' | 'single' | 'ep' | 'compilation'
+  // Vocabulaire MusicBrainz brut, à côté de album_type (rétrocompatibilité
+  // plugin Spotify) plutôt qu'à sa place — cf. coreDiscography.ts. Le plugin
+  // Spotify les dérive de son propre album_type (secondaryTypes toujours
+  // vide : Spotify ne distingue jamais live/compilation/remix autrement).
+  primaryType: string
+  secondaryTypes: string[]
   release_date: string
   total_tracks: number
   images: { url: string }[]
-  artists: SpotifyArtist[]
+  artists: ExternalArtist[]
 }
 
-interface SpotifyAlbumTrackSimplified {
+interface ExternalAlbumTrackSimplified {
   id: string
   name: string
   track_number: number
@@ -28,10 +41,19 @@ interface SpotifyAlbumTrackSimplified {
   duration_ms: number
   explicit: boolean
   is_local: boolean
-  artists: SpotifyArtist[]
+  artists: ExternalArtist[]
+}
+
+interface DiscographyVerificationEntry {
+  albumId: string
+  albumName: string
+  status: 'match' | 'diff' | 'missing'
+  source?: 'itunes' | 'deezer'
+  details?: string
 }
 
 export type { SourceSummary, SourceType, SourceConfig, ScanProgress, ScanSummary }
+export type { ExternalArtist, ExternalArtistAlbum, ExternalAlbumTrackSimplified, DiscographyVerificationEntry }
 
 export type UpdateStatus =
   | { state: 'checking' }
@@ -309,14 +331,19 @@ const despoteApi = {
     artistId: number,
     forceRefresh?: boolean,
   ): Promise<
-    | ({ ok: true } & { albums: SpotifyArtistAlbum[]; fetchedAt: string; stale: boolean })
+    | ({ ok: true } & { albums: ExternalArtistAlbum[]; fetchedAt: string; stale: boolean })
     | { ok: false; reason: 'not-linked' }
   > => ipcRenderer.invoke('artist:getDiscography', artistId, forceRefresh),
   getAlbumTracks: (
     albumExternalId: string,
     forceRefresh?: boolean,
-  ): Promise<{ tracks: SpotifyAlbumTrackSimplified[]; fetchedAt: string; stale: boolean }> =>
+  ): Promise<{ tracks: ExternalAlbumTrackSimplified[]; fetchedAt: string; stale: boolean }> =>
     ipcRenderer.invoke('album:getTracks', albumExternalId, forceRefresh),
+  // Résolution paresseuse total_tracks + date précise (module 12, §5) : noyau
+  // uniquement (albumExternalId = MBID de release-group) — null pour un id
+  // Spotify (total_tracks déjà connu via fetchArtistAlbums, rien à résoudre).
+  getAlbumSummary: (albumExternalId: string): Promise<{ totalTracks: number; releaseDate: string } | null> =>
+    ipcRenderer.invoke('album:getSummary', albumExternalId),
   syncAllDiscographies: (): Promise<{
     reason: 'done' | 'rate-limited' | 'already-running'
     total: number
@@ -324,6 +351,16 @@ const despoteApi = {
     skipped: number
     retryAfterSeconds?: number
   }> => ipcRenderer.invoke('artist:syncAllDiscographies'),
+  // Vérification croisée (module 12) : compare les albums déjà chargés côté
+  // renderer à iTunes/Deezer — mêmes sources propriétaires que les portraits,
+  // même réglage on/off (§07 Réglages) ; "ok: false" si désactivé.
+  verifyDiscography: (
+    artistId: number,
+    albums: { id: string; name: string; release_date: string; total_tracks: number }[],
+  ): Promise<
+    | { ok: true; checkedAt: string; entries: DiscographyVerificationEntry[] }
+    | { ok: false; reason: 'proprietary-sources-disabled' }
+  > => ipcRenderer.invoke('artist:verifyDiscography', artistId, albums),
   setCustomImage: (artistId: number): Promise<{ ok: boolean }> =>
     ipcRenderer.invoke('artist:setCustomImage', artistId),
   removeCustomImage: (artistId: number): Promise<{ ok: boolean }> =>

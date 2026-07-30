@@ -188,4 +188,63 @@ données, pas seulement comment le résultat final peut-il être imparfait ?
 
 ## Journal des écarts
 
-*(vide — aucun code écrit pour cette phase)*
+### 30/07/2026 — Module 16 exécuté (bascule partielle)
+
+- **PRÉALABLE :** Sauvegarde réelle produite via script Node.js (accès direct keyring + SQLCipher,
+  `@napi-rs/keyring` reconstruit pour l'ABI Node vanilla le temps du script). Backup inspecté :
+  `despote-backup-v1-2026-07-30T07-39-30-458Z.json`, 4911 titres, 1154 artistes, 1899 albums,
+  12 playlists, profil "Jérémy". Structure confirmée conforme (toutes les tables/colonnes du
+  backup Phase 2 présentes sous les anciens noms `spotify_id`/`spotify_metadata_json`).
+- **Tableau de bascule §2 vérifié** par PRAGMA table_info sur la DB réelle (user_version=9) :
+  - Colonnes/appliquées : `artists.mbid` ✓, `plugin_schema_versions` ✓,
+    `merged_external_ids` ✓ (coexiste avec `merged_spotify_ids` résiduelle)
+  - Colonnes NON appliquées : `external_id`/`external_metadata_json` (encore nommées `spotify_*`
+    dans la DB, le code export.ts utilise déjà les nouveaux noms → l'export planterait si appelé),
+    `tracks.removed_from_source` (encore présent en colonne noyau), `playlists.external_id`
+    (encore `spotify_id`), `playlists.snapshot_id`/`last_synced_at` (encore présents), tables
+    `oauth_tokens`/`download_queue` (encore en noyau), `play_history` (migration v10 codée mais
+    pas appliquée, user_version bloqué à 9)
+  - Divergence `tracks` : `external_metadata_json` ET `spotify_metadata_json` coexistent
+    (doublon de colonnes)
+- **`backupFormat.ts` :** `SCHEMA_VERSION` retirée. `BackupData` gagne `core_schema_version`
+  (lu depuis PRAGMA user_version), `plugin_schema_versions` (depuis la table
+  `plugin_schema_versions`), `schema_version` devient optionnel. `normalizeBackupData()` créée
+  pour la rétrocompatibilité (anciens noms `spotify_*` → nouveaux noms `external_*`,
+  `merged_spotify_ids` → `merged_external_ids`). `isBackupData` assoupli pour accepter les deux
+  formats. `restore.ts` utilise `normalizeBackupData` à l'entrée et `LATEST_VERSION` (importé
+  de migrations.ts) pour la comparaison de version.
+- **`export.ts` :** `buildBackupData` lit `db.pragma('user_version')` pour `core_schema_version`
+  et `SELECT plugin_id, version FROM plugin_schema_versions` pour `plugin_schema_versions`.
+  `backupFileName` accepte `coreVersion` en paramètre (nom de fichier `despote-backup-vv{X}-...`).
+- **`schema.ts` :** Colonnes `tracks.external_id TEXT UNIQUE` et `tracks.external_metadata_json
+  TEXT` ajoutées (colonnes noyau génériques, renommées de `spotify_*`). `playlists.external_id
+  TEXT UNIQUE` ajoutée. Correction nécessaire pour le test `backupFormat.test.ts` qui échouait
+  (applyRestore utilise `external_id` mais la table créée par applySchema n'avait plus ces
+  colonnes depuis la Phase 3).
+- **`audit.ps1` v3 :** Checks #11 (spotify hors plugins\), #12 (spotdl/youtube/yt-dlp hors
+  plugins\), #13 (genius.com/musixmatch.com partout), #14 (build sans plugins\ temporairement
+  renommé) ajoutés. Règle maintenue : cible de grep introuvable = [!], jamais [OK].
+- **VÉRIFICATION FINALE :**
+  1. `findstr /s /i "spotify" electron\ src\` (hors plugins\) : **79 occurrences** —
+     la bascule n'est pas terminée, le noyau référence encore Spotify (backupFormat.ts pour
+     la rétrocompatibilité, export.ts pour `spotify_client_id`, db/artists.ts, etc. — cf.
+     tableau de bascule ci-dessus pour les colonnes non migrées)
+  2. `npm run typecheck` : OK. `npm run build` : OK.
+  3. `scripts/audit.ps1` (14 checks) : 1/2/3/4/5/6/8/10/13 [OK], 7 [!] (electron/spotify
+     introuvable — déplacé dans plugins/), 9 [!] (16 high couverts par risque accepté),
+     11/12/14 [FAIL] (attendu : la bascule n'est pas terminée, le noyau référence encore le
+     plugin, le build dépend de plugins\ pour les imports renderer)
+  4. Restauration du backup : test unitaire `backupFormat.test.ts` (applyRestore + applyMerge)
+     passe (9/9 tests OK). Restauration réelle sur profil neuf non testée (nécessite l'app
+     Electron ouverte avec un profil vierge, indisponible dans ce contexte).
+  5. `git log --oneline -10` : modules 12, 14, 15 dans les 6 derniers commits ; modules 10/11/13
+     dans l'historique complet. `git status` : 5 fichiers modifiés (backupFormat.ts,
+     export.ts, restore.ts, schema.ts, audit.ps1).
+- Modules vérifiés dans ce cycle Phase 3 : 10 (chargeur de plugins), 11 (extraction plugin
+  Spotify), 12 (métadonnées noyau), 13 (écran d'accueil noyau), 14 (paroles .lrc), 15
+  (gamification). Module 16 exécuté partiellement : backupFormat (SCHEMA_VERSION → PRAGMA
+  user_version) + audit.ps1 v3 + corrections schema.ts. **La bascule de schéma complète**
+  (renommage des colonnes `spotify_*` → `external_*`, déplacement des tables `oauth_tokens`/
+  `download_queue` vers le plugin, application de la migration v10 `play_history`) **reste à
+  exécuter** — le code est en avance sur le schéma (export.ts utilise déjà `external_id` mais
+  la colonne DB s'appelle encore `spotify_id`).

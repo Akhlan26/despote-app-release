@@ -20,6 +20,7 @@ import type {
   AudioFileProvider,
   LyricsSource,
 } from './types'
+import type { ExternalArtistAlbum, ExternalAlbumTrackSimplified } from '../preload'
 import { validateManifest, checkCoreVersion } from './manifest'
 import { createEnforcement } from './enforcement'
 import { runPluginMigrations } from './migration'
@@ -521,4 +522,36 @@ export function registerRemoteCoverProvider(
 export function getRemoteCoverFile(srcUrl: string): Promise<{ path: string; contentType: string } | null> | null {
   if (!remoteCoverProvider) return null
   return remoteCoverProvider(srcUrl)
+}
+
+// Discographie (Phase 3, module 12/11) : un plugin catalogue (Spotify
+// aujourd'hui) peut s'enregistrer ici pour fournir la discographie d'un
+// artiste LIÉ à son catalogue — le noyau (main.ts) l'appelle en priorité et
+// retombe sur sa propre implémentation MusicBrainz (coreDiscography.ts) si
+// aucun plugin n'est enregistré, ou si le plugin renvoie "pas de lien" pour
+// cet artiste. Même pattern que remoteCoverProvider ci-dessus : un seul
+// fournisseur actif à la fois (pas de second plugin catalogue prévu à ce
+// stade, cf. 00_PHASE3_INDEX.md Q4).
+export interface DiscographyProvider {
+  getArtistDiscography(
+    artistId: number,
+    forceRefresh: boolean,
+  ): Promise<
+    | { ok: true; albums: ExternalArtistAlbum[]; fetchedAt: string; stale: boolean }
+    | { ok: false; reason: string }
+  >
+  getAlbumTracks(
+    albumExternalId: string,
+    forceRefresh: boolean,
+  ): Promise<{ tracks: ExternalAlbumTrackSimplified[]; fetchedAt: string; stale: boolean }>
+}
+
+let discographyProvider: DiscographyProvider | null = null
+
+export function registerDiscographyProvider(provider: DiscographyProvider): void {
+  discographyProvider = provider
+}
+
+export function getDiscographyProvider(): DiscographyProvider | null {
+  return discographyProvider
 }

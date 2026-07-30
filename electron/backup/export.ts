@@ -8,7 +8,7 @@ import { getMusicRoot } from '../download/musicRoot'
 import { moveFile } from '../download/atomicMove'
 import { logError } from '../lib/errorLog'
 import { BackupFailureError } from './backupErrors'
-import { SCHEMA_VERSION, type BackupData } from './backupFormat'
+import { type BackupData } from './backupFormat'
 
 // app_state est une table clé/valeur générique qui mélange des préférences
 // "bibliothèque" (à faire voyager d'une machine à l'autre) et des réglages
@@ -25,8 +25,22 @@ const APP_STATE_EXPORT_KEYS = ['spotify_client_id', 'theme', 'playback'] as cons
 // "aucune clé API... dans les logs" et 06_MODULE_SAUVEGARDE.md §4.
 function buildBackupData(db: Database.Database): BackupData {
   const placeholders = APP_STATE_EXPORT_KEYS.map(() => '?').join(',')
+  const coreSchemaVersion = db.pragma('user_version', { simple: true }) as number
+  const pluginVersions = (
+    db.prepare('SELECT plugin_id, version FROM plugin_schema_versions').all() as {
+      plugin_id: string
+      version: number
+    }[]
+  ).reduce(
+    (acc, row) => {
+      acc[row.plugin_id] = row.version
+      return acc
+    },
+    {} as Record<string, number>,
+  )
   return {
-    schema_version: SCHEMA_VERSION,
+    core_schema_version: coreSchemaVersion === 0 ? 1 : coreSchemaVersion,
+    plugin_schema_versions: Object.keys(pluginVersions).length > 0 ? pluginVersions : undefined,
     exported_at: new Date().toISOString(),
     profile_name: getActiveProfile().name,
     artists: db.prepare('SELECT id, name FROM artists').all() as BackupData['artists'],
@@ -118,8 +132,8 @@ const ROTATION_KEEP = 8
 const STALE_MS = 7 * 24 * 60 * 60 * 1000
 const FILE_PREFIX = 'despote-backup-v'
 
-function backupFileName(date: Date): string {
-  return `${FILE_PREFIX}${SCHEMA_VERSION}-${date.toISOString().replace(/[:.]/g, '-')}.json`
+function backupFileName(date: Date, coreVersion: number): string {
+  return `${FILE_PREFIX}v${coreVersion}-${date.toISOString().replace(/[:.]/g, '-')}.json`
 }
 
 // Garde les ROTATION_KEEP fichiers les plus récents (tri alphabétique = tri
@@ -157,7 +171,7 @@ export async function runBackup(): Promise<BackupResult> {
     const data = buildBackupData(db)
     const dir = getBackupDir()
     await fs.mkdir(dir, { recursive: true })
-    const finalPath = path.join(dir, backupFileName(new Date()))
+    const finalPath = path.join(dir, backupFileName(new Date(), data.core_schema_version ?? 1))
     const tmpPath = `${finalPath}.tmp`
     await fs.writeFile(tmpPath, JSON.stringify(data, null, 2), 'utf-8')
     await moveFile(tmpPath, finalPath)

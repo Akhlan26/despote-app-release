@@ -4,14 +4,15 @@ import { logError } from '../lib/errorLog'
 import { findDuplicates } from '../library/dedup'
 import { BackupFailureError } from './backupErrors'
 import {
-  SCHEMA_VERSION,
   type BackupData,
   type MergeResult,
   isBackupData,
+  normalizeBackupData,
   applyRestore,
   applyMerge,
   isProfileEmpty,
 } from './backupFormat'
+import { LATEST_VERSION } from '../db/migrations'
 
 export { isProfileEmpty }
 
@@ -46,7 +47,7 @@ async function parseBackupFile(filePath: string): Promise<BackupData> {
   if (!isBackupData(parsed)) {
     throw new BackupFailureError('corrupt-json', "Ce fichier ne correspond pas au format d'une sauvegarde Déspote Hi-Fi.")
   }
-  return parsed
+  return normalizeBackupData(parsed as unknown as Record<string, unknown>)
 }
 
 export interface RestoreResult {
@@ -82,7 +83,8 @@ export async function runRestore(
     return { success: false, error: failure.userMessage, code: failure.code }
   }
 
-  if (data.schema_version > SCHEMA_VERSION) {
+  const backupCoreVersion = data.core_schema_version ?? data.schema_version ?? 1
+  if (backupCoreVersion > LATEST_VERSION) {
     return {
       success: false,
       code: 'schema-too-new',

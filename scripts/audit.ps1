@@ -291,6 +291,67 @@ try {
   Test-Warn "10. Vérification des dépréciations impossible ($($_.Exception.Message)) — vérifier manuellement"
 }
 
+# 11. Zéro référence Spotify hors plugin (Phase 3, module 16 §6) ------------------
+# Test décisif du principe directeur : le noyau ne contient aucune référence à
+# Spotify. Toute occurrence hors plugins\ = [FAIL].
+$spotifyHitsOutside = Get-ChildItem -Path electron,src -Recurse -Include *.ts,*.tsx,*.js,*.jsx -ErrorAction SilentlyContinue |
+  Where-Object { $_.FullName -notmatch '\\plugins\\' } |
+  Select-String -Pattern 'spotify' -SimpleMatch
+if ($spotifyHitsOutside) {
+  Test-Fail "11. spotify trouvé hors plugins\ — $($spotifyHitsOutside.Count) occurrence(s) : $(($spotifyHitsOutside | Select-Object -First 3 | ForEach-Object { "$($_.Path):$($_.LineNumber)" }) -join ', ')"
+} else {
+  Test-Ok '11. Aucune référence à Spotify hors plugins\'
+}
+
+# 12. Zéro code de téléchargement/scraping hors plugin ---------------------------
+$dlPatterns = @('spotdl', 'yt-dlp', 'youtube')
+$dlHitsOutside = @()
+foreach ($pat in $dlPatterns) {
+  $hits = Get-ChildItem -Path electron,src -Recurse -Include *.ts,*.tsx,*.js,*.jsx -ErrorAction SilentlyContinue |
+    Where-Object { $_.FullName -notmatch '\\plugins\\' } |
+    Select-String -Pattern $pat -SimpleMatch
+  if ($hits) { $dlHitsOutside += $hits }
+}
+if ($dlHitsOutside.Count -gt 0) {
+  Test-Fail "12. spotdl/youtube/yt-dlp trouvé hors plugins\ — $($dlHitsOutside.Count) occurrence(s) : $(($dlHitsOutside | Select-Object -First 3 | ForEach-Object { "$($_.Path):$($_.LineNumber)" }) -join ', ')"
+} else {
+  Test-Ok '12. Aucun code spotdl/youtube/yt-dlp hors plugins\'
+}
+
+# 13. Zéro scraping de pages de paroles (même dans plugins\) --------------------
+$lyricScrapeHits = Get-ChildItem -Path electron,src,plugins -Recurse -Include *.ts,*.tsx,*.js,*.jsx -ErrorAction SilentlyContinue |
+  Select-String -Pattern 'genius\.com|musixmatch\.com'
+if ($lyricScrapeHits) {
+  Test-Fail "13. genius.com/musixmatch.com trouvé — $($lyricScrapeHits.Count) occurrence(s) (scraping de paroles exclu partout, y compris dans plugins\) : $(($lyricScrapeHits | Select-Object -First 3 | ForEach-Object { "$($_.Path):$($_.LineNumber)" }) -join ', ')"
+} else {
+  Test-Ok '13. Aucun scraping genius.com/musixmatch.com'
+}
+
+# 14. Build sans plugins\ (check d'intégration, pas un grep) ---------------------
+# Coûteux en temps — réservé à la clôture de phase, pas au pre-push courant.
+if (Test-Path 'plugins') {
+  $pluginBackup = 'plugins_.hidden_'
+  if (Test-Path $pluginBackup) {
+    Test-Warn "14. $pluginBackup existe déjà (résidu d'un précédent run ?) — build sans plugins non testé"
+  } else {
+    try {
+      Rename-Item 'plugins' $pluginBackup
+      $buildResult = npm run build 2>&1
+      if ($LASTEXITCODE -eq 0) {
+        Test-Ok '14. Build réussit avec plugins\ temporairement renommé'
+      } else {
+        Test-Fail "14. Build ÉCHOUE sans plugins\ — le noyau dépend du dossier plugins\ (sortie npm : $($buildResult | Select-Object -Last 5 | Out-String))"
+      }
+    } catch {
+      Test-Fail "14. Impossible de tester le build sans plugins\ : $($_.Exception.Message)"
+    } finally {
+      if (Test-Path $pluginBackup) { Rename-Item $pluginBackup 'plugins' -ErrorAction SilentlyContinue }
+    }
+  }
+} else {
+  Test-Ok '14. Dossier plugins\ absent — build déjà testé sans'
+}
+
 # Verdict --------------------------------------------------------------------
 Write-Host ('=' * 60)
 if ($script:failed) {

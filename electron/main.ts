@@ -26,6 +26,7 @@ import {
   getPlaylistTrackList,
   deleteTrack,
   mergeTracks,
+  getTracksByExternalIds,
   type TrackSortBy,
   type SortDir,
 } from './library/tracks'
@@ -43,6 +44,21 @@ import {
   isArtistImageSyncing,
   requestArtistImageSyncStop,
 } from './library/artistAlbum'
+import { fetchCoverArtArchive } from './library/coreMetadata'
+import {
+  getArtistDiscographyCore,
+  getAlbumTracksCore,
+  getLocalTracksForRecordingIds,
+  getAlbumCoverCore,
+  getAlbumSummaryCore,
+} from './library/coreDiscography'
+import { verifyArtistDiscography, ProprietarySourcesDisabledError, type DiscographyAlbumToVerify } from './library/discographyVerification'
+
+// Pochettes d'album noyau (Cover Art Archive) servies via la route
+// remote-cover existante : domaine ET forme d'URL épinglés (mbid = UUID),
+// jamais un proxy générique — cf. le commentaire de la route dans createWindow.
+const COVER_ART_ARCHIVE_URL_PATTERN =
+  /^https:\/\/coverartarchive\.org\/release-group\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/front-500$/i
 import { seedTrack, seedPlaylistWithTracks, seedOauthToken, seedManyTracks } from '../tests/testSeed'
 import {
   createPlaylist,
@@ -78,7 +94,7 @@ import { moveFile } from './lib/atomicMove'
 import { logError, getErrorLogPath } from './lib/errorLog'
 import { EncryptionKeyUnavailableError } from './db/encryptionKey'
 import { getMusicRoot } from './download/musicRoot'
-import { initializePlugins, setCoreVersion, notifyPluginsProfileActivate, notifyPluginsProfileDeactivate, notifyPluginsAppQuit, getRemoteCoverFile, isPluginEnabled, getLoadedPlugins, enablePlugin, disablePlugin } from './plugins/loader'
+import { initializePlugins, setCoreVersion, notifyPluginsProfileActivate, notifyPluginsProfileDeactivate, notifyPluginsAppQuit, getRemoteCoverFile, getDiscographyProvider, isPluginEnabled, getLoadedPlugins, enablePlugin, disablePlugin } from './plugins/loader'
 
 // webSecurity reste activé (cf. createWindow) : Chromium bloque donc le
 // chargement de file:// depuis une page dont l'origine n'est pas file:// —
@@ -748,6 +764,98 @@ ipcMain.handle('artist:getImageCredit', async (_event, artistId: unknown) => {
 
 ipcMain.handle('artist:list', () => listArtists())
 
+// Discographie (Phase 3, module 12/11) : canaux NOYAU — un plugin catalogue
+// enregistré (registerDiscographyProvider, cf. plugins/loader.ts) est appelé
+// en priorité pour un artiste qu'il connaît ; sinon (aucun plugin, ou
+// l'artiste n'a aucun lien vers son catalogue) on retombe sur la
+// discographie noyau (MusicBrainz release-groups, coreDiscography.ts). Un
+// artiste avec un mbid affiche donc toujours une vraie discographie, même
+// avec le dossier plugins/ physiquement absent (00_PHASE3_INDEX.md §E).
+const RECORDING_MBID_SHAPE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+ipcMain.handle('artist:getDiscography', async (_event, artistId: unknown, forceRefresh?: unknown) => {
+  const id = Number(artistId)
+  if (!Number.isInteger(id) || id <= 0) throw new Error('artistId invalide')
+  const refresh = forceRefresh === true
+
+  const provider = getDiscographyProvider()
+  if (provider) {
+    try {
+      const result = await provider.getArtistDiscography(id, refresh)
+      if (result.ok) return result
+    } catch {
+      // Le fournisseur (plugin) a échoué : on retombe sur le noyau plutôt que
+      // de bloquer l'affichage — même principe que le repli croisé du module 12.
+    }
+  }
+  return getArtistDiscographyCore(id, refresh)
+})
+
+ipcMain.handle('album:getTracks', async (_event, albumExternalId: unknown, forceRefresh?: unknown) => {
+  const id = String(albumExternalId)
+  const refresh = forceRefresh === true
+  if (RECORDING_MBID_SHAPE.test(id)) return getAlbumTracksCore(id, refresh)
+
+  const provider = getDiscographyProvider()
+  if (!provider) throw new Error("Aucun fournisseur de discographie actif pour cet identifiant d'album")
+  return provider.getAlbumTracks(id, refresh)
+})
+
+// Résolution paresseuse total_tracks + date précise (module 12, §5) : noyau
+// uniquement — un album Spotify a déjà total_tracks via fetchArtistAlbums,
+// rien à résoudre (null, pas une erreur : cf. contrat côté preload.ts).
+ipcMain.handle('album:getSummary', (_event, albumExternalId: unknown) => {
+  const id = String(albumExternalId)
+  if (!RECORDING_MBID_SHAPE.test(id)) return null
+  return getAlbumSummaryCore(id)
+})
+
+ipcMain.handle('library:getTracksByExternalIds', (_event, externalIds: unknown) => {
+  if (!Array.isArray(externalIds)) throw new Error('externalIds invalide')
+  const ids = externalIds.map(String)
+  const mbids = ids.filter((id) => RECORDING_MBID_SHAPE.test(id))
+  const others = ids.filter((id) => !RECORDING_MBID_SHAPE.test(id))
+  const coreMatches = getLocalTracksForRecordingIds(mbids)
+  const pluginMatches = others.length > 0 ? getTracksByExternalIds(others) : []
+  return [...coreMatches, ...pluginMatches]
+})
+
+// Vérification croisée (module 12, extension) : compare la discographie déjà
+// affichée à l'utilisateur (quelle que soit sa source) à iTunes/Deezer — les
+// albums à vérifier sont fournis par le renderer (déjà chargés, aucun second
+// appel de discographie ici). Validation légère des entrées : pas une
+// frontière de sécurité (aucun accès fichier/process), juste éviter un crash
+// sur une forme inattendue.
+ipcMain.handle('artist:verifyDiscography', async (_event, artistId: unknown, albums: unknown) => {
+  const id = Number(artistId)
+  if (!Number.isInteger(id) || id <= 0) throw new Error('artistId invalide')
+  if (!Array.isArray(albums)) throw new Error('albums invalide')
+
+  const row = getDb().prepare('SELECT name FROM artists WHERE id = ?').get(id) as { name: string } | undefined
+  if (!row) throw new Error('Artiste introuvable')
+
+  const parsed: DiscographyAlbumToVerify[] = albums
+    .filter(
+      (a): a is Record<string, unknown> =>
+        typeof a === 'object' && a !== null && typeof (a as Record<string, unknown>).id === 'string',
+    )
+    .map((a) => ({
+      id: String(a.id),
+      name: String(a.name ?? ''),
+      release_date: String(a.release_date ?? ''),
+      total_tracks: Number(a.total_tracks) || 0,
+    }))
+
+  try {
+    return { ok: true as const, ...(await verifyArtistDiscography(row.name, parsed)) }
+  } catch (err) {
+    if (err instanceof ProprietarySourcesDisabledError) {
+      return { ok: false as const, reason: 'proprietary-sources-disabled' as const }
+    }
+    throw err
+  }
+})
+
 // Réglage des sources propriétaires (Deezer/iTunes). La valeur écrite est
 // contrainte à 'on'/'off' ici plutôt que de laisser passer ce que le renderer
 // envoie : app_state est une whitelist de clés, pas de valeurs.
@@ -1116,11 +1224,39 @@ app.whenReady().then(async () => {
         })
       }
 
-      // Route pochette distante : despote-media://remote-cover/<url-encodee>.
+      // Route pochette distante : despote-media://remote-cover/x?src=<url-encodee>.
+      // L'URL source vit dans le query param 'src' (cf. RemoteCover.tsx) — le
+      // pathname est un littéral "/x" sans signification, jamais l'URL elle-même.
       // Cache et sert une pochette distante via son URL source (cf. discography.ts).
       if (url.host === 'remote-cover') {
-        const srcUrl = decodeURIComponent(url.pathname.replace(/^\//, ''))
+        const srcUrl = url.searchParams.get('src')
         if (!srcUrl) return new Response('Introuvable', { status: 404 })
+
+        // Pochette d'album noyau (Cover Art Archive, coreDiscography.ts) :
+        // domaine + forme d'URL fixes, aucune surface SSRF nouvelle (même
+        // discipline que REMOTE_IMAGE_URL_PATTERN côté plugin) — traitée
+        // avant le registre plugin, qui ne connaît pas ce domaine.
+        const coreCoverArt = COVER_ART_ARCHIVE_URL_PATTERN.exec(srcUrl)
+        if (coreCoverArt) {
+          // Chaîne de repli complète (module 12 §4/§4bis : override > CAA >
+          // pochette locale > portrait artiste) quand l'appelant fournit le
+          // contexte artiste/titre (cf. RemoteCoverProps.coreAlbumContext,
+          // ArtistView.tsx/AlbumView.tsx) ; sinon repli sur le fetch direct
+          // Cover Art Archive seul (rétrocompatible, jamais d'erreur).
+          const coreArtistId = Number(url.searchParams.get('artistId'))
+          const coreAlbumTitle = url.searchParams.get('title')
+          const file =
+            Number.isInteger(coreArtistId) && coreArtistId > 0 && coreAlbumTitle
+              ? await getAlbumCoverCore(coreCoverArt[1], coreArtistId, coreAlbumTitle)
+              : await fetchCoverArtArchive(coreCoverArt[1])
+          if (!file) return new Response('Introuvable', { status: 404 })
+          const stream = fsSync.createReadStream(file.path)
+          return new Response(Readable.toWeb(stream) as unknown as ReadableStream, {
+            status: 200,
+            headers: { 'Content-Type': file.contentType },
+          })
+        }
+
         const pending = getRemoteCoverFile(srcUrl)
         if (!pending) return new Response('Introuvable', { status: 404 })
         const file = await pending

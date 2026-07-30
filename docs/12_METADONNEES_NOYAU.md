@@ -244,3 +244,196 @@ Termine par le rituel des 5 failles (§8 de DESPOTE_PHASE1.md).
   depuis le main process réel : tous fonctionnels. `npm run typecheck` et `npm run build`
   verts, `git status` clean. Module inchangé depuis le 29/07 — tout était déjà codé,
   testé et commité dans la session précédente.
+  - **30/07/2026 — Extension à la discographie (constat utilisateur : la page Artiste
+  restait entièrement dépendante de Spotify pour la liste des albums et les tracklists,
+  malgré le principe directeur de la phase).** Nouveau fichier noyau
+  `electron/library/coreDiscography.ts` : `getArtistDiscographyCore` (browse
+  `release-group?artist=<mbid>`, réutilise `ensureArtistMbid`/`artists.mbid` déjà en place),
+  `getAlbumTracksCore` (choisit une édition représentative via `release-group?inc=releases`
+  puis `release/<id>?inc=recordings+artist-credits` pour la tracklist), et
+  `getLocalTracksForRecordingIds` (présent/fantôme par TITRE normalisé — `normalizeArtist`/
+  `normalizeTitle` de `dedupEngine.ts` — et non par id externe, MusicBrainz n'ayant aucun
+  identifiant stocké côté titres locaux). Vérifié en pratique avant codage (`fetch()` réel,
+  jamais curl, cf. §7) : browse release-group sur Perturbator (35 release-groups), une
+  release-group a plusieurs éditions (ex. "Nocturne City", 4+ releases — d'où le choix d'une
+  édition représentative plutôt que la première renvoyée), et **aucun compte de pistes
+  n'est disponible sans un appel release supplémentaire par release-group** — `total_tracks`
+  vaut 0 (inconnu) tant que l'album n'a pas été ouvert, l'UI omettant ce segment plutôt que
+  d'afficher un faux "0 titre".
+  - **IPC re-routé vers le noyau** : `artist:getDiscography`/`album:getTracks`/
+  `library:getTracksByExternalIds`, auparavant enregistrés exclusivement par le plugin
+  Spotify (donc absents si le plugin est désactivé/retiré — contraire au principe directeur
+  §E), sont désormais enregistrés par `main.ts` : délègue à un fournisseur de plugin
+  enregistré (`registerDiscographyProvider`, cf. `11_PLUGIN_SPOTIFY.md`) si l'artiste/album
+  lui est lié, retombe sur `coreDiscography.ts` sinon. Un artiste avec un `mbid` affiche donc
+  une vraie discographie même avec `plugins/` physiquement absent.
+  - **Pochettes d'album** (Cover Art Archive) servies par la route `despote-media://
+  remote-cover` déjà existante : une branche reconnaît le domaine/la forme d'URL fixes
+  (`coverartarchive.org/release-group/<mbid>/front-500`) et appelle directement
+  `fetchCoverArtArchive` — zéro nouvelle route, zéro nouvelle surface SSRF.
+  - **Bug pré-existant trouvé et corrigé au passage** (hors périmètre initial, mais bloquant
+  pour cette extension) : `electron/library/tracks.ts::getTracksByExternalIds` renvoyait un
+  champ `spotifyId` alors que `preload.ts`/l'UI (`ArtistView.tsx`/`AlbumView.tsx`) lisaient
+  `.externalId` — un titre local n'était donc jamais reconnu comme "présent" via ce chemin
+  (mismatch invisible à `tsc`, les deux côtés d'un appel IPC n'étant pas vérifiés l'un contre
+  l'autre). Corrigé par un simple renommage du champ, aucun autre appelant ne dépendait de
+  l'ancien nom (vérifié par recherche).
+  - **Pas d'équivalent à `enqueueGhostTrackDownload` côté noyau** : aucun fournisseur de
+  fichier audio n'existe pour une source catalogue générique (Q1 de `00_PHASE3_INDEX.md` :
+  l'acquisition hors Spotify passe par le module 03). Un titre/album fantôme dont l'id est
+  un MBID n'affiche donc pas de bouton Télécharger — honnête, pas un bug caché.
+  - `npm run typecheck` et `npm run build` à revérifier après cette session (cf. Journal du
+  module 11 pour le détail du retrait de canaux côté plugin).
+  - **30/07/2026 (suite, même session) — Demandes utilisateur après premier essai réel :**
+    1. La grille de discographie n'affiche plus que les albums et compilations — singles et
+       EP masqués (`ArtistView.tsx`, filtre sur `album_type` avant le regroupement par
+       édition), quelle que soit la source réelle (noyau ou plugin).
+    2. **Vérification croisée** (nouveau fichier `electron/library/discographyVerification.ts`) :
+       compare les albums déjà affichés (fournis par le renderer, pas un second appel de
+       discographie) à iTunes puis, en repli, Deezer — mêmes sources propriétaires que les
+       portraits (`coreMetadata.ts`), même réglage on/off `proprietarySourcesEnabled()`
+       (exporté pour l'occasion, ainsi que `fetchWithTimeout`/`EXTERNAL_API_USER_AGENT`).
+       Compare année de sortie et nombre de titres (tolérance de 1, éditions/bonus tracks),
+       jamais l'audio. Nouveau canal noyau `artist:verifyDiscography` (`main.ts`), bouton
+       "Vérifier" dans la page Artiste (visible seulement si des albums sont chargés),
+       résultat affiché sous forme de liste des divergences uniquement (un "aucune
+       divergence" si tout concorde plutôt que de lister chaque match).
+    - **Bug corrigé pendant la vérification manuelle** : `writeCache` de
+      `coreDiscography.ts` utilisait `excluded.fetchedAt` dans la clause
+      `ON CONFLICT` au lieu du vrai nom de colonne `excluded.fetched_at` — SQLite
+      rejetait l'upsert (`no such column: excluded.fetchedAt`), trouvé en lançant l'app
+      réelle (`npm run dev`), pas seulement `typecheck`/`build`.
+
+  - **30/07/2026 (nouvelle session) — Page Artiste propre pour tous les artistes,
+  jaquettes enfin servies au renderer.** Cinq tâches, détaillées ci-dessous.
+
+    1. **Bug bloquant corrigé — pochettes distantes jamais affichées** (préexistant,
+       commit 2857fed, module 11, cassait Spotify ET Cover Art Archive à la fois) :
+       `RemoteCover.tsx` construit l'URL source dans le query param `src`
+       (`despote-media://remote-cover/x?src=<encodée>`, pathname littéral `/x` sans
+       signification), mais `main.ts` lisait `url.pathname.replace(/^\//, '')` — qui
+       valait donc toujours `"x"`. Corrigé en lisant `url.searchParams.get('src')`.
+       Reproduit et vérifié via `fetch()` réel (jamais `curl`) : Cover Art Archive
+       200 image/jpeg sur les release-groups "Frank" et "Back to Black" d'Amy
+       Winehouse (mbid réels résolus par appel MusicBrainz réel).
+
+    2. **Les deux dimensions MusicBrainz préservées jusqu'à l'UI.** `mapAlbumType`
+       (déjà existant) aplatissait `primary-type`/`secondary-types` en 4 valeurs,
+       perdant l'information ("Album + Live" devenait indistinguable d'un album
+       studio). `CoreArtistAlbum`/`ExternalArtistAlbum` gagnent `primaryType: string`
+       et `secondaryTypes: string[]` bruts, à côté de `album_type` (conservé pour
+       rétrocompatibilité plugin). Le plugin Spotify les dérive de son propre
+       `album_type` dans `plugins/spotify/index.ts` (`toPrimaryAndSecondaryTypes` :
+       `single`→Single, `compilation`→Album+[Compilation], `album`→Album+[]) —
+       Spotify ne distinguant jamais live/remix/etc. autrement.
+
+    3. **Sections d'affichage (module 12 §3), filtre retiré du cache.** Le filtre
+       `if (album_type === 'single' || 'ep') continue` posé le 30/07 plus tôt dans la
+       même journée (point 1 de l'entrée précédente) est retiré : le cache
+       `core:artist-release-groups:*` contient toujours toute la discographie, seul
+       l'affichage catégorise désormais (`classifyAlbum`, `ArtistView.tsx`) en 5
+       sections — Albums studio (par défaut, seule section ouverte), Live,
+       Compilations, Remix/autres, Singles & EP — avec le regroupement par édition
+       (nom+année) appliqué à l'intérieur de chaque section. Vérifié en pratique
+       (fetch réel, pagination complète) sur Amy Winehouse : 70 release-groups
+       total, répartition `{singles:25, live:24, compilations:14, remix:4,
+       studio:3}` — la section "Albums studio" contient exactement Frank, Back to
+       Black et "Remixes & B Sides" (3, comme mesuré avant codage).
+       **Limite assumée et non corrigée** (consigne explicite : ne pas bricoler
+       d'heuristique sur le titre) : "Remixes & B Sides" est taggé
+       `primary=Album` sans `secondary-types`, donc classé "Albums studio" alors
+       que ce n'en est pas un — comportement honnête du tagging MusicBrainz, pas un
+       bug de `classifyAlbum`. Priorité de classification pour les rares
+       secondary-types multiples (ex. réel : "Album[Compilation,Live]") : Live
+       gagne sur Compilation — choix de l'agent, non prescrit par le prompt,
+       documenté dans `classifyAlbum` (`ArtistView.tsx`).
+
+    4. **Chaîne de repli complète pour les pochettes d'album — `getAlbumCoverCore`
+       (nouveau, `coreDiscography.ts`).** Override utilisateur (`getUserAlbumOverride`,
+       déjà écrit) → Cover Art Archive (`fetchCoverArtArchive`, déjà écrit, atteint
+       pour de vrai maintenant que le bug 1 est corrigé) → pochette embarquée d'un
+       titre local déjà téléchargé de cet album (`getTrackCoverFile`) → portrait de
+       l'artiste en repli croisé (`artistPortraitFallbackForAlbum`, déjà écrit) →
+       null (placeholder générique, UI). Les trois premières étapes n'avaient jamais
+       été câblées ensemble avant cette session (`getUserAlbumOverride`/
+       `artistPortraitFallbackForAlbum` étaient exportées mais jamais appelées ailleurs
+       que par leur propre réexport — vérifié par recherche). Comme `albums` n'a
+       aucune colonne mbid (schéma volontairement non touché cette session, cf.
+       chantier de renommage en cours non lié), l'album LOCAL correspondant à une
+       release-group est résolu par correspondance de titre normalisé au sein du
+       même artiste (`findLocalAlbumId`, même technique que
+       `getLocalTracksForRecordingIds`) — **limite assumée** : deux albums locaux
+       homonymes du même artiste ne sont pas distingués (premier trouvé gagne),
+       cf. rituel des 5 failles ci-dessous.
+       Câblage : `RemoteCoverProps` gagne `coreAlbumContext?: { artistId, albumTitle }`
+       (query params `artistId`/`title` sur l'URL `despote-media://remote-cover`) ;
+       `main.ts` route vers `getAlbumCoverCore` quand ce contexte est présent, sinon
+       repli sur le simple fetch Cover Art Archive direct (rétrocompatible). Câblé
+       depuis `ArtistView.tsx` (grille + liste, `artistId` disponible en prop) des
+       deux côtés. **Non câblé côté `AlbumView.tsx`** (page Album elle-même) : le seul
+       appelant, `App.tsx::handleOpenAlbumFromDiscography`, est explicitement hors
+       périmètre de cette session (chantier de renommage non lié en cours dans ce
+       fichier, instruction de ne pas y toucher) — `AlbumMeta.coreArtistId?: number`
+       et le câblage `RemoteCover` sont en place côté `AlbumView.tsx`, prêts, mais
+       jamais renseignés tant qu'`App.tsx` n'ajoute pas `coreArtistId: viewArtistId`
+       à l'objet passé à `openAlbumByExternalId` (une ligne, à faire dans une session
+       future qui peut toucher `App.tsx`). En attendant, la page Album atteint quand
+       même l'étape 1 (Cover Art Archive) via le repli sans contexte.
+
+    5. **`total_tracks` + date précise, résolution paresseuse (`getAlbumSummaryCore`,
+       nouveau).** Réutilise `getAlbumTracksCore` (même throttle MusicBrainz partagé,
+       même cache tracklist) comme sous-produit gratuit plutôt que dupliquer l'appel
+       réseau : `core:release-group-summary:<mbid>` stocke `{totalTracks, releaseDate}`
+       à côté de `core:release-group-tracks:<mbid>` (payload inchangé, compatibilité
+       avec `getLocalTracksForRecordingIds` qui scanne ce cache en `CoreAlbumTrack[]`).
+       Nouveau canal IPC `album:getSummary` (noyau uniquement, `null` pour un id
+       Spotify). Côté `ArtistView.tsx` : résolution déclenchée pour les albums des
+       sections **ouvertes** uniquement (`openSections`, "Albums studio" par défaut ;
+       toute autre section une fois dépliée par l'utilisateur), avec un `Set` de refs
+       (`pendingSummaryIds`) pour ne jamais renvoyer la même requête avant retour de
+       la précédente. Le résultat n'écrase jamais un `total_tracks` déjà connu
+       (album Spotify) et l'UI continue d'omettre le segment quand il vaut 0.
+       **Bug trouvé et corrigé au passage (avant tout lancement réel)** : l'écriture
+       du cache summary dans `getAlbumTracksCore` n'était pas protégée — un échec
+       DB dessus aurait fait échouer toute la récupération de tracklist (déjà
+       réussie à ce stade) au lieu de rester non-bloquant ; enveloppé dans son propre
+       `try/catch` (même convention que `ensureArtistMbid`).
+
+    - **Non exécuté cette session, signalé plutôt que caché** : le test décisif
+      §E ("renommer `plugins/` et relancer") n'a pas pu être fait physiquement —
+      le dossier était verrouillé par l'éditeur de l'utilisateur (VS Code) ouvert
+      sur le projet, `Rename-Item`/`mv` refusés (accès refusé). Vérifié par un
+      moyen équivalent statique à la place : `grep` de tout import
+      `plugins/spotify` dans `electron/` → zéro résultat (le noyau ne référence
+      structurellement aucun chemin du plugin, condition §E-4 satisfaite par
+      construction du code, pas juste supposée). De même, la vérification visuelle
+      en conditions réelles (lancer l'app, ouvrir un artiste, voir les sections et
+      les pochettes à l'écran) n'a pas pu être faite : cet environnement d'exécution
+      définit `ELECTRON_RUN_AS_NODE=1`, qui empêche Electron d'ouvrir une vraie
+      fenêtre (protection d'environnement, pas un bug de l'app) — tentative
+      documentée honnêtement plutôt que prétendre un test réussi. Compensé par : la
+      reproduction réseau réelle du point 1 et 3 ci-dessus (`fetch()`, jamais
+      `curl`), `npm run typecheck` et `npm run build` verts. **À faire par
+      l'utilisateur avant de considérer ce module clos** : ouvrir la page Artiste
+      d'Amy Winehouse (ou un autre artiste avec mbid) dans l'app réelle et confirmer
+      visuellement les sections et les pochettes.
+    - `npm run typecheck` et `npm run build` verts (build complet : renderer +
+      main + preload, les trois passes Vite).
+    - **Bug réel trouvé par l'utilisateur en conditions réelles, corrigé dans la
+      foulée** : `classifyAlbum` (`ArtistView.tsx`) plantait
+      (`TypeError: Cannot read properties of undefined (reading 'includes')`,
+      écran blanc) en ouvrant Shaka Ponk — cause : `api_cache` a un TTL de 5 ans
+      côté noyau (`core:artist-release-groups:*`), donc toute discographie déjà
+      en cache **avant** cette session ne contient ni `primaryType` ni
+      `secondaryTypes` (champs ajoutés aujourd'hui, point 2 ci-dessus) — le
+      payload est renvoyé tel quel par `getArtistDiscographyCore`, sans
+      migration. Le chemin plugin Spotify n'est pas touché (la conversion
+      `toPrimaryAndSecondaryTypes` se fait à la volée à chaque appel, jamais mise
+      en cache elle-même). Corrigé en repliant `classifyAlbum` sur `album_type`
+      quand les champs bruts sont absents plutôt que de supposer leur présence —
+      chaque artiste retombe naturellement sur les vraies valeurs dès qu'il
+      retraverse `mapReleaseGroup` (visite "Actualiser", ou expiration/vidage du
+      cache), sans action utilisateur requise entre-temps. **Leçon** : ce module
+      a une politique de cache TTL de plusieurs années — ajouter un champ à une
+      forme mise en cache doit toujours prévoir le cas d'un payload plus ancien,
+      pas seulement le cas nominal.

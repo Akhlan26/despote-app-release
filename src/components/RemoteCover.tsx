@@ -5,6 +5,13 @@ interface RemoteCoverProps {
   images: { url: string }[]
   size?: number
   alt?: string
+  // Contexte album noyau (module 12, §4/§4bis) : quand fourni, la route
+  // despote-media applique la chaîne de repli complète côté main process
+  // (override utilisateur > Cover Art Archive > pochette locale > portrait
+  // artiste) plutôt que de servir directement l'image distante — cf. main.ts,
+  // route 'remote-cover'. Sans effet pour une pochette Spotify (l'URL ne
+  // correspond alors pas au domaine Cover Art Archive épinglé côté main.ts).
+  coreAlbumContext?: { artistId: number; albumTitle: string }
 }
 
 // Pochette artiste/album (module 04) — sert via le protocole despote-media
@@ -14,7 +21,7 @@ interface RemoteCoverProps {
 // l'invariant "tout appel reseau externe passe par le main process". Le
 // fournisseur trie deja ses tableaux `images` du plus grand au plus petit —
 // le premier element est toujours la meilleure resolution disponible.
-export default function RemoteCover({ images, size = 160, alt = '' }: RemoteCoverProps) {
+export default function RemoteCover({ images, size = 160, alt = '', coreAlbumContext }: RemoteCoverProps) {
   const [failed, setFailed] = useState(false)
   const url = images[0]?.url
 
@@ -26,13 +33,19 @@ export default function RemoteCover({ images, size = 160, alt = '' }: RemoteCove
     )
   }
 
+  const params = new URLSearchParams({ src: url })
+  if (coreAlbumContext) {
+    params.set('artistId', String(coreAlbumContext.artistId))
+    params.set('title', coreAlbumContext.albumTitle)
+  }
+
   return (
     <img
       className="cover-art"
       loading="lazy"
       width={size}
       height={size}
-      src={`despote-media://remote-cover/x?src=${encodeURIComponent(url)}`}
+      src={`despote-media://remote-cover/x?${params.toString()}`}
       onError={() => setFailed(true)}
       alt={alt}
     />

@@ -68,7 +68,7 @@ function writeCache(db: Database.Database, cacheKey: string, payload: unknown): 
   return fetchedAt
 }
 
-function fetchWithTimeout(url: string, init?: RequestInit, timeoutMs: number = FETCH_TIMEOUT_MS): Promise<Response> {
+export function fetchWithTimeout(url: string, init?: RequestInit, timeoutMs: number = FETCH_TIMEOUT_MS): Promise<Response> {
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), timeoutMs)
   return fetch(url, { ...init, signal: controller.signal }).finally(() => clearTimeout(timer))
@@ -227,13 +227,13 @@ async function fetchFromDiscogs(artistName: string): Promise<string | null> {
 
 // --- MusicBrainz ---
 
-const EXTERNAL_API_USER_AGENT = 'DespoteHiFi/0.2 ( https://github.com/Akhlan26/despote-app )'
+export const EXTERNAL_API_USER_AGENT = 'DespoteHiFi/0.2 ( https://github.com/Akhlan26/despote-app )'
 
 const MUSICBRAINZ_MIN_INTERVAL_MS = 1100
 
 let musicBrainzGate: Promise<unknown> = Promise.resolve()
 
-function throttleMusicBrainz<T>(task: () => Promise<T>): Promise<T> {
+export function throttleMusicBrainz<T>(task: () => Promise<T>): Promise<T> {
   const prevGate = musicBrainzGate
   let resolveGate: () => void
   const newGate = new Promise<void>((r) => { resolveGate = r })
@@ -248,7 +248,11 @@ function throttleMusicBrainz<T>(task: () => Promise<T>): Promise<T> {
   return run
 }
 
-async function musicBrainzJson<T>(url: string): Promise<T | null> {
+// Exportée pour coreDiscography.ts : même throttle global MusicBrainz (1
+// req/s pour TOUT le processus, pas par appelant) — deux gates indépendants
+// dépasseraient la politique de MusicBrainz dès que les deux modules
+// appellent l'API la même seconde.
+export async function musicBrainzJson<T>(url: string): Promise<T | null> {
   return throttleMusicBrainz(async () => {
     const res = await fetchWithTimeout(url, { headers: { 'User-Agent': EXTERNAL_API_USER_AGENT } })
     if (!res.ok) return null
@@ -415,7 +419,11 @@ async function fetchFromMusicBrainz(artistName: string): Promise<ArtistImageCand
 
 // --- Sources propriétaires ---
 
-function proprietarySourcesEnabled(): boolean {
+// Exportée : même gate réutilisé par la vérification croisée de discographie
+// (discographyVerification.ts) — Deezer/iTunes sont les mêmes sources
+// propriétaires (CGU limitant l'usage commercial, cf. 00_PHASE3_INDEX.md §F)
+// que pour les portraits, un seul réglage pour les deux usages.
+export function proprietarySourcesEnabled(): boolean {
   try {
     return getAppState('artistImageProprietarySources') !== 'off'
   } catch {

@@ -99,7 +99,7 @@ export function getTracks(options: GetTracksOptions = {}): LibraryTrack[] {
 // seule clé commune entre la tracklist externe (SpotifyAlbumTrackSimplified,
 // ordonnée par track_number) et ces lignes, indispensable pour reconstituer
 // l'ordre de lecture côté appelant.
-export function getTracksByExternalIds(externalIds: string[]): (LibraryTrack & { spotifyId: string })[] {
+export function getTracksByExternalIds(externalIds: string[]): (LibraryTrack & { externalId: string })[] {
   if (externalIds.length === 0) return []
   const db = getDb()
   const placeholders = externalIds.map(() => '?').join(',')
@@ -108,7 +108,7 @@ export function getTracksByExternalIds(externalIds: string[]): (LibraryTrack & {
       `SELECT
          t.id AS id, t.title AS title, a.name AS artist, al.title AS album,
          t.duration_seconds AS duration, t.added_at AS addedAt, t.file_path AS filePath,
-         t.artist_id AS artistId, t.album_id AS albumId, t.spotify_id AS spotifyId
+         t.artist_id AS artistId, t.album_id AS albumId, t.spotify_id AS externalId
        FROM tracks t
        JOIN artists a ON a.id = t.artist_id
        LEFT JOIN albums al ON al.id = t.album_id
@@ -124,7 +124,7 @@ export function getTracksByExternalIds(externalIds: string[]): (LibraryTrack & {
     filePath: string | null
     artistId: number
     albumId: number | null
-    spotifyId: string
+    externalId: string
   }[]
 
   return rows.map((r) => ({ ...r, downloaded: r.filePath !== null }))

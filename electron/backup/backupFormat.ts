@@ -1,4 +1,4 @@
-// Forme du fichier despote-backup-v1.json + validation + transaction de
+// Forme du fichier despote-backup-v*.json + validation + transaction de
 // restauration — module PUR (zéro dépendance getDb()/Electron, seulement le
 // driver SQLite lui-même), volontairement séparé d'export.ts/restore.ts pour
 // rester testable directement avec `node` (cf. backupErrors.test.ts), comme
@@ -7,21 +7,18 @@
 import { existsSync } from 'node:fs'
 import type Database from 'better-sqlite3-multiple-ciphers'
 
-// Incrémenté manuellement le jour où une migration change la FORME des
-// données (pas juste en ajoute) — cf. 06_MODULE_SAUVEGARDE.md §3. Le module
-// 02 (sync incrémentale, pas encore construit) introduira PRAGMA
-// user_version pour de vraies migrations ; en attendant, cette constante est
-// la seule source de vérité du schéma de backup.
-export const SCHEMA_VERSION = 1
+// Phase 3 — la version de schéma n'est plus une constante codée en dur : elle
+// est lue depuis PRAGMA user_version (propriété exclusive du noyau) au moment
+// de l'export. Le format de backup gagne core_schema_version (remplace
+// l'ancien schema_version) et plugin_schema_versions (objet {pluginId: version}
+// lu depuis la table plugin_schema_versions).
+// Cf. 10_ARCHITECTURE_PLUGINS.md §6 et 16_BASCULE_ET_AUDIT.md §3.
 
 export interface BackupData {
-  schema_version: number
+  schema_version?: number
+  core_schema_version?: number
+  plugin_schema_versions?: Record<string, number>
   exported_at: string
-  // Nom du profil source au moment de l'export — sert uniquement à avertir
-  // si une restauration est sur le point d'écraser un profil DIFFÉRENT de
-  // celui d'origine (cf. Journal des écarts, finding #3 du rituel des 5
-  // failles) ; ne bloque rien à lui seul, juste le contenu du message de
-  // confirmation d'écrasement.
   profile_name: string
   artists: { id: number; name: string }[]
   albums: { id: number; artist_id: number; title: string; cover_path: string | null }[]
@@ -45,11 +42,58 @@ export interface BackupData {
   app_state: { key: string; value: string }[]
 }
 
+// Normalise un backup ancien format (schema_version à plat, noms de colonnes
+// spotify_*) vers le format unifié actuel (external_id, external_metadata_json,
+// merged_external_ids). Idempotent : un backup déjà au format unifié passe
+// tel quel. Cf. 16_BASCULE_ET_AUDIT.md §3 (rétrocompatibilité).
+export function normalizeBackupData(raw: Record<string, unknown>): BackupData {
+  const hasCore = typeof raw.core_schema_version === 'number'
+  const hasOld = typeof raw.schema_version === 'number'
+
+  const data: Record<string, unknown> = { ...raw }
+
+  // Normalise les noms de propriété Phase 2 → Phase 3
+  if (Array.isArray(raw.merged_spotify_ids) && !Array.isArray(raw.merged_external_ids)) {
+    data.merged_external_ids = (raw.merged_spotify_ids as Array<Record<string, unknown>>).map((r) => ({
+      external_id: r.spotify_id ?? r.external_id,
+      merged_at: r.merged_at,
+    }))
+  }
+
+  if (Array.isArray(raw.tracks)) {
+    data.tracks = (raw.tracks as Array<Record<string, unknown>>).map((t) => ({
+      ...t,
+      external_id: t.external_id ?? t.spotify_id ?? null,
+      external_metadata_json: t.external_metadata_json ?? t.spotify_metadata_json ?? null,
+    }))
+  }
+
+  if (Array.isArray(raw.playlists)) {
+    data.playlists = (raw.playlists as Array<Record<string, unknown>>).map((p) => ({
+      ...p,
+      external_id: p.external_id ?? p.spotify_id ?? null,
+    }))
+  }
+
+  // Version : core_schema_version prioritaire, repli sur schema_version
+  if (!hasCore && hasOld) {
+    data.core_schema_version = raw.schema_version
+  }
+
+  return data as unknown as BackupData
+}
+
 export function isBackupData(value: unknown): value is BackupData {
   if (!value || typeof value !== 'object') return false
   const v = value as Record<string, unknown>
+  // Accepte aussi bien l'ancien format (schema_version) que le nouveau
+  // (core_schema_version). merged_spotify_ids est accepté comme alias
+  // historique de merged_external_ids.
+  const hasSchemaVersion =
+    typeof v.schema_version === 'number' || typeof v.core_schema_version === 'number'
+  const hasMerged = Array.isArray(v.merged_external_ids) || Array.isArray(v.merged_spotify_ids)
   return (
-    typeof v.schema_version === 'number' &&
+    hasSchemaVersion &&
     typeof v.exported_at === 'string' &&
     typeof v.profile_name === 'string' &&
     Array.isArray(v.artists) &&
@@ -59,7 +103,7 @@ export function isBackupData(value: unknown): value is BackupData {
     Array.isArray(v.playlist_tracks) &&
     Array.isArray(v.liked_tracks) &&
     Array.isArray(v.dedup_dismissals) &&
-    Array.isArray(v.merged_external_ids) &&
+    hasMerged &&
     Array.isArray(v.app_state)
   )
 }

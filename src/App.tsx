@@ -16,7 +16,7 @@ import SourcesSection from './components/SourcesSection'
 import PlaylistView from './views/PlaylistView'
 import ArtistView from './views/ArtistView'
 import AlbumView, { type AlbumMeta } from './views/AlbumView'
-import type { SpotifyArtistAlbum } from '../plugins/spotify/api'
+import type { ExternalArtistAlbum } from '../electron/preload'
 import { usePlayback, type ResumeState } from './hooks/usePlayback'
 import { useMediaSession } from './hooks/useMediaSession'
 import { useTheme } from './hooks/useTheme'
@@ -1296,7 +1296,7 @@ export default function App({ activeProfile, onSwitchProfile }: AppProps) {
 
   // Depuis la grille de la page Artiste : la réponse de fetchArtistAlbums a
   // déjà tout (pochette/année/type) — pas d'appel supplémentaire.
-  function handleOpenAlbumFromDiscography(album: SpotifyArtistAlbum) {
+  function handleOpenAlbumFromDiscography(album: ExternalArtistAlbum) {
     openAlbumByExternalId(album.id, album.name, {
       images: album.images,
       releaseDate: album.release_date,
@@ -1723,10 +1723,10 @@ export default function App({ activeProfile, onSwitchProfile }: AppProps) {
             )}
 
             {viewMode === 'artists-grid' && (
-              <>
+              <div className="library-view">
                 <h2>Artistes</h2>
                 <ArtistsGrid onSelectArtist={(id, name) => handleOpenArtist(id, name, 'artists-grid')} />
-              </>
+              </div>
             )}
 
             {viewMode === 'artist' && viewArtistId !== null && (

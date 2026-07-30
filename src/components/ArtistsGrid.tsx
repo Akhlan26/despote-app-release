@@ -34,6 +34,13 @@ export default function ArtistsGrid({ onSelectArtist }: ArtistsGridProps) {
   const [state, setState] = useState<LoadState>({ status: 'loading' })
   const [viewMode, setViewMode] = useState<'tiles' | 'list'>('tiles')
   const [search, setSearch] = useState('')
+  // Présélection au simple clic (vue liste) : même mécanique que TrackTable
+  // (clic = surbrillance, double-clic = ouvre) plutôt qu'un clic simple qui
+  // navigue directement — cohérence visuelle et d'interaction avec les listes
+  // de lecture. Réinitialisée quand le filtre change : un artiste sélectionné
+  // qui disparaît du résultat filtré ne doit pas rester "collé" en mémoire.
+  const [selectedId, setSelectedId] = useState<number | null>(null)
+  useEffect(() => setSelectedId(null), [search])
 
   useEffect(() => {
     window.despote
@@ -76,7 +83,11 @@ export default function ArtistsGrid({ onSelectArtist }: ArtistsGridProps) {
 
   return (
     <>
-      <div className="playlist-hero-actions">
+      {/* .library-toolbar : même barre flottante (position sticky) que "Tous
+          les titres" (App.tsx) — reste visible en scrollant une grande liste
+          d'artistes, cohérent avec le reste de l'app plutôt qu'une barre
+          inerte propre à cette page. */}
+      <div className="library-toolbar">
         <label htmlFor="artists-search" className="sr-only">
           Rechercher un artiste
         </label>
@@ -136,7 +147,15 @@ export default function ArtistsGrid({ onSelectArtist }: ArtistsGridProps) {
           </thead>
           <tbody>
             {visibleArtists.map((a) => (
-              <tr key={a.id} onClick={() => onSelectArtist(a.id, a.name)}>
+              <tr
+                key={a.id}
+                className={a.id === selectedId ? 'selected' : undefined}
+                onClick={() => setSelectedId(a.id)}
+                // Double-clic = ouvre la page Artiste (comme le double-clic
+                // "Lire" de TrackTable) : le simple clic ne fait que
+                // présélectionner/surligner la ligne.
+                onDoubleClick={() => onSelectArtist(a.id, a.name)}
+              >
                 <td style={{ width: 44, paddingRight: 0 }}>
                   <ArtistImage artistId={a.id} size={40} alt="" />
                 </td>
