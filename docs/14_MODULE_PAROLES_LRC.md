@@ -140,4 +140,4 @@ Termine par le rituel des 5 failles (§8 de DESPOTE_PHASE1.md).
 
 ## Journal des écarts
 
-*(vide — aucun code écrit pour cette phase)*
+- **30/07/2026** — Implémentation du module 14 (noyau, édition de paroles .lrc). Éditeur intégré dans `LyricsPanel.tsx` (mode édition avec liste de lignes éditable, bouton "Marquer" posant le `currentTime` au format `[mm:ss.xx]`, avance automatique à la ligne suivante). Canal IPC `lyrics:save` dans `main.ts` avec écriture atomique via `electron/lib/atomicMove.ts` et mise à jour de `tracks.lyrics_path` si `NULL`. Signalement visuel des timestamps en double (fond ambré + icône `AlertTriangle`). `src/lib/lrc.ts` inchangé. Aucune intégration LRCLIB.

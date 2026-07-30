@@ -254,6 +254,7 @@ const despoteApi = {
   > => ipcRenderer.invoke('library:getPlaylistTrackList', playlistId),
 
   getLyrics: (trackId: number): Promise<string | null> => ipcRenderer.invoke('library:getLyrics', trackId),
+  saveLyrics: (trackId: number, content: string): Promise<void> => ipcRenderer.invoke('lyrics:save', trackId, content),
   getTrackCover: (trackId: number): Promise<string | null> =>
     ipcRenderer.invoke('library:getTrackCover', trackId),
   deleteTrack: (trackId: number): Promise<void> => ipcRenderer.invoke('library:deleteTrack', trackId),

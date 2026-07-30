@@ -2636,3 +2636,99 @@ a {
 .album-track-ghost .track-row-icon-btn {
   opacity: 1;
 }
+
+/* Module 14 — Éditeur de paroles .lrc */
+.lyrics-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5em;
+  height: 100%;
+}
+
+.lyrics-editor-toolbar {
+  display: flex;
+  gap: 0.5em;
+}
+
+.lyrics-editor-lines {
+  flex: 1;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.lyrics-editor-line {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 4px;
+  border-radius: 4px;
+  cursor: pointer;
+  border: var(--border-width) solid transparent;
+}
+
+.lyrics-editor-line:hover {
+  border-color: var(--border-dim);
+}
+
+.lyrics-editor-line.selected {
+  border-color: var(--accent);
+  background: var(--bg-elevated);
+}
+
+.lyrics-editor-line.duplicate {
+  background: rgba(255, 180, 0, 0.1);
+}
+
+.lyrics-editor-line.duplicate .lyrics-editor-ts {
+  color: #e6a800;
+}
+
+.lyrics-editor-ts {
+  font-family: var(--font-mono);
+  font-size: 0.82rem;
+  border: var(--border-width) solid var(--border-dim);
+  border-radius: 4px;
+  padding: 2px 4px;
+  background: var(--bg);
+  color: var(--text);
+}
+
+.lyrics-editor-ts::placeholder {
+  color: var(--text-secondary);
+  opacity: 0.5;
+}
+
+.lyrics-editor-text {
+  border: var(--border-width) solid var(--border-dim);
+  border-radius: 4px;
+  padding: 2px 4px;
+  background: var(--bg);
+  color: var(--text);
+  font-family: inherit;
+  font-size: 0.9rem;
+}
+
+.lyrics-editor-text::placeholder {
+  color: var(--text-secondary);
+  opacity: 0.5;
+}
+
+.lyrics-editor-warn {
+  color: #e6a800;
+  flex-shrink: 0;
+}
+
+.lyrics-editor-mark {
+  font-size: 0.78rem;
+  padding: 2px 6px;
+  flex-shrink: 0;
+}
+
+.lyrics-editor-rmline {
+  font-size: 0.85rem;
+  padding: 0 4px;
+  flex-shrink: 0;
+  line-height: 1;
+}

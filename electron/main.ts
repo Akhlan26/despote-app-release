@@ -73,7 +73,8 @@ import {
   getProfilePictureFile,
 } from './profiles/profileStore'
 import { setActiveProfile, setSwitchingProfile, getActiveProfile, hasActiveProfile } from './profiles/activeProfile'
-import { resolveWithinRoot } from './lib/pathGuard'
+import { resolveWithinRoot, isWithinRoot } from './lib/pathGuard'
+import { moveFile } from './lib/atomicMove'
 import { logError, getErrorLogPath } from './lib/errorLog'
 import { EncryptionKeyUnavailableError } from './db/encryptionKey'
 import { getMusicRoot } from './download/musicRoot'
@@ -516,6 +517,29 @@ ipcMain.handle('library:getPlaylistTrackList', (_event, playlistId: number) => g
 // brut / une data URL, jamais un chemin de fichier arbitraire à ouvrir.
 ipcMain.handle('library:getLyrics', (_event, trackId: number) => getLyrics(trackId))
 ipcMain.handle('library:getTrackCover', (_event, trackId: number) => getTrackCover(trackId))
+
+// Module 14 — sauvegarde des paroles .lrc éditées. Écriture atomique via le
+// pattern déjà en place pour les fichiers audio (rename + repli copie sur
+// EXDEV), puis mise à jour de tracks.lyrics_path si c'était NULL.
+ipcMain.handle('lyrics:save', async (_event, trackId: number, content: string) => {
+  const db = getDb()
+  const row = db.prepare('SELECT file_path AS filePath, lyrics_path AS lyricsPath FROM tracks WHERE id = ?').get(trackId) as
+    | { filePath: string | null; lyricsPath: string | null }
+    | undefined
+  if (!row?.filePath) throw new Error('Titre sans fichier audio')
+  const musicRoot = getMusicRoot()
+  if (!(await isWithinRoot(row.filePath, musicRoot))) throw new Error('Fichier audio hors racine musicale')
+  const lrcPath = row.lyricsPath ?? row.filePath.replace(/\.[^./]+$/, '') + '.lrc'
+  if (!(await isWithinRoot(lrcPath, musicRoot))) throw new Error('Chemin .lrc hors racine musicale')
+  const tmpDir = path.join(musicRoot, '.tmp')
+  await fs.mkdir(tmpDir, { recursive: true })
+  const tmpPath = path.join(tmpDir, `.lyrics-${trackId}-${Date.now()}.tmp`)
+  await fs.writeFile(tmpPath, content, 'utf-8')
+  await moveFile(tmpPath, lrcPath)
+  if (!row.lyricsPath) {
+    db.prepare('UPDATE tracks SET lyrics_path = ? WHERE id = ?').run(lrcPath, trackId)
+  }
+})
 
 // Suppression d'un titre depuis n'importe quelle liste (menu déroulant de
 // TrackMenu) : supprime le fichier audio/paroles s'il était téléchargé, et la

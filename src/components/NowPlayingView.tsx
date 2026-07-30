@@ -157,7 +157,14 @@ export default function NowPlayingView({
 
         <div className="now-playing-tab-panel">
           {rightTab === 'lyrics' ? (
-            <LyricsPanel lyrics={lyrics} activeLyric={activeLyric} onSeek={seek} />
+            <LyricsPanel
+              lyrics={lyrics}
+              activeLyric={activeLyric}
+              onSeek={seek}
+              trackId={currentTrack?.id ?? null}
+              currentTime={currentTime}
+              isLocal={currentTrack?.filePath != null}
+            />
           ) : (
             <QueuePanel
               currentTrack={currentTrack}

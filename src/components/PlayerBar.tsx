@@ -272,7 +272,14 @@ export default function PlayerBar({
 
       {!expanded && showLyrics && lyrics.length > 0 && (
         <div ref={lyricsPopoverRef} className="card lyrics-popover">
-          <LyricsPanel lyrics={lyrics} activeLyric={activeLyric} onSeek={seek} />
+          <LyricsPanel
+            lyrics={lyrics}
+            activeLyric={activeLyric}
+            onSeek={seek}
+            trackId={currentTrack?.id ?? null}
+            currentTime={currentTime}
+            isLocal={currentTrack?.filePath != null}
+          />
         </div>
       )}
     </div>
