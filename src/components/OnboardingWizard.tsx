@@ -263,7 +263,7 @@ export default function OnboardingWizard({ onComplete, onCancel }: OnboardingWiz
           <>
             <h2>Tout est prêt</h2>
             <p>
-              Cliquez sur le bouton ci-dessous pour vous connecter à externe et commencer à
+              Cliquez sur le bouton ci-dessous pour vous connecter à Spotify et commencer à
               importer votre bibliothèque.
             </p>
             <button className="btn-primary" onClick={handleConnect} disabled={!validated || connecting}>
@@ -273,7 +273,7 @@ export default function OnboardingWizard({ onComplete, onCancel }: OnboardingWiz
                   Connexion en cours (voir le navigateur)...
                 </>
               ) : (
-                'Se connecter à externe'
+                'Se connecter à Spotify'
               )}
             </button>
             {connectError && <p className="error-text">Erreur : {connectError}</p>}
