@@ -26,7 +26,6 @@ import { createEnforcement } from './enforcement'
 import { runPluginMigrations } from './migration'
 import fs from 'node:fs'
 import path from 'node:path'
-import { app } from 'electron'
 
 // ─── Erreurs ───────────────────────────────────────────────────
 
@@ -247,7 +246,10 @@ function loadPluginModule(pluginDir: string, manifestId: string, log: (msg: stri
   const candidates = ['index.js', 'index.cjs', 'index.mjs']
 
   // En dev/build, le plugin est compilé par Vite dans dist-electron/plugins/<id>/
-  const compiledDir = path.join(app.getAppPath(), 'dist-electron', 'plugins', manifestId)
+  // On utilise __dirname (toujours le dossier de ce module) plutôt que
+  // app.getAppPath() qui, en test E2E (electron.launch), pointe vers
+  // l'installation d'Electron et pas la racine du projet.
+  const compiledDir = path.join(__dirname, '..', 'dist-electron', 'plugins', manifestId)
   for (const candidate of candidates) {
     const fullPath = path.resolve(compiledDir, candidate)
     if (!fs.existsSync(fullPath)) continue

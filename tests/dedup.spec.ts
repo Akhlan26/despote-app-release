@@ -44,7 +44,7 @@ test.describe.serial('Module 01 — dédoublonnage (tests manuels §5)', () => {
     title: string,
     artist: string,
     duration: number,
-    opts: { spotifyId?: string; downloaded?: boolean; queuePending?: boolean } = {},
+    opts: { externalId?: string; downloaded?: boolean; queuePending?: boolean } = {},
   ): Promise<SeedResult> {
     return ctx.page.evaluate(
       ({ title, artist, duration, opts }) =>
@@ -56,7 +56,7 @@ test.describe.serial('Module 01 — dédoublonnage (tests manuels §5)', () => {
           title,
           artist,
           duration,
-          spotifyId: opts.spotifyId ?? null,
+          externalId: opts.externalId ?? null,
           downloaded: opts.downloaded ?? false,
           queuePending: opts.queuePending ?? false,
         }),
@@ -143,7 +143,7 @@ test.describe.serial('Module 01 — dédoublonnage (tests manuels §5)', () => {
     const { page } = ctx
     await seedTrack('Queue Fixture Song', 'QA Queue Artist', 500, { downloaded: true })
     await seedTrack('Queue Fixture Song - Remastered', 'QA Queue Artist', 500, {
-      spotifyId: `qa-queue-fixture-${Date.now()}`,
+      externalId: `qa-queue-fixture-${Date.now()}`,
       queuePending: true,
     })
 

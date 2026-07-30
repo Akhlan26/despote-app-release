@@ -30,7 +30,7 @@ test.describe.serial('Assistant premier lancement (BYOC)', () => {
     await expect(page.getByRole('heading', { name: 'Créez votre clé d\'accès' })).toBeVisible()
 
     await page.getByRole('button', { name: 'Suivant' }).click()
-    await expect(page.getByRole('heading', { name: 'Collez cette adresse dans Spotify' })).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'Collez cette adresse dans externe' })).toBeVisible()
 
     // La redirect URI affichée doit être la vraie valeur lue via IPC
     // (auth:getRedirectUri), jamais une constante recopiée dans le composant.
@@ -109,7 +109,7 @@ test.describe.serial('Assistant premier lancement — choix "sans Spotify"', () 
 
     // Bibliothèque vide, pas le wizard : aucun blocage sur la connexion Spotify
     // (le dialog modal du wizard, role="dialog", a disparu du DOM).
-    await expect(page.getByRole('dialog', { name: 'Assistant de connexion Spotify' })).toHaveCount(0)
+    await expect(page.getByRole('dialog', { name: 'Assistant de connexion externe' })).toHaveCount(0)
 
     // Formulaire d'ajout de source (SourcesSection, même composant que
     // Réglages → Sources) directement sur cette page — jamais de redirection
@@ -122,7 +122,7 @@ test.describe.serial('Assistant premier lancement — choix "sans Spotify"', () 
     const { page } = ctx
     await page.getByTitle('Réglages').click()
     await expect(page.getByRole('heading', { name: 'Sources' })).toBeVisible()
-    await expect(page.getByText('vous utilisez une source externe', { exact: false })).toBeVisible()
+    await expect(page.getByText('Vous utilisez une source externe (dossier, NAS, SFTP)', { exact: false })).toBeVisible()
   })
 })
 

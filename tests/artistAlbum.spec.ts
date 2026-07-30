@@ -32,7 +32,7 @@ test.describe.serial('Module 04 — Pages Artiste/Album (ce qui est automatisabl
         title: 'Titre local',
         artist: 'Artiste 100% Local',
         duration: 180,
-        spotifyId: null,
+        externalId: null,
         downloaded: false,
         queuePending: false,
       }),
@@ -43,10 +43,10 @@ test.describe.serial('Module 04 — Pages Artiste/Album (ce qui est automatisabl
 
     await page.getByRole('button', { name: 'Artiste 100% Local' }).click()
     await expect(page.getByRole('heading', { name: 'Artiste 100% Local' })).toBeVisible()
-    await expect(page.getByText(/Aucun identifiant Spotify connu/)).toBeVisible()
+    await expect(page.getByText(/Aucune source de discographie trouvée/)).toBeVisible()
 
-    await page.getByRole('button', { name: /Retour/ }).click()
-    await expect(page.getByRole('heading', { name: 'Tous les titres' })).toBeVisible()
+    await page.getByTitle('Artistes').click()
+    await expect(page.getByRole('heading', { name: 'Artistes' })).toBeVisible()
   })
 
   test('Navigation — clic sur un album local sans métadonnées Spotify affiche un toast plutôt que de naviguer vers une page vide', async () => {
@@ -65,7 +65,7 @@ test.describe.serial('Module 04 — Pages Artiste/Album (ce qui est automatisabl
         title: 'Titre avec album local',
         artist: 'Artiste Avec Album',
         duration: 180,
-        spotifyId: null,
+        externalId: null,
         downloaded: false,
         queuePending: false,
       })
@@ -101,7 +101,7 @@ test.describe.serial('Module 04 — Pages Artiste/Album (ce qui est automatisabl
           title: 'Deja Local',
           artist: 'Artiste Deja Local',
           duration: 180,
-          spotifyId,
+          externalId: spotifyId,
           downloaded: false,
           queuePending: false,
         })

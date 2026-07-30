@@ -88,7 +88,8 @@ export async function seedTrack(raw: unknown): Promise<SeedTrackResult> {
   )
 
   if (input.queuePending) {
-    db.prepare("INSERT INTO download_queue (external_track_id, status) VALUES (?, 'pending')").run(input.externalId)
+    db.exec('CREATE TABLE IF NOT EXISTS plugin_spotify_download_queue (id INTEGER PRIMARY KEY AUTOINCREMENT, spotify_track_id TEXT NOT NULL UNIQUE, status TEXT NOT NULL DEFAULT \'pending\', attempts INTEGER NOT NULL DEFAULT 0, last_error TEXT, created_at TEXT NOT NULL DEFAULT (datetime(\'now\')))')
+    db.prepare("INSERT INTO plugin_spotify_download_queue (spotify_track_id, status) VALUES (?, 'pending')").run(input.externalId)
   }
 
   return { trackId, filePath }
@@ -172,11 +173,13 @@ function assertNonEmptyString(v: unknown, label: string): string {
 // test grep serait vide de sens (rien à trouver). Insère une fausse ligne
 // pour vérifier que buildBackupData() (export.ts) l'exclut vraiment, pas
 // seulement "il n'y avait rien à fuiter".
-export function seedOauthToken(rawToken: unknown): void {
+export function seedExternalToken(rawToken: unknown): void {
   const token = assertNonEmptyString(rawToken, 'token')
-  getDb()
+  const db = getDb()
+  db.exec('CREATE TABLE IF NOT EXISTS plugin_spotify_oauth_tokens (provider TEXT PRIMARY KEY, refresh_token TEXT NOT NULL, updated_at TEXT NOT NULL DEFAULT (datetime(\'now\')))')
+  db
     .prepare(
-      `INSERT INTO oauth_tokens (provider, refresh_token) VALUES ('external', ?)
+      `INSERT INTO plugin_spotify_oauth_tokens (provider, refresh_token) VALUES ('external', ?)
        ON CONFLICT(provider) DO UPDATE SET refresh_token = excluded.refresh_token`,
     )
     .run(token)

@@ -37,7 +37,7 @@ test.describe.serial('Module 06 — restauration avec fusion (nouvelle fonctionn
     title: string,
     artist: string,
     duration: number,
-    opts: { spotifyId?: string } = {},
+    opts: { externalId?: string } = {},
   ): Promise<{ trackId: number; filePath: string | null }> {
     return ctx.page.evaluate(
       ({ title, artist, duration, opts }) =>
@@ -45,7 +45,7 @@ test.describe.serial('Module 06 — restauration avec fusion (nouvelle fonctionn
           window.despote as unknown as {
             __e2eSeedTrack: (i: unknown) => Promise<{ trackId: number; filePath: string | null }>
           }
-        ).__e2eSeedTrack({ title, artist, duration, spotifyId: opts.spotifyId ?? null }),
+        ).__e2eSeedTrack({ title, artist, duration, externalId: opts.externalId ?? null }),
       { title, artist, duration, opts },
     )
   }
@@ -62,7 +62,7 @@ test.describe.serial('Module 06 — restauration avec fusion (nouvelle fonctionn
 
     // 1. Bibliothèque locale de départ : un titre avec spotify_id (servira à
     // prouver la non-collision avec le titre "ami" plus bas).
-    await seedTrack('QA Local Track', 'QA Local Artist', 200, { spotifyId: 'qa_local_1' })
+    await seedTrack('QA Local Track', 'QA Local Artist', 200, { externalId: 'qa_local_1' })
 
     // 2. Destination de backup isolée (PAS le vrai dossier Musique de la
     // machine) : sous-dossier du userDataDir temporaire du test, nettoyé avec
@@ -104,14 +104,14 @@ test.describe.serial('Module 06 — restauration avec fusion (nouvelle fonctionn
       duration_seconds: 210,
       file_path: null,
       lyrics_path: null,
-      spotify_id: 'qa_friend_track_1',
+      external_id: 'qa_friend_track_1',
       added_at: new Date().toISOString(),
-      spotify_metadata_json: null,
+      external_metadata_json: null,
     })
     backup.playlists.push({
       id: 900003,
       name: 'QA Friend Playlist',
-      spotify_id: null,
+      external_id: null,
       created_at: new Date().toISOString(),
       cover_path: null,
     })

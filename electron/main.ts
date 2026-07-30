@@ -59,7 +59,7 @@ import { verifyArtistDiscography, ProprietarySourcesDisabledError, type Discogra
 // jamais un proxy générique — cf. le commentaire de la route dans createWindow.
 const COVER_ART_ARCHIVE_URL_PATTERN =
   /^https:\/\/coverartarchive\.org\/release-group\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/front-500$/i
-import { seedTrack, seedPlaylistWithTracks, seedOauthToken, seedManyTracks } from '../tests/testSeed'
+import { seedTrack, seedPlaylistWithTracks, seedExternalToken, seedManyTracks } from '../tests/testSeed'
 import {
   createPlaylist,
   renamePlaylist,
@@ -151,6 +151,17 @@ try {
   process.loadEnvFile()
 } catch {
   // .env absent : normal avant configuration externe.
+}
+
+// En test E2E (electron.launch), app.getVersion() retourne la version
+// d'Electron (ex. 43.2.0) plutôt que celle de l'app (0.4.1), ce qui casse le
+// check coreVersionRange des plugins ("v0.4.1" vs "^0.4.0"). Lecture explicite
+// du package.json applicatif plutôt que de faire confiance à app.getVersion().
+let APP_VERSION = '0.0.0'
+try {
+  APP_VERSION = JSON.parse(fsSync.readFileSync(path.join(__dirname, '..', 'package.json'), 'utf-8')).version
+} catch {
+  APP_VERSION = app.getVersion()
 }
 
 // En dev, Vite sert le renderer sur ce serveur ; en prod on charge le build statique.
@@ -455,8 +466,8 @@ ipcMain.handle('profiles:activate', async (_event, profileId: string, pin: strin
   maybeAutoBackup().catch((err) => logError('handled', err instanceof Error ? err : new Error(String(err))))
 
   const pluginRoot = path.join(__dirname, '..', 'plugins')
-  setCoreVersion(app.getVersion())
-  initializePlugins(getDb(), pluginRoot, getMusicRoot(), app.getVersion(), (msg: string) => console.log(msg))
+  setCoreVersion(APP_VERSION)
+  initializePlugins(getDb(), pluginRoot, getMusicRoot(), APP_VERSION, (msg: string) => console.log(msg))
 
   return { ok: true as const, id: profile.id, name: profile.name }
 })
@@ -886,7 +897,7 @@ if (!app.isPackaged && process.env.DESPOTE_E2E_SEED === '1') {
   ipcMain.handle('test:seedPlaylist', (_event, name: unknown, trackIds: unknown) =>
     seedPlaylistWithTracks(name, trackIds),
   )
-  ipcMain.handle('test:seedOauthToken', (_event, token: unknown) => seedOauthToken(token))
+  ipcMain.handle('test:seedExternalToken', (_event, token: unknown) => seedExternalToken(token))
   ipcMain.handle('test:seedManyTracks', (_event, count: unknown) => seedManyTracks(count))
 }
 

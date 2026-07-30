@@ -51,7 +51,7 @@ test.describe.serial('Module 06 — tests manuels automatisables', () => {
     // prouver que buildBackupData() (export.ts) l'exclut activement.
     const fakeToken = 'QA_FAKE_REFRESH_TOKEN_should_never_leak_38f2a9'
     await page.evaluate(
-      (t) => (window.despote as unknown as { __e2eSeedOauthToken: (t: string) => Promise<void> }).__e2eSeedOauthToken(t),
+      (t) => (window.despote as unknown as { __e2eSeedExternalToken: (t: string) => Promise<void> }).__e2eSeedExternalToken(t),
       fakeToken,
     )
 
@@ -67,7 +67,7 @@ test.describe.serial('Module 06 — tests manuels automatisables', () => {
     const { page } = ctx
     const before = latestBackupFile()
     const data = JSON.parse(fs.readFileSync(before, 'utf-8'))
-    data.schema_version = 999
+    data.core_schema_version = 999
     const tamperedPath = path.join(backupDir, 'schema-too-new.json')
     fs.writeFileSync(tamperedPath, JSON.stringify(data))
 
@@ -105,7 +105,7 @@ test.describe.serial('Module 06 — tests manuels automatisables', () => {
         window.despote as unknown as {
           __e2eSeedTrack: (i: unknown) => Promise<{ trackId: number; filePath: string | null }>
         }
-      ).__e2eSeedTrack({ title: 'QA Local Anchor Track', artist: 'QA Local Anchor Artist', duration: 150, spotifyId: null }),
+      ).__e2eSeedTrack({ title: 'QA Local Anchor Track', artist: 'QA Local Anchor Artist', duration: 150, externalId: null }),
     )
 
     // Fichier réel HORS du dossier Musique de l'app — simule un chemin
@@ -126,9 +126,9 @@ test.describe.serial('Module 06 — tests manuels automatisables', () => {
       duration_seconds: 100,
       file_path: outsideFile,
       lyrics_path: null,
-      spotify_id: 'qa_outside_path_track',
+      external_id: 'qa_outside_path_track',
       added_at: new Date().toISOString(),
-      spotify_metadata_json: null,
+      external_metadata_json: null,
     })
     const mergePath = path.join(backupDir, 'outside-path.json')
     fs.writeFileSync(mergePath, JSON.stringify(data))

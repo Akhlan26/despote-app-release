@@ -313,7 +313,7 @@ export async function enqueueGhostTrackDownload(spotifyTrackId: string): Promise
       if (trackId === null) return false // doublon déjà fusionné (merged_spotify_ids) : rien à mettre en file
     }
     const result = db
-      .prepare('INSERT INTO download_queue (spotify_track_id) VALUES (?) ON CONFLICT(spotify_track_id) DO NOTHING')
+      .prepare('INSERT INTO plugin_spotify_download_queue (spotify_track_id) VALUES (?) ON CONFLICT(spotify_track_id) DO NOTHING')
       .run(spotifyTrackId)
     return result.changes > 0
   })()
