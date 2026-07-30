@@ -1,7 +1,7 @@
 {
   "id": "spotify",
   "version": "1.0.0",
-  "coreVersionRange": "^0.3.0",
+  "coreVersionRange": "^0.4.0",
   "capabilities": {
     "network": {
       "domains": [
