@@ -17,11 +17,13 @@ import { getDb } from '../db/connection'
 // transitent jamais par cette app, ils restent dans le magasin chiffré du
 // navigateur, lus directement par le process spotDL au moment du
 // téléchargement.
-// onboardingSource ('externe' | 'external') : chemin choisi à l'écran 1 du
-// wizard (OnboardingWizard.tsx) — 'external' débloque l'app sans jamais poser
-// de Client ID/OAuth externe (cf. le gating dans App.tsx). Absence de clé =
-// profil créé avant ce champ (ou onboarding jamais terminé) ; le gating
-// retombe alors sur la présence d'un Client ID, comme avant.
+// onboardingSource ('plugin' | 'local') : chemin choisi à l'écran 1 du
+// wizard (OnboardingWizard.tsx) — 'local' ("Mes fichiers") débloque l'app
+// sans jamais poser de Client ID/OAuth externe ; 'plugin' = connexion réussie
+// à un plugin externe (Spotify aujourd'hui) (cf. le gating dans App.tsx).
+// Absence de clé = profil créé avant ce champ (ou onboarding jamais
+// terminé) ; le gating retombe alors sur la présence d'un Client ID, comme
+// avant.
 // artistImageProprietarySources ('on' | 'off') : autorise ou non les sources
 // de portraits d'artiste dont les CGU encadrent l'usage commercial (Deezer,
 // iTunes) — cf. artistAlbum.ts::fetchArtistImageUrl. Activé par défaut (clé

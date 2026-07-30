@@ -62,10 +62,14 @@ export default function App({ activeProfile, onSwitchProfile }: AppProps) {
   // Distingue le premier lancement (bloquant, pas de bouton Annuler) d'une
   // réouverture volontaire depuis Réglages → "Modifier ma clé externe".
   const [wizardCancelable, setWizardCancelable] = useState(false)
-  // Chemin choisi à l'écran 1 du wizard (cf. OnboardingWizard.tsx) — 'external'
-  // = bibliothèque sans externe (sources dossier/SFTP du module 03 uniquement).
+  // Chemin choisi à l'écran 1 du wizard (cf. OnboardingWizard.tsx) — 'local'
+  // = bibliothèque sans plugin externe (sources dossier/SFTP du module 03
+  // uniquement) ; 'plugin' = connexion réussie à un plugin externe (Spotify
+  // aujourd'hui). Ces deux valeurs doivent rester distinctes (cf. le
+  // commentaire de OnboardingWizardProps.onComplete — un renommage global les
+  // avait fait collisionner par le passé).
   // null = jamais décidé (profil créé avant ce champ, ou onboarding pas fini).
-  const [onboardingSource, setOnboardingSource] = useState<'external' | null>(null)
+  const [onboardingSource, setOnboardingSource] = useState<'plugin' | 'local' | null>(null)
 
   const [electronVersion, setElectronVersion] = useState<string | null>(null)
   const [updateStatus, setUpdateStatus] = useState<UpdateStatus | null>(null)
@@ -551,7 +555,7 @@ export default function App({ activeProfile, onSwitchProfile }: AppProps) {
   useEffect(() => {
     Promise.all([window.despote.getExternalClientId(), window.despote.getAppState('onboardingSource')]).then(
       ([{ stored }, source]) => {
-        setOnboardingSource(source === 'external' ? 'external' : source === 'external' ? 'external' : null)
+        setOnboardingSource(source === 'plugin' ? 'plugin' : source === 'local' ? 'local' : null)
         // `stored` (PAS le clientId avec repli .env, cf. le commentaire du
         // handler dans main.ts) : un profil déjà configuré avant l'ajout de
         // ce champ (ancien onboarding Client-ID-only) a sa propre valeur en
@@ -559,7 +563,7 @@ export default function App({ activeProfile, onSwitchProfile }: AppProps) {
         // au clientId AVEC repli faisait sauter l'écran de choix pour chaque
         // profil neuf dès qu'un EXTERNAL_CLIENT_ID traînait dans .env — un
         // profil de test n'a jamais rien "vu" du tout.
-        setWizardOpen(!stored && source !== 'external')
+        setWizardOpen(!stored && source !== 'local')
         setWizardCancelable(false)
       },
     )
@@ -1465,9 +1469,9 @@ export default function App({ activeProfile, onSwitchProfile }: AppProps) {
           onComplete={(source) => {
             setWizardOpen(false)
             setOnboardingSource(source)
-            // Seul le chemin externe vient de réussir un vrai authLogin() —
-            // le choix "sans externe" ne doit jamais se faire passer pour connecté.
-            setConnected(source === 'external')
+            // Seul le chemin 'plugin' vient de réussir un vrai authLogin() —
+            // le choix 'local' ("Mes fichiers") ne doit jamais se faire passer pour connecté.
+            setConnected(source === 'plugin')
           }}
           onCancel={wizardCancelable ? () => setWizardOpen(false) : undefined}
         />
@@ -1790,7 +1794,7 @@ export default function App({ activeProfile, onSwitchProfile }: AppProps) {
                 onSyncArtistImages={artistImageSources.startSync}
                 onStopArtistImageSync={artistImageSources.stopSync}
                 connected={connected}
-                usingExternalSource={onboardingSource === 'external'}
+                usingExternalSource={onboardingSource === 'local'}
                 authError={authError}
                 loggingIn={loggingIn}
                 onLogin={handleLogin}

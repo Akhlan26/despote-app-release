@@ -3,9 +3,13 @@ import { Spinner } from './Indicators'
 
 interface OnboardingWizardProps {
   // Le chemin emprunté : App.tsx en a besoin pour ne mettre `connected` à
-  // true QUE si une vraie connexion externe vient d'aboutir (handleConnect),
-  // jamais pour le choix "sans externe" (handleUseExternalSource).
-  onComplete: (source: 'external') => void
+  // true QUE si une vraie connexion plugin (Spotify aujourd'hui) vient
+  // d'aboutir (handleConnect → 'plugin'), jamais pour le choix "mes fichiers"
+  // (handleUseExternalSource → 'local'). Ces deux valeurs DOIVENT rester
+  // distinctes — un renommage global 'spotify'→'external' les avait fait
+  // collisionner par le passé (les deux devenaient 'external'), cassant tout
+  // gating post-onboarding (bug du 30/07/2026).
+  onComplete: (source: 'plugin' | 'local') => void
   // Absent lors du premier lancement (wizard bloquant, pas d'échappatoire
   // tant qu'aucun Client ID n'est configuré) — présent quand rouvert depuis
   // Réglages ("Modifier ma clé externe"), où annuler doit ramener à l'app.
@@ -78,8 +82,8 @@ export default function OnboardingWizard({ onComplete, onCancel }: OnboardingWiz
     try {
       await window.despote.setExternalClientId(clientIdInput)
       await window.despote.authLogin()
-      await window.despote.setAppState('onboardingSource', 'external')
-      onComplete('external')
+      await window.despote.setAppState('onboardingSource', 'plugin')
+      onComplete('plugin')
     } catch (err) {
       setConnectError(err instanceof Error ? err.message : String(err))
     } finally {
@@ -87,16 +91,16 @@ export default function OnboardingWizard({ onComplete, onCancel }: OnboardingWiz
     }
   }
 
-  // Choix "sans externe" de l'écran 1 (premier lancement uniquement, cf.
+  // Choix "Mes fichiers" de l'écran 1 (premier lancement uniquement, cf.
   // !onCancel plus bas) : termine l'onboarding directement, sans jamais poser
-  // de Client ID ni ouvrir de flow OAuth. onboardingSource='external' est ce
+  // de Client ID ni ouvrir de flow OAuth. onboardingSource='local' est ce
   // que App.tsx lit ensuite pour ne plus jamais rouvrir ce wizard au
   // démarrage (cf. le gating dans App.tsx).
   async function handleUseExternalSource() {
     setChoosingExternal(true)
     try {
-      await window.despote.setAppState('onboardingSource', 'external')
-      onComplete('external')
+      await window.despote.setAppState('onboardingSource', 'local')
+      onComplete('local')
     } finally {
       setChoosingExternal(false)
     }
