@@ -85,7 +85,7 @@ function getPlaylistTracks(playlistId: number): PlaylistTrack[] {
     return db
       .prepare(
         `SELECT
-           t.id AS trackId, t.spotify_id AS spotifyId, t.title AS title,
+           t.id AS trackId, t.external_id AS spotifyId, t.title AS title,
            a.name AS artistName, al.title AS albumTitle,
            t.file_path AS filePath, t.lyrics_path AS lyricsPath,
            row_number() OVER (ORDER BY lt.added_at) - 1 AS position
@@ -101,7 +101,7 @@ function getPlaylistTracks(playlistId: number): PlaylistTrack[] {
   return db
     .prepare(
       `SELECT
-         t.id AS trackId, t.spotify_id AS spotifyId, t.title AS title,
+         t.id AS trackId, t.external_id AS spotifyId, t.title AS title,
          a.name AS artistName, al.title AS albumTitle,
          t.file_path AS filePath, t.lyrics_path AS lyricsPath,
          pt.position AS position

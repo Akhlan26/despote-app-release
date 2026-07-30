@@ -22,16 +22,13 @@ interface FailedTrack {
 
 interface PlaylistViewProps {
   playlistInfo: PlaylistInfo
-  // false pour "Titres likés" (id 0) : pas une vraie playlist en base, donc
-  // ni renommable ni supprimable — seul le téléchargement s'applique.
   canManage: boolean
-  // Retour vers la grille des playlists. Absent pour "Titres likés" (id 0),
-  // atteint depuis la sidebar, pas depuis la grille.
   onBack?: () => void
   tracks: LibraryTrack[]
   currentTrackId: number | null
   isPlaying: boolean
   playlists: PlaylistOption[]
+  spotifyEnabled: boolean
   onPlay: (trackId: number) => void
   onTogglePlay: () => void
   onAddToQueue: (track: LibraryTrack) => void
@@ -76,6 +73,7 @@ export default function PlaylistView({
   currentTrackId,
   isPlaying,
   playlists,
+  spotifyEnabled,
   onPlay,
   onTogglePlay,
   onAddToQueue,
@@ -171,7 +169,7 @@ export default function PlaylistView({
           </p>
 
           <div className="playlist-hero-actions">
-            {isDownloading ? (
+            {spotifyEnabled && (isDownloading ? (
               <button onClick={onPause}>
                 <Pause size={16} /> Mettre en pause
               </button>
@@ -179,7 +177,7 @@ export default function PlaylistView({
               <button className="btn-primary" onClick={onDownload}>
                 <Download size={16} /> Télécharger
               </button>
-            )}
+            ))}
             {canManage && !isRenaming && (
               <>
                 <button onClick={onStartRename} title="Renommer">
@@ -259,6 +257,7 @@ export default function PlaylistView({
         currentTrackId={currentTrackId}
         isPlaying={isPlaying}
         playlists={playlists}
+        spotifyEnabled={spotifyEnabled}
         onPlay={onPlay}
         onTogglePlay={onTogglePlay}
         onAddToQueue={onAddToQueue}

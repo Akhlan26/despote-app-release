@@ -1,6 +1,6 @@
 // Traduit les erreurs techniques de sauvegarde/restauration (erreurs fs,
 // JSON corrompu, schéma trop récent...) en messages clairs, avec un code
-// catégorisant la cause — même principe que download/downloadErrors.ts.
+// catégorisant la cause — même principe que plugins/<id>/download/downloadErrors.ts.
 export type BackupErrorCode =
   | 'disk-full'
   | 'permission-denied'

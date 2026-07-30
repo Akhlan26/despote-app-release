@@ -524,7 +524,32 @@ export function getRemoteCoverFile(srcUrl: string): Promise<{ path: string; cont
   return remoteCoverProvider(srcUrl)
 }
 
-// Discographie (Phase 3, module 12/11) : un plugin catalogue (Spotify
+// Point d'extension onTrackDeleted — appelé par electron/library/tracks.ts
+// (deleteTrack / mergeTracks) quand un titre est supprimé. Le noyau ne connaît
+// AUCUNE table de plugin (pas de table en dur, pas d'identifiant
+// de piste spécifique) : il délègue à cette liste de callbacks. Un plugin qui a
+// besoin de nettoyer ses tables propres s'y enregistre à l'activation.
+// Pattern simple (tableau de callbacks) : pas d'abstraction générique
+// superflue pour un cas d'usage encore unique (cf. 16_BASCULE_ET_AUDIT.md).
+type TrackDeletedCallback = (trackId: number, externalId: string | null) => void
+const trackDeletedCallbacks: TrackDeletedCallback[] = []
+
+export function registerTrackDeletedCallback(cb: TrackDeletedCallback): void {
+  trackDeletedCallbacks.push(cb)
+}
+
+export function unregisterTrackDeletedCallback(cb: TrackDeletedCallback): void {
+  const idx = trackDeletedCallbacks.indexOf(cb)
+  if (idx !== -1) trackDeletedCallbacks.splice(idx, 1)
+}
+
+export function notifyTrackDeleted(trackId: number, externalId: string | null): void {
+  for (const cb of trackDeletedCallbacks) {
+    try { cb(trackId, externalId) } catch { /* un callback qui échoue ne bloque pas les autres */ }
+  }
+}
+
+// Discographie (Phase 3, module 12/11) : un plugin catalogue (externe
 // aujourd'hui) peut s'enregistrer ici pour fournir la discographie d'un
 // artiste LIÉ à son catalogue — le noyau (main.ts) l'appelle en priorité et
 // retombe sur sa propre implémentation MusicBrainz (coreDiscography.ts) si

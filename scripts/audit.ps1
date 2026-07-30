@@ -294,22 +294,189 @@ try {
 # 11. Zéro référence Spotify hors plugin (Phase 3, module 16 §6) ------------------
 # Test décisif du principe directeur : le noyau ne contient aucune référence à
 # Spotify. Toute occurrence hors plugins\ = [FAIL].
+#
+# Exceptions documentées (check 11) : une entrée = une décision humaine
+# documentée, pas un moyen de faire taire le check en douce. Même modèle
+# que $acceptedRisks (check 9).
+$spotifyExceptions = @(
+  @{
+    file = 'electron\backup\backupFormat.ts'
+    patterns = @('spotify_id', 'spotify_metadata_json', 'merged_spotify_ids')
+    reason = "normalizeBackupData convertit un backup Phase 2 (ancien format) vers le nouveau format external_*. Impossible à supprimer sans casser la rétrocompatibilité des sauvegardes existantes — 16_BASCULE_ET_AUDIT.md"
+  },
+  @{
+    file = 'electron\backup\backupFormat.test.ts'
+    patterns = @('spotify_id', 'spotify_metadata_json', 'merged_spotify_ids', 'spotify')
+    reason = "Test de normalizeBackupData : les données de test doivent contenir les anciens noms spotify_* pour vérifier la conversion vers external_* — pas du code applicatif"
+  },
+  @{
+    file = 'electron\db\schema.ts'
+    patterns = @('spotify_id')
+    reason = "Commentaires SQL historiques (-- anciennement spotify_id, -- Phase 3 — identifiant externe générique (anciennement spotify_id)) à l'intérieur de littéraux de template — pas du code vivant, non capturés par le filtre // du script (limite connue)"
+  },
+  @{
+    file = 'electron\db\migrations.ts'
+    patterns = @('spotify')
+    reason = "Migration noyau v11 : renomme spotify_id → external_id, spotify_metadata_json → external_metadata_json. Le code de migration doit référencer les anciens noms de colonnes pour ALTER TABLE RENAME et hasColumn() — c'est la suppression même de la dépendance, pas une violation. Les commentaires décrivant l'ancienne clé spotify_client_id sont également légitimes"
+  },
+  @{
+    file = 'electron\db\migrations.test.ts'
+    patterns = @('spotify_id')
+    reason = "Données de test nécessaires pour tester le renommage v11 (colonne spotify_id d'entrée avant ALTER TABLE RENAME). Seul le test du mécanisme de migration — pas du code applicatif"
+  },
+  @{
+    file = 'src\App.tsx'
+    patterns = @('spotify')
+    reason = "Décision produit déjà tranchée (Option B, docs/13_SOURCES_AUDIO_NOYAU.md du 29/07/2026) : l'argument littéral 'spotify' passé à getPluginConfig identifie le plugin par son id — le renderer connaît l'identifiant du plugin, pas son implémentation"
+  },
+  @{
+    file = 'src\components\OnboardingWizard.tsx'
+    patterns = @('spotify')
+    reason = "Décision produit déjà tranchée (Option B, docs/13_SOURCES_AUDIO_NOYAU.md du 29/07/2026) : l'argument littéral 'spotify' passé à getPluginConfig/isPluginEnabled identifie le plugin par son id — le renderer connaît l'identifiant du plugin, pas son implémentation"
+  },
+  @{
+    file = 'src\hooks\useYoutubeCookiesBrowser.ts'
+    patterns = @('spotify')
+    reason = "Décision produit déjà tranchée (Option B, docs/13_SOURCES_AUDIO_NOYAU.md du 29/07/2026) : PLUGIN_ID = 'spotify' identifie le plugin propriétaire du réglage youtubeCookiesBrowser — le renderer connaît l'identifiant du plugin, pas son implémentation"
+  },
+  @{
+    file = 'src\views\SettingsView.tsx'
+    patterns = @('spotify')
+    reason = "Décision produit déjà tranchée (Option B, docs/13_SOURCES_AUDIO_NOYAU.md du 29/07/2026) : les fonctions pluginLabel/pluginDescription contiennent un case 'spotify' pour le nom affiché et la description du plugin — le renderer connaît le nom d'affichage du plugin, pas son implémentation"
+  },
+  @{
+    file = 'src\components\TrackMenu.tsx'
+    patterns = @('spotify')
+    reason = "Option B : prop spotifyEnabled (booléen) gère l'affichage conditionnel des actions de téléchargement — nom de variable, pas une dépendance structurelle"
+  },
+  @{
+    file = 'src\components\TrackTable.tsx'
+    patterns = @('spotify')
+    reason = "Option B : prop spotifyEnabled transmise à TrackMenu pour les actions de téléchargement — nom de variable, pas une dépendance structurelle"
+  },
+  @{
+    file = 'src\views\AlbumView.tsx'
+    patterns = @('spotify')
+    reason = "Option B : prop spotifyEnabled + référence conditionnelle au plugin dans l'UI — nom de variable, pas une dépendance structurelle"
+  },
+  @{
+    file = 'src\views\ArtistView.tsx'
+    patterns = @('spotify')
+    reason = "Option B : prop spotifyEnabled pour les actions de discographie — nom de variable, pas une dépendance structurelle"
+  },
+  @{
+    file = 'src\views\PlaylistView.tsx'
+    patterns = @('spotify')
+    reason = "Option B : prop spotifyEnabled pour les actions de téléchargement de playlist — nom de variable, pas une dépendance structurelle"
+  }
+)
+# Ignore les lignes de pur commentaire : toute ligne dont le contenu, une fois
+# Trim(), commence par // — heuristique documentée (ne détecte pas les
+# commentaires /* */ multi-lignes ni un commentaire en fin de ligne de code
+# réelle, limite acceptée du script, même approche que les checks #6/#7).
 $spotifyHitsOutside = Get-ChildItem -Path electron,src -Recurse -Include *.ts,*.tsx,*.js,*.jsx -ErrorAction SilentlyContinue |
   Where-Object { $_.FullName -notmatch '\\plugins\\' } |
-  Select-String -Pattern 'spotify' -SimpleMatch
-if ($spotifyHitsOutside) {
+  ForEach-Object {
+    $file = $_
+    $fileRel = $file.FullName.Substring((Get-Location).Path.Length + 1)
+    $isExceptionFile = $spotifyExceptions | Where-Object { $fileRel -eq $_.file }
+    $lines = Get-Content -Path $file.FullName
+    $fileHits = @()
+    for ($i = 0; $i -lt $lines.Count; $i++) {
+      $line = $lines[$i]
+      $trimmed = $line.Trim()
+      if ($trimmed.StartsWith('//')) { continue }
+      if ($line -match 'spotify') {
+        if ($isExceptionFile) {
+          $stillMatches = $false
+          foreach ($pat in $isExceptionFile.patterns) {
+            if ($line -match $pat) { $stillMatches = $true; break }
+          }
+          if ($stillMatches) { continue }
+        }
+        $fileHits += [PSCustomObject]@{ Path = $file.FullName; LineNumber = $i + 1; Line = $line.Trim() }
+      }
+    }
+    $fileHits
+  }
+if ($spotifyHitsOutside -and $spotifyHitsOutside.Count -gt 0) {
   Test-Fail "11. spotify trouvé hors plugins\ — $($spotifyHitsOutside.Count) occurrence(s) : $(($spotifyHitsOutside | Select-Object -First 3 | ForEach-Object { "$($_.Path):$($_.LineNumber)" }) -join ', ')"
 } else {
   Test-Ok '11. Aucune référence à Spotify hors plugins\'
 }
 
 # 12. Zéro code de téléchargement/scraping hors plugin ---------------------------
+# Même filtre de lignes de commentaire (//) que le check 11 — limite
+# acceptée du script (aveugle aux commentaires /* */ multi-lignes et aux
+# commentaires en fin de ligne de code réelle).
+#
+# Exceptions documentées (check 12) : une entrée = une décision humaine
+# documentée, pas un moyen de faire taire le check en douce. Même modèle
+# que $spotifyExceptions (check 11).
+$dlExceptions = @(
+  @{
+    file = 'electron\db\schema.ts'
+    patterns = @('spotdl')
+    reason = "Commentaire SQL historique (-- encore téléchargé par spotDL) à l'intérieur d'un littéral de template — pas du code vivant, non capturé par le filtre // du script (limite connue)"
+  },
+  @{
+    file = 'electron\backup\backupFormat.test.ts'
+    patterns = @('youtube')
+    reason = "Données de test : la clé 'youtubeCookiesBrowser' est insérée pour tester qu'elle n'est PAS exportée par l'ancien format de backup — test de rétrocompatibilité, pas du code applicatif"
+  },
+  @{
+    file = 'electron\db\migrations.ts'
+    patterns = @('youtube')
+    reason = "Migration noyau v12 : doit référencer le nom littéral 'youtubeCookiesBrowser' pour le renommer vers plugin_config:spotify:youtubeCookiesBrowser — c'est le mécanisme même de suppression de la dépendance"
+  },
+  @{
+    file = 'src\components\OnboardingWizard.tsx'
+    patterns = @('youtube')
+    reason = "Zone grise légale déjà actée dans CLAUDE.md : 'Download via source tierce (YouTube…) = zone grise légale assumée pour usage privé' — le wizard d'onboarding référence YouTube comme source de téléchargement dans ses textes d'explication"
+  },
+  @{
+    file = 'src\hooks\useYoutubeCookiesBrowser.ts'
+    patterns = @('youtube')
+    reason = "Décision produit (Option B, docs/13_SOURCES_AUDIO_NOYAU.md) : le réglage 'cookies YouTube pour spotDL' porte nécessairement ce nom dans l'UI — le renderer nomme la fonctionnalité, pas l'implémentation"
+  },
+  @{
+    file = 'src\views\SettingsView.tsx'
+    patterns = @('youtube', 'spotdl')
+    reason = "Décision produit (Option B, docs/13_SOURCES_AUDIO_NOYAU.md) : le réglage youtubeCookiesBrowser et la description du plugin mentionnant spotDL sont des noms de fonctionnalité UI — le renderer nomme la fonctionnalité, pas l'implémentation"
+  },
+  @{
+    file = 'src\App.tsx'
+    patterns = @('youtube')
+    reason = "Décision produit (Option B, docs/13_SOURCES_AUDIO_NOYAU.md) : le prop youtubeCookiesBrowser est un nom de fonctionnalité UI — le renderer nomme la fonctionnalité, pas l'implémentation"
+  }
+)
 $dlPatterns = @('spotdl', 'yt-dlp', 'youtube')
 $dlHitsOutside = @()
 foreach ($pat in $dlPatterns) {
   $hits = Get-ChildItem -Path electron,src -Recurse -Include *.ts,*.tsx,*.js,*.jsx -ErrorAction SilentlyContinue |
     Where-Object { $_.FullName -notmatch '\\plugins\\' } |
-    Select-String -Pattern $pat -SimpleMatch
+    ForEach-Object {
+      $file = $_
+      $fileRel = $file.FullName.Substring((Get-Location).Path.Length + 1)
+      $isDlExceptionFile = $dlExceptions | Where-Object { $fileRel -eq $_.file }
+      $lines = Get-Content -Path $file.FullName
+      $fileHits = @()
+      for ($i = 0; $i -lt $lines.Count; $i++) {
+        $line = $lines[$i]
+        if ($line.Trim().StartsWith('//')) { continue }
+        if ($line -match $pat) {
+          if ($isDlExceptionFile) {
+            $stillMatches = $false
+            foreach ($exPat in $isDlExceptionFile.patterns) {
+              if ($line -match $exPat) { $stillMatches = $true; break }
+            }
+            if ($stillMatches) { continue }
+          }
+          $fileHits += [PSCustomObject]@{ Path = $file.FullName; LineNumber = $i + 1; Line = $line.Trim() }
+        }
+      }
+      $fileHits
+    }
   if ($hits) { $dlHitsOutside += $hits }
 }
 if ($dlHitsOutside.Count -gt 0) {

@@ -5,6 +5,7 @@ import type { LibraryTrack, PlaylistOption } from '../lib/types'
 interface TrackMenuProps {
   track: LibraryTrack
   playlists: PlaylistOption[]
+  spotifyEnabled: boolean
   onAddToQueue: (track: LibraryTrack) => void
   onAddToPlaylist: (playlistId: number, trackId: number) => void
   // Présent uniquement quand on parcourt une playlist précise (pas la
@@ -25,6 +26,7 @@ interface TrackMenuProps {
 export default function TrackMenu({
   track,
   playlists,
+  spotifyEnabled,
   onAddToQueue,
   onAddToPlaylist,
   onRemoveFromPlaylist,
@@ -80,7 +82,7 @@ export default function TrackMenu({
             <Plus size={14} /> <span className="menu-popover-item-label">Ajouter à la file</span>
           </button>
 
-          {!track.downloaded && (
+          {spotifyEnabled && !track.downloaded && (
             <button
               role="menuitem"
               className="menu-popover-item"

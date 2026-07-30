@@ -11,6 +11,7 @@ interface TrackTableProps {
   currentTrackId: number | null
   isPlaying: boolean
   playlists: PlaylistOption[]
+  spotifyEnabled: boolean
   onPlay: (trackId: number) => void
   // Bouton/double-clic sur la ligne déjà en cours : bascule play/pause au lieu
   // de relancer le titre (onPlay redémarrerait/no-oprait, cf. usePlayback.ts).
@@ -66,6 +67,7 @@ function TrackTable({
   currentTrackId,
   isPlaying,
   playlists,
+  spotifyEnabled,
   onPlay,
   onTogglePlay,
   onAddToQueue,
@@ -273,6 +275,7 @@ function TrackTable({
                   <TrackMenu
                     track={t}
                     playlists={playlists}
+                    spotifyEnabled={spotifyEnabled}
                     onAddToQueue={onAddToQueue}
                     onAddToPlaylist={onAddToPlaylist}
                     onRemoveFromPlaylist={onRemoveFromPlaylist ? () => onRemoveFromPlaylist(t.id) : undefined}

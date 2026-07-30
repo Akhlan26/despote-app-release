@@ -2313,6 +2313,39 @@ a {
   margin-bottom: 0.75rem;
 }
 
+/* Fil d'Ariane (pages Artiste / Album). */
+.breadcrumb {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  margin-bottom: 0.75rem;
+  font-size: 0.9rem;
+  flex-wrap: wrap;
+}
+
+.breadcrumb-link {
+  background: none;
+  border: none;
+  padding: 0;
+  color: var(--accent);
+  cursor: pointer;
+  font-size: inherit;
+}
+
+.breadcrumb-link:hover {
+  text-decoration: underline;
+}
+
+.breadcrumb-sep {
+  color: var(--muted);
+  flex-shrink: 0;
+}
+
+.breadcrumb-current {
+  color: var(--text);
+  font-weight: 600;
+}
+
 .dedup-side-title {
   font-weight: 700;
   margin-bottom: 0.2rem;

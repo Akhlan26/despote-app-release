@@ -14,7 +14,6 @@ import {
 import { upsertArtist } from '../../electron/db/artists'
 import { upsertAlbum } from '../../electron/db/albums'
 
-export { upsertArtist } from '../../electron/db/artists'
 export { upsertAlbum } from '../../electron/db/albums'
 
 export interface ImportSummary {
@@ -30,12 +29,12 @@ function msToSeconds(ms: number): number {
 // Titre importé : file_path reste NULL jusqu'au téléchargement effectif par
 // spotDL (étape 4). L'objet track renvoyé par les endpoints d'import est déjà
 // complet (ISRC, jaquette, numéros de piste/disque...) — on le stocke tel
-// quel dans spotify_metadata_json pour que le téléchargement n'ait plus
+// quel dans external_metadata_json pour que le téléchargement n'ait plus
 // jamais besoin de retaper l'API Spotify pour ce titre (cf. le commentaire de
 // SpotifyTrack dans spotify/api.ts et fetchFullTrackCached dans
 // spotdlRunner.ts, qui lit cette colonne en priorité).
 //
-// ON CONFLICT met à jour spotify_metadata_json UNIQUEMENT s'il était NULL
+// ON CONFLICT met à jour external_metadata_json UNIQUEMENT s'il était NULL
 // (COALESCE côté existant) : pour un titre déjà importé avant l'ajout de ce
 // stockage, relancer "Importer playlists + titres likés" depuis Réglages le
 // rattrape gratuitement, avec les MÊMES appels réseau que l'import fait déjà
@@ -44,48 +43,49 @@ function msToSeconds(ms: number): number {
 // batch est marqué déprécié par Spotify et renvoie 403 en pratique — voir
 // CLAUDE.md ("Points bloquants connus"). Les autres colonnes restent
 // premier-écrit-gagne (jamais écrasées par un réimport).
-// Ce spotify_id a-t-il été fusionné (absorbé) lors d'un dédoublonnage ? Si oui,
+// Cet external_id a-t-il été fusionné (absorbé) lors d'un dédoublonnage ? Si oui,
 // l'import ne doit PAS le recréer, sinon le doublon que l'utilisateur a
-// délibérément fusionné réapparaîtrait à chaque mise à jour Spotify (cf.
-// merged_spotify_ids, schema.ts, alimentée par mergeTracks).
-function isMergedAway(db: Database.Database, spotifyId: string): boolean {
-  return db.prepare('SELECT 1 FROM merged_spotify_ids WHERE spotify_id = ?').get(spotifyId) !== undefined
+// délibérément fusionné réapparaîtrait à chaque mise à jour (cf.
+// merged_external_ids, schema.ts, alimentée par mergeTracks).
+function isMergedAway(db: Database.Database, externalId: string): boolean {
+  return db.prepare('SELECT 1 FROM merged_external_ids WHERE external_id = ?').get(externalId) !== undefined
 }
 
-// Renvoie l'id du titre, ou null si ce spotify_id a été fusionné (doublon
+// Renvoie l'id du titre, ou null si cet external_id a été fusionné (doublon
 // absorbé) — dans ce cas l'appelant ne l'ajoute ni aux likés ni à une playlist.
 // Exportée (module 04) : library/artistAlbum.ts la réutilise telle quelle
 // pour créer la ligne tracks d'un titre fantôme mis en téléchargement — même
-// garde merged-away, même remplissage de spotify_metadata_json, pas de code
+// garde merged-away, même remplissage de external_metadata_json, pas de code
 // dupliqué.
 export function upsertTrack(db: Database.Database, track: SpotifyTrack, addedAt: string): number | null {
   if (isMergedAway(db, track.id)) return null
 
   const artistName = track.artists[0]?.name ?? 'Artiste inconnu'
-  // spotify_artist_id passé ici (module 04) : c'est le point d'entrée réel de
-  // TOUT import Spotify (playlists, titres likés, sync) — sans ça, la
-  // migration v5 n'aurait de valeur que pour les données déjà là au moment
-  // de la migration, et chaque import suivant recommencerait à fusionner des
-  // homonymes par nom comme avant.
-  const artistId = upsertArtist(db, artistName, track.artists[0]?.id ?? null)
+  const artistSpotifyId = track.artists[0]?.id ?? null
+  const artistId = upsertArtist(db, artistName)
+  // spotify_artist_id est une colonne plugin sur artists — le noyau ne la
+  // lit/écrit jamais, seul ce code (plugin) le fait.
+  if (artistSpotifyId) {
+    db.prepare('UPDATE artists SET spotify_artist_id = ? WHERE id = ?').run(artistSpotifyId, artistId)
+  }
   const albumId = upsertAlbum(db, artistId, track.album.name)
 
   db.prepare(
-    `INSERT INTO tracks (album_id, artist_id, title, duration_seconds, spotify_id, added_at, spotify_metadata_json)
-     VALUES (@albumId, @artistId, @title, @duration, @spotifyId, @addedAt, @metadataJson)
-     ON CONFLICT(spotify_id) DO UPDATE
-       SET spotify_metadata_json = COALESCE(tracks.spotify_metadata_json, excluded.spotify_metadata_json)`,
+    `INSERT INTO tracks (album_id, artist_id, title, duration_seconds, external_id, added_at, external_metadata_json)
+     VALUES (@albumId, @artistId, @title, @duration, @externalId, @addedAt, @metadataJson)
+     ON CONFLICT(external_id) DO UPDATE
+       SET external_metadata_json = COALESCE(tracks.external_metadata_json, excluded.external_metadata_json)`,
   ).run({
     albumId,
     artistId,
     title: track.name,
     duration: msToSeconds(track.duration_ms),
-    spotifyId: track.id,
+    externalId: track.id,
     addedAt,
     metadataJson: JSON.stringify(track),
   })
 
-  return (db.prepare('SELECT id FROM tracks WHERE spotify_id = ?').get(track.id) as { id: number })
+  return (db.prepare('SELECT id FROM tracks WHERE external_id = ?').get(track.id) as { id: number })
     .id
 }
 
@@ -96,17 +96,17 @@ export function upsertTrack(db: Database.Database, track: SpotifyTrack, addedAt:
 // le fast path ne devienne utile.
 function upsertPlaylist(db: Database.Database, playlist: SpotifyPlaylist): number {
   db.prepare(
-    `INSERT INTO playlists (name, spotify_id, snapshot_id, last_synced_at) VALUES (@name, @spotifyId, @snapshotId, @syncedAt)
-     ON CONFLICT(spotify_id) DO UPDATE
+    `INSERT INTO playlists (name, external_id, snapshot_id, last_synced_at) VALUES (@name, @externalId, @snapshotId, @syncedAt)
+     ON CONFLICT(external_id) DO UPDATE
        SET name = excluded.name, snapshot_id = excluded.snapshot_id, last_synced_at = excluded.last_synced_at`,
   ).run({
     name: playlist.name,
-    spotifyId: playlist.id,
+    externalId: playlist.id,
     snapshotId: playlist.snapshot_id,
     syncedAt: new Date().toISOString(),
   })
   return (
-    db.prepare('SELECT id FROM playlists WHERE spotify_id = ?').get(playlist.id) as { id: number }
+    db.prepare('SELECT id FROM playlists WHERE external_id = ?').get(playlist.id) as { id: number }
   ).id
 }
 
@@ -220,17 +220,17 @@ export async function reconcileLikedTracks(): Promise<ReconcileSummary> {
 
     const localLiked = db
       .prepare(
-        `SELECT lt.track_id AS trackId, t.spotify_id AS spotifyId
+        `SELECT lt.track_id AS trackId, t.external_id AS externalId
          FROM liked_tracks lt JOIN tracks t ON t.id = lt.track_id
-         WHERE t.spotify_id IS NOT NULL`,
+         WHERE t.external_id IS NOT NULL`,
       )
-      .all() as { trackId: number; spotifyId: string }[]
+      .all() as { trackId: number; externalId: string }[]
 
     const unlike = db.prepare('DELETE FROM liked_tracks WHERE track_id = ?')
     const flagRemoved = db.prepare('UPDATE tracks SET removed_from_source = 1 WHERE id = ?')
     let removed = 0
-    for (const { trackId, spotifyId } of localLiked) {
-      if (!remoteSpotifyIds.has(spotifyId)) {
+    for (const { trackId, externalId } of localLiked) {
+      if (!remoteSpotifyIds.has(externalId)) {
         unlike.run(trackId)
         flagRemoved.run(trackId)
         removed++
@@ -261,7 +261,7 @@ export async function syncIncremental(): Promise<SyncSummary> {
   const playlistsSkipped: { name: string; reason: string }[] = []
 
   for (const playlist of remotePlaylists) {
-    const local = db.prepare('SELECT id, snapshot_id FROM playlists WHERE spotify_id = ?').get(playlist.id) as
+    const local = db.prepare('SELECT id, snapshot_id FROM playlists WHERE external_id = ?').get(playlist.id) as
       | { id: number; snapshot_id: string | null }
       | undefined
 

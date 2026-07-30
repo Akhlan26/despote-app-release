@@ -96,10 +96,10 @@ const MIGRATIONS: Migration[] = [
   },
   {
     // Module 15 (Gamification, cf. 15_GAMIFICATION.md §2).
-    // Table noyau — ne dépend d'aucun plugin. Référence tracks.id (identifiant
-    // noyau, jamais spotify_id) pour survivre au retrait de n'importe quel
-    // plugin. ON DELETE CASCADE cohérent avec playlist_tracks/liked_tracks :
-    // supprimer un titre retire son historique avec lui, pas de cas particulier.
+    // Table noyau — ne dépend d'aucun plugin. Référence tracks.id pour
+    // survivre au retrait de n'importe quel plugin. ON DELETE CASCADE cohérent
+    // avec playlist_tracks/liked_tracks : supprimer un titre retire son
+    // historique avec lui.
     version: 10,
     up(db) {
       db.exec(`

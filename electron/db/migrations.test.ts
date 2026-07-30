@@ -1,6 +1,6 @@
 // Self-check du mécanisme de migrations noyau (module 02, étape 0).
 // Teste UNIQUEMENT les migrations noyau listées dans migrations.ts.
-// Les migrations spécifiques aux plugins (colonnes/tables Spotify) sont
+// Les migrations spécifiques aux plugins (colonnes/tables des plugins) sont
 // testées séparément via leur propre runner (electron/plugins/migration.ts).
 //
 // NE PAS lancer avec `node` nu : better-sqlite3-multiple-ciphers est

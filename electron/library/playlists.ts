@@ -177,3 +177,48 @@ export async function getPlaylistCoverVersion(coverPath: string | null): Promise
     return null
   }
 }
+
+export interface PlaylistInfo {
+  id: number
+  name: string
+  trackCount: number
+  downloadedCount: number
+  coverVersion: number | null
+}
+
+export async function listPlaylists(): Promise<PlaylistInfo[]> {
+  const db = getDb()
+
+  const liked = db
+    .prepare(
+      `SELECT
+         count(lt.track_id) AS trackCount,
+         count(CASE WHEN t.file_path IS NOT NULL THEN 1 END) AS downloadedCount
+       FROM liked_tracks lt
+       JOIN tracks t ON t.id = lt.track_id`,
+    )
+    .get() as { trackCount: number; downloadedCount: number }
+
+  const rows = db
+    .prepare(
+      `SELECT
+         p.id AS id, p.name AS name, p.cover_path AS coverPath,
+         count(pt.track_id) AS trackCount,
+         count(CASE WHEN t.file_path IS NOT NULL THEN 1 END) AS downloadedCount
+       FROM playlists p
+       LEFT JOIN playlist_tracks pt ON pt.playlist_id = p.id
+       LEFT JOIN tracks t ON t.id = pt.track_id
+       GROUP BY p.id
+       ORDER BY p.name`,
+    )
+    .all() as { id: number; name: string; coverPath: string | null; trackCount: number; downloadedCount: number }[]
+
+  const playlists = await Promise.all(
+    rows.map(async ({ coverPath, ...rest }) => ({
+      ...rest,
+      coverVersion: await getPlaylistCoverVersion(coverPath),
+    })),
+  )
+
+  return [{ id: LIKED_SONGS_ID, name: 'Titres likés', coverVersion: null, ...liked }, ...playlists]
+}

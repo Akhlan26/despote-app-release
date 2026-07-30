@@ -6,21 +6,13 @@ import { getDb } from '../db/connection'
 // canaux légitimes, mais autant ne pas ouvrir un stockage clé/valeur arbitraire
 // en plus).
 //
-// youtubeCookiesBrowser : nom du navigateur (parmi une liste fixe, cf.
-// SettingsView.tsx) dont spotDL doit lire les cookies pour réduire les
-// blocages anti-scraping YouTube (429 / "Sign in to confirm you're not a
-// bot") — jamais activé par défaut, l'utilisateur doit le choisir
-// explicitement. Voir spotdlRunner.ts::getYoutubeCookiesBrowser pour où et
-// comment cette valeur est utilisée, et pourquoi ce n'est PAS un secret à
-// protéger comme un token : c'est juste un NOM (ex. "chrome") qui dit à
-// spotDL/yt-dlp où aller lire les cookies — les cookies eux-mêmes ne
-// transitent jamais par cette app, ils restent dans le magasin chiffré du
-// navigateur, lus directement par le process spotDL au moment du
-// téléchargement.
+// youtubeCookiesBrowser est désormais stocké sous plugin_config:<id_plugin>:youtubeCookiesBrowser,
+// lu/écrit par le plugin via plugins:getPreActivationConfig/setPreActivationConfig
+// (cf. migration noyau v12 qui renomme la ligne existante).
 // onboardingSource ('plugin' | 'local') : chemin choisi à l'écran 1 du
 // wizard (OnboardingWizard.tsx) — 'local' ("Mes fichiers") débloque l'app
 // sans jamais poser de Client ID/OAuth externe ; 'plugin' = connexion réussie
-// à un plugin externe (Spotify aujourd'hui) (cf. le gating dans App.tsx).
+// à un plugin externe (cf. le gating dans App.tsx).
 // Absence de clé = profil créé avant ce champ (ou onboarding jamais
 // terminé) ; le gating retombe alors sur la présence d'un Client ID, comme
 // avant.
@@ -35,14 +27,12 @@ import { getDb } from '../db/connection'
 export type AppStateKey =
   | 'playback'
   | 'theme'
-  | 'youtubeCookiesBrowser'
   | 'onboardingSource'
   | 'artistImageProprietarySources'
 
 // Stockage générique clé/valeur (JSON côté appelant) pour l'état d'UI à faire
-// traverser les redémarrages — pour l'instant la reprise de la dernière
-// lecture (étape 10) et le nom du navigateur pour les cookies YouTube
-// (ci-dessus). Rien de sensible ici (pas de token/clé), donc pas besoin d'un
+// traverser les redémarrages — reprise de la dernière lecture (étape 10),
+// état de l'onboarding, sources propriétaires de portraits d'artiste. Rien de sensible ici (pas de token/clé), donc pas besoin d'un
 // chiffrement dédié au-delà de celui déjà appliqué à tout le fichier .db
 // (SQLCipher, cf. db/connection.ts).
 export function getAppState(key: AppStateKey): string | null {

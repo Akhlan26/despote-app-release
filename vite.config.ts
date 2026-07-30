@@ -52,10 +52,17 @@ export default defineConfig({
     },
     electron({
       main: {
-        entry: {
-          main: 'electron/main.ts',
-          'plugins/spotify/index': 'plugins/spotify/index.ts',
-        },
+        entry: (() => {
+          const base: Record<string, string> = { main: 'electron/main.ts' }
+          const pluginDir = path.join(import.meta.dirname, 'plugins')
+          if (!fs.existsSync(pluginDir)) return base
+          for (const dirent of fs.readdirSync(pluginDir, { withFileTypes: true })) {
+            if (!dirent.isDirectory()) continue
+            const idx = path.join(pluginDir, dirent.name, 'index.ts')
+            if (fs.existsSync(idx)) base[`plugins/${dirent.name}/index`] = idx
+          }
+          return base
+        })(),
         vite: {
           build: {
             // PAS de emptyOutDir ici : main et preload sont deux builds Vite

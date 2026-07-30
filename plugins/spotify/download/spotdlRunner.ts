@@ -146,7 +146,7 @@ interface SpotdlSongFile {
 async function fetchFullTrackCached(spotifyId: string): Promise<FullSpotifyTrack> {
   const db = getDb()
   const row = db
-    .prepare('SELECT spotify_metadata_json AS json FROM tracks WHERE spotify_id = ?')
+    .prepare('SELECT external_metadata_json AS json FROM tracks WHERE external_id = ?')
     .get(spotifyId) as { json: string | null } | undefined
 
   if (row?.json) {
@@ -154,7 +154,7 @@ async function fetchFullTrackCached(spotifyId: string): Promise<FullSpotifyTrack
   }
 
   const track = await fetchFullTrack(spotifyId)
-  db.prepare('UPDATE tracks SET spotify_metadata_json = ? WHERE spotify_id = ?').run(
+  db.prepare('UPDATE tracks SET external_metadata_json = ? WHERE external_id = ?').run(
     JSON.stringify(track),
     spotifyId,
   )
@@ -340,7 +340,7 @@ const SUPPORTED_COOKIE_BROWSERS = [
   'whale',
 ] as const
 
-const YOUTUBE_COOKIES_BROWSER_STATE_KEY = 'youtubeCookiesBrowser'
+const YOUTUBE_COOKIES_BROWSER_STATE_KEY = 'plugin_config:spotify:youtubeCookiesBrowser'
 
 // Lit le navigateur choisi dans Réglages (cf. son commentaire dans
 // library/appState.ts) pour réduire les blocages anti-scraping YouTube (429

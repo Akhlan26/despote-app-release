@@ -94,8 +94,8 @@ function resolveSpotifyArtistId(db: Database.Database, artistId: number): string
 
   const candidate = db
     .prepare(
-      `SELECT spotify_metadata_json AS json FROM tracks
-       WHERE artist_id = ? AND spotify_metadata_json IS NOT NULL
+      `SELECT external_metadata_json AS json FROM tracks
+       WHERE artist_id = ? AND external_metadata_json IS NOT NULL
        ORDER BY id LIMIT 1`,
     )
     .get(artistId) as { json: string } | undefined
@@ -126,8 +126,8 @@ function resolveSpotifyArtistId(db: Database.Database, artistId: number): string
 function resolveSpotifyAlbumId(db: Database.Database, albumId: number): string | null {
   const candidate = db
     .prepare(
-      `SELECT spotify_metadata_json AS json FROM tracks
-       WHERE album_id = ? AND spotify_metadata_json IS NOT NULL
+      `SELECT external_metadata_json AS json FROM tracks
+       WHERE album_id = ? AND external_metadata_json IS NOT NULL
        ORDER BY id LIMIT 1`,
     )
     .get(albumId) as { json: string } | undefined
@@ -156,7 +156,7 @@ export function resolveAlbumSpotifyId(albumId: number): string | null {
 // du module 01), pas besoin de le scoper par album pour un aussi petit coût.
 export function getLocalSpotifyTrackIds(): string[] {
   const db = getDb()
-  const rows = db.prepare('SELECT spotify_id AS id FROM tracks WHERE spotify_id IS NOT NULL').all() as {
+  const rows = db.prepare('SELECT external_id AS id FROM tracks WHERE external_id IS NOT NULL').all() as {
     id: string
   }[]
   return rows.map((r) => r.id)
@@ -301,7 +301,7 @@ export async function getAlbumTracks(albumSpotifyId: string, forceRefresh = fals
 // normal (gère aussi le cas merged-away, cf. son commentaire).
 export async function enqueueGhostTrackDownload(spotifyTrackId: string): Promise<{ enqueued: boolean }> {
   const db = getDb()
-  const alreadyLocal = db.prepare('SELECT 1 FROM tracks WHERE spotify_id = ?').get(spotifyTrackId) !== undefined
+  const alreadyLocal = db.prepare('SELECT 1 FROM tracks WHERE external_id = ?').get(spotifyTrackId) !== undefined
 
   // Appel réseau AVANT la transaction (better-sqlite3 exige un bloc
   // synchrone, même convention que spotifyImport.ts::importFromSpotify).

@@ -5,6 +5,7 @@
 // dedupEngine.ts/downloadErrors.ts.
 
 import { existsSync } from 'node:fs'
+import path from 'node:path'
 import type Database from 'better-sqlite3-multiple-ciphers'
 
 // Phase 3 — la version de schéma n'est plus une constante codée en dur : elle
@@ -42,56 +43,12 @@ export interface BackupData {
   app_state: { key: string; value: string }[]
 }
 
-// Normalise un backup ancien format (schema_version à plat, noms de colonnes
-// spotify_*) vers le format unifié actuel (external_id, external_metadata_json,
-// merged_external_ids). Idempotent : un backup déjà au format unifié passe
-// tel quel. Cf. 16_BASCULE_ET_AUDIT.md §3 (rétrocompatibilité).
-export function normalizeBackupData(raw: Record<string, unknown>): BackupData {
-  const hasCore = typeof raw.core_schema_version === 'number'
-  const hasOld = typeof raw.schema_version === 'number'
-
-  const data: Record<string, unknown> = { ...raw }
-
-  // Normalise les noms de propriété Phase 2 → Phase 3
-  if (Array.isArray(raw.merged_spotify_ids) && !Array.isArray(raw.merged_external_ids)) {
-    data.merged_external_ids = (raw.merged_spotify_ids as Array<Record<string, unknown>>).map((r) => ({
-      external_id: r.spotify_id ?? r.external_id,
-      merged_at: r.merged_at,
-    }))
-  }
-
-  if (Array.isArray(raw.tracks)) {
-    data.tracks = (raw.tracks as Array<Record<string, unknown>>).map((t) => ({
-      ...t,
-      external_id: t.external_id ?? t.spotify_id ?? null,
-      external_metadata_json: t.external_metadata_json ?? t.spotify_metadata_json ?? null,
-    }))
-  }
-
-  if (Array.isArray(raw.playlists)) {
-    data.playlists = (raw.playlists as Array<Record<string, unknown>>).map((p) => ({
-      ...p,
-      external_id: p.external_id ?? p.spotify_id ?? null,
-    }))
-  }
-
-  // Version : core_schema_version prioritaire, repli sur schema_version
-  if (!hasCore && hasOld) {
-    data.core_schema_version = raw.schema_version
-  }
-
-  return data as unknown as BackupData
-}
-
 export function isBackupData(value: unknown): value is BackupData {
   if (!value || typeof value !== 'object') return false
   const v = value as Record<string, unknown>
-  // Accepte aussi bien l'ancien format (schema_version) que le nouveau
-  // (core_schema_version). merged_spotify_ids est accepté comme alias
-  // historique de merged_external_ids.
   const hasSchemaVersion =
     typeof v.schema_version === 'number' || typeof v.core_schema_version === 'number'
-  const hasMerged = Array.isArray(v.merged_external_ids) || Array.isArray(v.merged_spotify_ids)
+  const hasMerged = Array.isArray(v.merged_external_ids)
   return (
     hasSchemaVersion &&
     typeof v.exported_at === 'string' &&
@@ -113,11 +70,31 @@ export function isBackupData(value: unknown): value is BackupData {
 // playlists puis artists suffit à vider en cascade playlist_tracks, albums,
 // tracks, liked_tracks et dedup_dismissals — merged_external_ids n'a pas de
 // FK donc se vide à part. app_state n'est PAS vidée : ses clés hors export
-// (youtubeCookiesBrowser, spotdl_ffmpeg_ready, backup_destination,
+// (ffmpeg_ready, backup_destination,
 // last_backup_*) sont locales à cette machine et doivent survivre à la
 // restauration ; seules les clés présentes dans le backup sont réécrites
 // (upsert), le reste est laissé tel quel.
-export function applyRestore(db: Database.Database, data: BackupData): void {
+//
+// musicRoot est passé par l'appelant (restore.ts) pour valider que les
+// file_path/lyrics_path du backup pointent bien dans la racine musicale du
+// profil actif avant d'être écrits en base (rituel des 5 failles Phase 3,
+// faille #2 : applyRestore n'utilisait que existsSync, pas isWithinRoot).
+function isWithinRootSync(candidatePath: string, root: string): boolean {
+  const resolvedRoot = path.resolve(root)
+  const resolved = path.resolve(candidatePath)
+  const rootForCompare = process.platform === 'win32' ? resolvedRoot.toLowerCase() : resolvedRoot
+  const candidateForCompare = process.platform === 'win32' ? resolved.toLowerCase() : resolved
+  return candidateForCompare === rootForCompare || candidateForCompare.startsWith(rootForCompare + path.sep)
+}
+
+function validatePath(filePath: string | null, musicRoot: string): string | null {
+  if (filePath === null) return null
+  if (!existsSync(filePath)) return null
+  if (!isWithinRootSync(filePath, musicRoot)) return null
+  return filePath
+}
+
+export function applyRestore(db: Database.Database, data: BackupData, musicRoot: string): void {
   const tx = db.transaction(() => {
     db.exec('DELETE FROM playlists')
     db.exec('DELETE FROM artists')
@@ -127,7 +104,7 @@ export function applyRestore(db: Database.Database, data: BackupData): void {
     for (const a of data.artists) insertArtist.run(a.id, a.name)
 
     const insertAlbum = db.prepare('INSERT INTO albums (id, artist_id, title, cover_path) VALUES (?, ?, ?, ?)')
-    for (const a of data.albums) insertAlbum.run(a.id, a.artist_id, a.title, a.cover_path)
+    for (const a of data.albums) insertAlbum.run(a.id, a.artist_id, a.title, validatePath(a.cover_path, musicRoot))
 
     const insertTrack = db.prepare(
       `INSERT INTO tracks (id, album_id, artist_id, title, duration_seconds, file_path, lyrics_path, external_id,
@@ -141,8 +118,8 @@ export function applyRestore(db: Database.Database, data: BackupData): void {
         t.artist_id,
         t.title,
         t.duration_seconds,
-        t.file_path,
-        t.lyrics_path,
+        validatePath(t.file_path, musicRoot),
+        t.file_path ? validatePath(t.lyrics_path, musicRoot) : null,
         t.external_id,
         t.added_at,
         t.external_metadata_json,
@@ -151,7 +128,7 @@ export function applyRestore(db: Database.Database, data: BackupData): void {
     const insertPlaylist = db.prepare(
       'INSERT INTO playlists (id, name, external_id, created_at, cover_path) VALUES (?, ?, ?, ?, ?)',
     )
-    for (const p of data.playlists) insertPlaylist.run(p.id, p.name, p.external_id, p.created_at, p.cover_path)
+    for (const p of data.playlists) insertPlaylist.run(p.id, p.name, p.external_id, p.created_at, validatePath(p.cover_path, musicRoot))
 
     const insertPlaylistTrack = db.prepare(
       'INSERT INTO playlist_tracks (playlist_id, track_id, position) VALUES (?, ?, ?)',
@@ -223,7 +200,7 @@ export interface MergeResult {
 // jamais écraser ceux du profil actif — même classe de risque que
 // l'incident Opera GX (un réglage valide sur une machine, silencieusement
 // cassant sur une autre).
-export function applyMerge(db: Database.Database, data: BackupData): MergeResult {
+export function applyMerge(db: Database.Database, data: BackupData, musicRoot: string): MergeResult {
   const result: MergeResult = {
     artistsAdded: 0,
     albumsAdded: 0,
@@ -243,13 +220,17 @@ export function applyMerge(db: Database.Database, data: BackupData): MergeResult
     // "fusionné" se retrouverait marqué téléchargé pour un fichier absent
     // (aucun mécanisme de relink fantôme n'existe aujourd'hui, cf. Journal
     // des écarts de 06_MODULE_SAUVEGARDE.md).
-    const checkPath = (path: string | null): string | null => {
-      if (path === null) return null
-      if (!existsSync(path)) {
+    const checkPath = (filePath: string | null): string | null => {
+      if (filePath === null) return null
+      if (!existsSync(filePath)) {
         result.filesUnreachable++
         return null
       }
-      return path
+      if (!isWithinRootSync(filePath, musicRoot)) {
+        result.filesUnreachable++
+        return null
+      }
+      return filePath
     }
     // file_path est en plus UNIQUE : un chemin par ailleurs valide (ex.
     // racine réseau partagée) mais déjà pris par un autre titre local doit

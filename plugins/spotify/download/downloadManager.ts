@@ -156,10 +156,10 @@ export function enqueuePendingTracks(): number {
   const db = getDb()
   const result = db
     .prepare(
-      `INSERT INTO plugin_spotify_download_queue (spotify_track_id)
-       SELECT spotify_id FROM tracks
-       WHERE file_path IS NULL AND spotify_id IS NOT NULL
-         AND spotify_id NOT IN (SELECT spotify_id FROM plugin_spotify_ignored_downloads)
+       `INSERT INTO plugin_spotify_download_queue (spotify_track_id)
+        SELECT external_id FROM tracks
+        WHERE file_path IS NULL AND external_id IS NOT NULL
+          AND external_id NOT IN (SELECT spotify_id FROM plugin_spotify_ignored_downloads)
        ON CONFLICT(spotify_track_id) DO NOTHING`,
     )
     .run()
@@ -179,7 +179,7 @@ export function getSpotifyIdsForTracks(trackIds: number[]): string[] {
   const db = getDb()
   const placeholders = trackIds.map(() => '?').join(',')
   const rows = db
-    .prepare(`SELECT spotify_id AS spotifyId FROM tracks WHERE id IN (${placeholders}) AND spotify_id IS NOT NULL`)
+    .prepare(`SELECT external_id AS spotifyId FROM tracks WHERE id IN (${placeholders}) AND external_id IS NOT NULL`)
     .all(...trackIds) as { spotifyId: string }[]
   return rows.map((r) => r.spotifyId)
 }
@@ -191,7 +191,7 @@ export function enqueueAndPrioritize(spotifyIds: string[]): number {
   const db = getDb()
   const placeholders = spotifyIds.map(() => '?').join(',')
   const undownloaded = db
-    .prepare(`SELECT spotify_id AS spotifyId FROM tracks WHERE spotify_id IN (${placeholders}) AND file_path IS NULL`)
+    .prepare(`SELECT external_id AS spotifyId FROM tracks WHERE external_id IN (${placeholders}) AND file_path IS NULL`)
     .all(...spotifyIds) as { spotifyId: string }[]
 
   const insert = db.prepare(
@@ -228,7 +228,7 @@ export function getFailedTracks(): FailedTrackInfo[] {
     .prepare(
       `SELECT q.spotify_track_id AS spotifyId, t.title AS title, a.name AS artist, q.last_error AS error
        FROM plugin_spotify_download_queue q
-       JOIN tracks t ON t.spotify_id = q.spotify_track_id
+       JOIN tracks t ON t.external_id = q.spotify_track_id
        JOIN artists a ON a.id = t.artist_id
        WHERE q.status = 'failed'
        ORDER BY q.id`,
@@ -429,7 +429,7 @@ export async function downloadSingleTrack(
   const db = getDb()
   const row = db
     .prepare(
-      `SELECT t.id AS trackId, t.spotify_id AS spotifyId, t.title AS title,
+      `SELECT t.id AS trackId, t.external_id AS spotifyId, t.title AS title,
               a.name AS artistName, al.title AS albumTitle
        FROM tracks t
        JOIN artists a ON a.id = t.artist_id
@@ -510,10 +510,10 @@ interface QueuedTrack extends TrackToDownload {
 const QUEUED_TRACK_SELECT = `
   SELECT
     q.id AS queueId, q.attempts AS attempts,
-    t.id AS trackId, t.spotify_id AS spotifyId, t.title AS title,
+    t.id AS trackId, t.external_id AS spotifyId, t.title AS title,
     a.name AS artistName, al.title AS albumTitle
   FROM plugin_spotify_download_queue q
-  JOIN tracks t ON t.spotify_id = q.spotify_track_id
+  JOIN tracks t ON t.external_id = q.spotify_track_id
   JOIN artists a ON a.id = t.artist_id
   LEFT JOIN albums al ON al.id = t.album_id
   WHERE q.status = 'pending'

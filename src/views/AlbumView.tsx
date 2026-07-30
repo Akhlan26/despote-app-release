@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { ArrowLeft, Download, Pause, Play, RefreshCw } from 'lucide-react'
+import { ArrowLeft, ChevronRight, Download, Pause, Play, RefreshCw } from 'lucide-react'
 import { Spinner } from '../components/Indicators'
 import RemoteCover from '../components/RemoteCover'
 import TrackMenu from '../components/TrackMenu'
@@ -32,7 +32,14 @@ interface AlbumViewProps {
   // minimisation des appels).
   fallbackName: string
   meta: AlbumMeta | null
+  spotifyEnabled: boolean
+  // Nom de l'artiste parent (null si on arrive depuis la bibliothèque/un titre,
+  // pas depuis une page Artiste — dans ce cas le breadcrumb n'affiche qu'un
+  // lien "← Retour" simple).
+  artistName: string | null
   onBack: () => void
+  onGoToArtistsGrid: () => void
+  onGoToArtist: () => void
 
   playlists: PlaylistOption[]
   currentTrackId: number | null
@@ -65,7 +72,7 @@ type LoadState =
 // Page Album (module 04) : tracklist complete via l'API externe, presents vs
 // fantômes déterminés localement (getTracksByExternalIds, zéro appel réseau
 // supplémentaire) — un fantôme cliqué sur "Télécharger" repasse par le
-// pipeline spotDL existant (enqueueGhostTrackDownload crée d'abord la ligne
+  // pipeline de téléchargement existant (enqueueGhostTrackDownload crée d'abord la ligne
 // tracks, cf. artistAlbum.ts). Une fois présent, un titre expose Lire (si
 // déjà téléchargé) et le menu "..." (TrackMenu, comme TrackTable) — mêmes
 // actions que dans une playlist.
@@ -73,7 +80,11 @@ export default function AlbumView({
   albumExternalId,
   fallbackName,
   meta,
+  spotifyEnabled,
+  artistName,
   onBack,
+  onGoToArtistsGrid,
+  onGoToArtist,
   playlists,
   currentTrackId,
   isPlaying,
@@ -158,9 +169,23 @@ export default function AlbumView({
 
   return (
     <>
-      <button className="view-back" onClick={onBack}>
-        <ArrowLeft size={16} /> Retour
-      </button>
+      {artistName ? (
+        <nav className="breadcrumb">
+          <button type="button" className="breadcrumb-link" onClick={onGoToArtistsGrid}>
+            Artistes
+          </button>
+          <ChevronRight size={14} className="breadcrumb-sep" />
+          <button type="button" className="breadcrumb-link" onClick={onGoToArtist}>
+            {artistName}
+          </button>
+          <ChevronRight size={14} className="breadcrumb-sep" />
+          <span className="breadcrumb-current">{fallbackName}</span>
+        </nav>
+      ) : (
+        <button className="view-back" onClick={onBack}>
+          <ArrowLeft size={16} /> Retour
+        </button>
+      )}
 
       <div className="playlist-hero">
         {meta && (
@@ -266,6 +291,7 @@ export default function AlbumView({
                         <TrackMenu
                           track={local}
                           playlists={playlists}
+                          spotifyEnabled={spotifyEnabled}
                           onAddToQueue={onAddToQueue}
                           onAddToPlaylist={onAddToPlaylist}
                           onDownload={() => onDownloadTrack(local.id)}
@@ -278,10 +304,14 @@ export default function AlbumView({
                       <span className="small-text" title="Aucune source de téléchargement pour ce titre (catalogue MusicBrainz)">
                         —
                       </span>
-                    ) : (
+                    ) : spotifyEnabled ? (
                       <button className="track-row-icon-btn" onClick={() => handleDownload(t.id)} title="Télécharger">
                         <Download size={16} />
                       </button>
+                    ) : (
+                      <span className="small-text" title="Plugin Spotify désactivé">
+                        —
+                      </span>
                     )}
                   </td>
                 </tr>

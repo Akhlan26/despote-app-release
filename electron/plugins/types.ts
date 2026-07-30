@@ -87,7 +87,7 @@ export type ImportSource = ImportSourceV1
 
 // ═══════════ AudioFileProvider v1 ═══════════
 // Étant donné un titre non encore possédé localement, obtient le fichier audio.
-// Un service de téléchargement externe (via spotDL) en est une implémentation plugin ; une future source
+// Un service de téléchargement externe (via un téléchargeur) en est une implémentation plugin ; une future source
 // d'achat légal (Bandcamp, Qobuz) en serait une autre.
 
 export interface AudioFileRequest {
@@ -158,7 +158,7 @@ export interface PluginCapabilities {
     columns: Record<string, string[]>
   }
   processes?: {
-    // Noms de binaires autorisés (ex. "spotdl.exe"), jamais un chemin absolu.
+    // Noms de binaires autorisés (ex. "downloader.exe"), jamais un chemin absolu.
     allowed: string[]
   }
   ipcChannels: string[]
@@ -168,9 +168,9 @@ export interface PluginManifest {
   id: string
   version: string
   coreVersionRange: string
+  displayName?: string
+  description?: string
   capabilities: PluginCapabilities
-  // Noms des points d'extension implémentés : 'metadata-provider', 'import-source',
-  // 'audio-file-provider', 'lyrics-source'.
   extensions: string[]
 }
 
@@ -213,7 +213,7 @@ export interface PluginModule {
   // Le noyau appelle ce hook sur tous les plugins actifs.
   onProfileDeactivate?(): void | Promise<void>
   // Appelé AVANT que l'app ne quitte (before-quit). Le plugin doit
-  // arrêter ses processus externes (killActiveSpotdlProcesses, etc.).
+  // arrêter ses processus externes (killActiveDownloadProcesses, etc.).
   onAppQuit?(): void
 }
 

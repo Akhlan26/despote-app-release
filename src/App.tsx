@@ -64,7 +64,7 @@ export default function App({ activeProfile, onSwitchProfile }: AppProps) {
   const [wizardCancelable, setWizardCancelable] = useState(false)
   // Chemin choisi à l'écran 1 du wizard (cf. OnboardingWizard.tsx) — 'local'
   // = bibliothèque sans plugin externe (sources dossier/SFTP du module 03
-  // uniquement) ; 'plugin' = connexion réussie à un plugin externe (Spotify
+  // uniquement) ; 'plugin' = connexion réussie à un plugin externe (externe
   // aujourd'hui). Ces deux valeurs doivent rester distinctes (cf. le
   // commentaire de OnboardingWizardProps.onComplete — un renommage global les
   // avait fait collisionner par le passé).
@@ -133,7 +133,8 @@ export default function App({ activeProfile, onSwitchProfile }: AppProps) {
     retryAfterSeconds?: number
   } | null>(null)
   const [syncDiscographiesError, setSyncDiscographiesError] = useState<string | null>(null)
-  const [plugins, setPlugins] = useState<{ id: string; version: string; enabled: boolean }[]>([])
+  const [plugins, setPlugins] = useState<{ id: string; version: string; displayName: string | null; description: string | null; enabled: boolean }[]>([])
+  const spotifyEnabled = useMemo(() => plugins.some((p) => p.id === 'spotify' && p.enabled), [plugins])
   // Affiché juste après un import déclenché depuis l'état vide de la
   // bibliothèque (pas depuis Réglages → réimporter, pour ne pas relancer ce
   // choix à chaque réimport d'un utilisateur déjà installé).
@@ -154,7 +155,7 @@ export default function App({ activeProfile, onSwitchProfile }: AppProps) {
   } | null>(null)
   const [finishedReason, setFinishedReason] = useState<string | null>(null)
   const [rateLimitedSeconds, setRateLimitedSeconds] = useState<number | null>(null)
-  // reason === 'error' : échec inattendu (ex. Python/spotDL introuvable,
+  // reason === 'error' : échec inattendu (ex. outil de téléchargement introuvable,
   // panne réseau lors du rattrapage de métadonnées) — cf. le commentaire de
   // StopReason 'error' dans downloadManager.ts. Sans ce message, l'utilisateur
   // ne voyait rien du tout quand ce cas se produisait.
@@ -247,6 +248,7 @@ export default function App({ activeProfile, onSwitchProfile }: AppProps) {
   }, [])
   const queueBtnRef = useRef<HTMLButtonElement>(null)
   const queuePopoverRef = useRef<HTMLDivElement>(null)
+  const mainContentRef = useRef<HTMLElement>(null)
 
   // Ferme le popover file d'attente au clic en dehors (bouton + panneau),
   // même pattern que TrackMenu.tsx.
@@ -281,10 +283,6 @@ export default function App({ activeProfile, onSwitchProfile }: AppProps) {
   // "Retour" y ramène ; sinon il est null et "Retour" va à la bibliothèque.
   const [viewArtistId, setViewArtistId] = useState<number | null>(null)
   const [viewArtistName, setViewArtistName] = useState('')
-  // D'où vient-on sur la page Artiste : détermine où "Retour" ramène (grille
-  // "Artistes" de la sidebar, ou bibliothèque/playlist pour un clic sur un nom
-  // d'artiste déjà affiché) — même principe que viewArtistId pour AlbumView.
-  const [viewArtistFrom, setViewArtistFrom] = useState<'library' | 'artists-grid'>('library')
   const [viewAlbumExternalId, setViewAlbumExternalId] = useState<string | null>(null)
   const [viewAlbumFallbackName, setViewAlbumFallbackName] = useState('')
   const [viewAlbumMeta, setViewAlbumMeta] = useState<AlbumMeta | null>(null)
@@ -553,17 +551,12 @@ export default function App({ activeProfile, onSwitchProfile }: AppProps) {
   // doit décider AVANT que quoi que ce soit d'autre ne s'affiche si le
   // wizard doit bloquer l'app (cf. CLAUDE.md, premier lancement).
   useEffect(() => {
-    Promise.all([window.despote.getExternalClientId(), window.despote.getAppState('onboardingSource')]).then(
-      ([{ stored }, source]) => {
+    Promise.all([window.despote.getPluginConfig('spotify', 'clientId'), window.despote.getAppState('onboardingSource')]).then(
+      ([clientId, source]) => {
         setOnboardingSource(source === 'plugin' ? 'plugin' : source === 'local' ? 'local' : null)
-        // `stored` (PAS le clientId avec repli .env, cf. le commentaire du
-        // handler dans main.ts) : un profil déjà configuré avant l'ajout de
-        // ce champ (ancien onboarding Client-ID-only) a sa propre valeur en
-        // base, donc `stored` reste vrai pour lui (migration-safe). Se fier
-        // au clientId AVEC repli faisait sauter l'écran de choix pour chaque
-        // profil neuf dès qu'un EXTERNAL_CLIENT_ID traînait dans .env — un
-        // profil de test n'a jamais rien "vu" du tout.
-        setWizardOpen(!stored && source !== 'local')
+        // clientId non-null = un profil déjà configuré a sa propre valeur en
+        // base — l'écran de choix ne doit pas bloquer.
+        setWizardOpen(!clientId && source !== 'local')
         setWizardCancelable(false)
       },
     )
@@ -1273,19 +1266,31 @@ export default function App({ activeProfile, onSwitchProfile }: AppProps) {
       setViewPlaylistId(playlistId)
       setNowPlayingExpanded(false)
     })
+    mainContentRef.current?.scrollTo({ top: 0, behavior: 'instant' })
+  }
+
+  // Breadcrumb/sidebar : si un artiste a déjà été visité et qu'on n'est pas
+  // déjà sur sa page (ou l'album), "Artistes" y ramène plutôt que d'afficher
+  // la grille — un second clic (depuis l'artiste/l'album) affiche la grille.
+  function handleSelectArtists() {
+    if (viewMode !== 'artist' && viewMode !== 'album' && viewArtistId !== null) {
+      goToView('artist')
+    } else {
+      goToView('artists-grid')
+    }
   }
 
   // Module 04 — Pages Artiste/Album. Nom passé directement par l'appelant
   // (déjà dans la ligne cliquée côté TrackTable) : zéro aller-retour IPC
   // juste pour l'affichage du header.
-  function handleOpenArtist(artistId: number, artistName: string, from: 'library' | 'artists-grid' = 'library') {
+  function handleOpenArtist(artistId: number, artistName: string, _from: 'library' | 'artists-grid' = 'library') {
     withViewTransition(() => {
       setViewMode('artist')
       setViewArtistId(artistId)
       setViewArtistName(artistName)
-      setViewArtistFrom(from)
       setNowPlayingExpanded(false)
     })
+    mainContentRef.current?.scrollTo({ top: 0, behavior: 'instant' })
   }
 
   function openAlbumByExternalId(externalAlbumId: string, fallbackName: string, meta: AlbumMeta | null) {
@@ -1296,6 +1301,7 @@ export default function App({ activeProfile, onSwitchProfile }: AppProps) {
       setViewAlbumMeta(meta)
       setNowPlayingExpanded(false)
     })
+    mainContentRef.current?.scrollTo({ top: 0, behavior: 'instant' })
   }
 
   // Depuis la grille de la page Artiste : la réponse de fetchArtistAlbums a
@@ -1434,7 +1440,7 @@ export default function App({ activeProfile, onSwitchProfile }: AppProps) {
   )
 
   if (wizardOpen === null) {
-    // Bref instant entre le montage et la réponse IPC settings:getExternalClientId
+    // Bref instant entre le montage et la réponse IPC plugins:getPreActivationConfig
     // — rien à afficher plutôt qu'un flash de l'app normale ou du wizard.
     return null
   }
@@ -1487,9 +1493,11 @@ export default function App({ activeProfile, onSwitchProfile }: AppProps) {
               pour les écouter hors ligne.
             </p>
             <div className="settings-row">
-              <button className="btn-primary" onClick={handleDownloadAllFromChoice}>
-                Tout télécharger
-              </button>
+              {spotifyEnabled && (
+                <button className="btn-primary" onClick={handleDownloadAllFromChoice}>
+                  Tout télécharger
+                </button>
+              )}
               <button onClick={handleChoosePlaylistsFromChoice}>Choisir des playlists</button>
             </div>
           </div>
@@ -1520,12 +1528,12 @@ export default function App({ activeProfile, onSwitchProfile }: AppProps) {
         onSelectLibrary={() => goToView('library')}
         onSelectLiked={() => goToView('playlist', 0)}
         onSelectPlaylistsGrid={() => goToView('playlists-grid')}
-        onSelectArtistsGrid={() => goToView('artists-grid')}
+        onSelectArtistsGrid={handleSelectArtists}
         onSelectSettings={() => goToView('settings')}
         onSelectAchievements={() => goToView('achievements')}
       />
 
-      <main className="main-content">
+      <main className="main-content" ref={mainContentRef}>
         {nowPlayingExpanded ? (
           <div className="now-playing-enter">
             <NowPlayingView
@@ -1646,6 +1654,7 @@ export default function App({ activeProfile, onSwitchProfile }: AppProps) {
                   currentTrackId={currentTrackId}
                   isPlaying={playback.isPlaying}
                   playlists={playlistOptions}
+                  spotifyEnabled={spotifyEnabled}
                   onPlay={handlePlayFromLibrary}
                   onTogglePlay={playback.togglePlay}
                   onAddToQueue={addToQueue}
@@ -1667,6 +1676,7 @@ export default function App({ activeProfile, onSwitchProfile }: AppProps) {
                 currentTrackId={currentTrackId}
                 isPlaying={playback.isPlaying}
                 playlists={playlistOptions}
+                spotifyEnabled={spotifyEnabled}
                 onPlay={handlePlayFromPlaylist}
                 onTogglePlay={playback.togglePlay}
                 onAddToQueue={addToQueue}
@@ -1733,33 +1743,44 @@ export default function App({ activeProfile, onSwitchProfile }: AppProps) {
               </div>
             )}
 
-            {viewMode === 'artist' && viewArtistId !== null && (
-              <ArtistView
-                artistId={viewArtistId}
-                artistName={viewArtistName}
-                onBack={() => goToView(viewArtistFrom)}
-                onOpenAlbum={handleOpenAlbumFromDiscography}
-                onPlayAlbum={handlePlayAlbumTracks}
-                onError={addToast}
-              />
+            {(viewMode === 'artist' || (viewArtistId !== null)) && viewArtistId !== null && (
+              <div style={{ display: viewMode === 'artist' ? undefined : 'none' }}>
+                <ArtistView
+                  key={viewArtistId}
+                  artistId={viewArtistId}
+                  artistName={viewArtistName}
+                  spotifyEnabled={spotifyEnabled}
+                  onGoToArtistsGrid={() => goToView('artists-grid')}
+                  onOpenAlbum={handleOpenAlbumFromDiscography}
+                  onPlayAlbum={handlePlayAlbumTracks}
+                  onError={addToast}
+                />
+              </div>
             )}
 
-            {viewMode === 'album' && viewAlbumExternalId !== null && (
-              <AlbumView
-                albumExternalId={viewAlbumExternalId}
-                fallbackName={viewAlbumFallbackName}
-                meta={viewAlbumMeta}
-                onBack={() => (viewArtistId !== null ? goToView('artist') : goToView('library'))}
-                playlists={playlistOptions}
-                currentTrackId={currentTrackId}
-                isPlaying={playback.isPlaying}
-                onPlayAlbum={handlePlayAlbumTracks}
-                onTogglePlay={playback.togglePlay}
-                onAddToQueue={addToQueue}
-                onAddToPlaylist={handleAddTrackToPlaylist}
-                onDownloadTrack={handleDownloadTrack}
-                onDeleteTrack={handleDeleteTrack}
-              />
+            {(viewMode === 'album' || (viewAlbumExternalId !== null)) && viewAlbumExternalId !== null && (
+              <div style={{ display: viewMode === 'album' ? undefined : 'none' }}>
+                <AlbumView
+                  key={viewAlbumExternalId}
+                  albumExternalId={viewAlbumExternalId}
+                  fallbackName={viewAlbumFallbackName}
+                  meta={viewAlbumMeta}
+                  spotifyEnabled={spotifyEnabled}
+                  artistName={viewArtistId !== null ? viewArtistName : null}
+                  onBack={() => goToView(viewArtistId !== null ? 'artist' : 'library')}
+                  onGoToArtistsGrid={() => goToView('artists-grid')}
+                  onGoToArtist={() => goToView('artist')}
+                  playlists={playlistOptions}
+                  currentTrackId={currentTrackId}
+                  isPlaying={playback.isPlaying}
+                  onPlayAlbum={handlePlayAlbumTracks}
+                  onTogglePlay={playback.togglePlay}
+                  onAddToQueue={addToQueue}
+                  onAddToPlaylist={handleAddTrackToPlaylist}
+                  onDownloadTrack={handleDownloadTrack}
+                  onDeleteTrack={handleDeleteTrack}
+                />
+              </div>
             )}
 
             {viewMode === 'duplicates' && (

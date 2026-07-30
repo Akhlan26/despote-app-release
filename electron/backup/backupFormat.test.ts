@@ -64,8 +64,8 @@ applySchema(db)
 
 // Bibliothèque "existante" à écraser : un artiste, deux titres, un like, un
 // refus de doublon, une playlist, une pierre tombale merged_external_ids, et
-// deux clés app_state — une qui SERA écrasée par le backup (external_client_id)
-// et une qui ne doit PAS l'être (youtubeCookiesBrowser, locale à la machine).
+// deux clés app_state — une qui SERA écrasée par le backup (exported_key)
+// et une qui ne doit PAS l'être (local_key, absente du backup).
 db.exec(`
   INSERT INTO artists (id, name) VALUES (10, 'Old Artist');
   INSERT INTO albums (id, artist_id, title) VALUES (10, 10, 'Old Album');
@@ -76,8 +76,8 @@ db.exec(`
   INSERT INTO playlists (id, name) VALUES (10, 'Old Playlist');
   INSERT INTO playlist_tracks (playlist_id, track_id, position) VALUES (10, 10, 0);
   INSERT INTO merged_external_ids (external_id) VALUES ('old_external_id');
-  INSERT INTO app_state (key, value) VALUES ('external_client_id', 'OLD_CLIENT_ID');
-  INSERT INTO app_state (key, value) VALUES ('youtubeCookiesBrowser', 'chrome');
+  INSERT INTO app_state (key, value) VALUES ('exported_key', 'OLD_VALUE');
+  INSERT INTO app_state (key, value) VALUES ('local_key', 'keep_me');
 `)
 assert.equal(isProfileEmpty(db), false, 'bibliothèque seedée → pas vierge')
 
@@ -106,10 +106,10 @@ const restoreData: BackupData = {
   liked_tracks: [{ track_id: 1, added_at: '2026-07-01' }],
   dedup_dismissals: [],
   merged_external_ids: [],
-  app_state: [{ key: 'external_client_id', value: 'NEW_CLIENT_ID' }],
+  app_state: [{ key: 'exported_key', value: 'NEW_VALUE' }],
 }
 
-applyRestore(db, restoreData)
+applyRestore(db, restoreData, os.tmpdir())
 
 assert.deepEqual(db.prepare('SELECT id, name FROM artists').all(), [{ id: 1, name: 'New Artist' }], 'ancien artiste remplacé')
 assert.deepEqual(
@@ -134,14 +134,14 @@ assert.equal(
   'pierres tombales de fusion vidées (aucune dans ce backup)',
 )
 assert.equal(
-  (db.prepare('SELECT value FROM app_state WHERE key = ?').get('external_client_id') as { value: string }).value,
-  'NEW_CLIENT_ID',
+  (db.prepare('SELECT value FROM app_state WHERE key = ?').get('exported_key') as { value: string }).value,
+  'NEW_VALUE',
   'clé présente dans le backup → écrasée (upsert)',
 )
 assert.equal(
-  (db.prepare('SELECT value FROM app_state WHERE key = ?').get('youtubeCookiesBrowser') as { value: string }).value,
-  'chrome',
-  'clé locale à la machine, absente du backup → PAS touchée par la restauration',
+  (db.prepare('SELECT value FROM app_state WHERE key = ?').get('local_key') as { value: string }).value,
+  'keep_me',
+  'clé absente du backup → PAS touchée par la restauration',
 )
 assert.equal(isProfileEmpty(db), false, 'bibliothèque restaurée → pas vierge')
 
@@ -271,10 +271,10 @@ const mergeData: BackupData = {
   ],
   dedup_dismissals: [{ track_a: 100, track_b: 101, dismissed_at: '2026-01-01' }],
   merged_external_ids: [{ external_id: 'new_from_friend', merged_at: '2026-01-01' }],
-  app_state: [{ key: 'external_client_id', value: 'FRIEND_CLIENT_ID' }],
+  app_state: [{ key: 'exported_key', value: 'FRIEND_VALUE' }],
 }
 
-const mergeResult = applyMerge(mdb, mergeData)
+const mergeResult = applyMerge(mdb, mergeData, tmpDir)
 
 assert.equal(mergeResult.artistsAdded, 1, 'un seul nouvel artiste (Shared Artist réutilisé par nom)')
 assert.equal(
@@ -373,9 +373,9 @@ assert.equal(
   'les pierres tombales du backup sont unionnées',
 )
 assert.equal(
-  (mdb.prepare("SELECT value FROM app_state WHERE key = 'external_client_id'").get() as { value: string } | undefined),
+  (mdb.prepare("SELECT value FROM app_state WHERE key = 'exported_key'").get() as { value: string } | undefined),
   undefined,
-  'app_state ne doit JAMAIS être touché par une fusion (le client_id du profil actif — absent ici — ne doit pas apparaître)',
+  'app_state ne doit JAMAIS être touché par une fusion (la clé du profil actif — absente ici — ne doit pas apparaître)',
 )
 
 mdb.close()
@@ -422,7 +422,7 @@ const brokenData: BackupData = {
 }
 let threw = false
 try {
-  applyMerge(adb, brokenData)
+  applyMerge(adb, brokenData, os.tmpdir())
 } catch {
   threw = true
 }

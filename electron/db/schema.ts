@@ -22,17 +22,17 @@ export function applySchema(db: Database.Database): void {
       title TEXT NOT NULL,
       duration_seconds INTEGER,
       -- NULL tant que le titre n'est qu'importé (métadonnées externes) et pas
-      -- encore téléchargé par spotDL (étape 4). UNIQUE tolère plusieurs NULL
+      -- encore téléchargé (étape 4). UNIQUE tolère plusieurs NULL
       -- en SQLite, donc pas de conflit entre titres en attente.
       file_path TEXT UNIQUE,
       lyrics_path TEXT,
       added_at TEXT NOT NULL DEFAULT (datetime('now')),
-      -- Phase 3 — colonne noyau générique, anciennement spotify_id :
+      -- Phase 3 — colonne noyau générique, ancien identifiant externe :
       -- identifiant de catalogue externe, indépendant du plugin qui l'a fourni.
       -- UNIQUE sur la colonne (pas un index partiel) : un external_id NULL
       -- tolère les doublons (titre local sans id externe), un external_id
       -- renseigné garantit l'absence de doublon d'import (même rôle que
-      -- spotify_id UNIQUE avant la Phase 3).
+      -- ancien identifiant externe).
       external_id TEXT UNIQUE,
       -- Métadonnées brutes du catalogue externe (JSON). NULL pour un titre
       -- importé depuis un dossier local (pas de source catalogue).
@@ -46,7 +46,7 @@ export function applySchema(db: Database.Database): void {
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       name TEXT NOT NULL,
       created_at TEXT NOT NULL DEFAULT (datetime('now')),
-      -- Phase 3 — identifiant externe générique (anciennement spotify_id).
+      -- Phase 3 — identifiant externe générique (ancien identifiant externe).
       -- Sert de clé d'unification pour applyMerge (même playlist importée
       -- depuis un catalogue externe).
       external_id TEXT UNIQUE

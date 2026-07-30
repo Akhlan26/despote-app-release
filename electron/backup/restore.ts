@@ -2,12 +2,12 @@ import fs from 'node:fs/promises'
 import { getDb } from '../db/connection'
 import { logError } from '../lib/errorLog'
 import { findDuplicates } from '../library/dedup'
+import { getMusicRoot } from '../download/musicRoot'
 import { BackupFailureError } from './backupErrors'
 import {
   type BackupData,
   type MergeResult,
   isBackupData,
-  normalizeBackupData,
   applyRestore,
   applyMerge,
   isProfileEmpty,
@@ -47,7 +47,7 @@ async function parseBackupFile(filePath: string): Promise<BackupData> {
   if (!isBackupData(parsed)) {
     throw new BackupFailureError('corrupt-json', "Ce fichier ne correspond pas au format d'une sauvegarde Déspote Hi-Fi.")
   }
-  return normalizeBackupData(parsed as unknown as Record<string, unknown>)
+  return parsed as BackupData
 }
 
 export interface RestoreResult {
@@ -106,12 +106,13 @@ export async function runRestore(
   }
 
   try {
+    const musicRoot = getMusicRoot()
     if (mode === 'merge' && !profileEmpty) {
-      const merged = applyMerge(db, data)
+      const merged = applyMerge(db, data, musicRoot)
       const duplicateCandidateCount = findDuplicates().length
       return { success: true, merge: { ...merged, duplicateCandidateCount } }
     }
-    applyRestore(db, data)
+    applyRestore(db, data, musicRoot)
     return { success: true }
   } catch (err) {
     const failure = BackupFailureError.fromRaw(err instanceof Error ? err.message : String(err))

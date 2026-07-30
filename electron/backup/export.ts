@@ -10,21 +10,23 @@ import { logError } from '../lib/errorLog'
 import { BackupFailureError } from './backupErrors'
 import { type BackupData } from './backupFormat'
 
-// app_state est une table clé/valeur générique qui mélange des préférences
-// "bibliothèque" (à faire voyager d'une machine à l'autre) et des réglages
-// PUREMENT locaux à cette installation. Allowlist explicite plutôt qu'un
-// export en vrac : `youtubeCookiesBrowser` (nom d'un navigateur installé sur
-// CETTE machine — cf. l'incident Opera GX du 19/07/2026, un réglage qui ne
-// correspond à rien sur la machine cible casse 100% des téléchargements) et
-// `spotdl_ffmpeg_ready` (flag "ffmpeg déjà vérifié ICI") ne doivent jamais
-// traverser une restauration sur un autre poste.
-const APP_STATE_EXPORT_KEYS = ['spotify_client_id', 'theme', 'playback'] as const
+// Clés app_state noyau toujours exportées. Les clés plugin_config:* (toute
+// configuration de plugin) sont incluses dynamiquement : un futur second
+// plugin est exporté sans aucun changement ici, et la connaissance d'une clé
+// spécifique (plugin_config) n'appartient plus au noyau.
+const CORE_EXPORT_KEYS = ['theme', 'playback'] as const
+
+function getAppStateExportKeys(db: Database.Database): string[] {
+  const pluginKeys = (db.prepare("SELECT key FROM app_state WHERE key LIKE 'plugin_config:%'").all() as { key: string }[]).map(r => r.key)
+  return [...CORE_EXPORT_KEYS, ...pluginKeys]
+}
 
 // Ne touche JAMAIS oauth_tokens (refresh token externe) ni download_queue
 // (état de file éphémère, pas de la bibliothèque) — cf. invariant CLAUDE.md
 // "aucune clé API... dans les logs" et 06_MODULE_SAUVEGARDE.md §4.
 function buildBackupData(db: Database.Database): BackupData {
-  const placeholders = APP_STATE_EXPORT_KEYS.map(() => '?').join(',')
+  const exportKeys = getAppStateExportKeys(db)
+  const placeholders = exportKeys.map(() => '?').join(',')
   const coreSchemaVersion = db.pragma('user_version', { simple: true }) as number
   const pluginVersions = (
     db.prepare('SELECT plugin_id, version FROM plugin_schema_versions').all() as {
@@ -67,7 +69,7 @@ function buildBackupData(db: Database.Database): BackupData {
       .all() as BackupData['merged_external_ids'],
     app_state: db
       .prepare(`SELECT key, value FROM app_state WHERE key IN (${placeholders})`)
-      .all(...APP_STATE_EXPORT_KEYS) as BackupData['app_state'],
+      .all(...exportKeys) as BackupData['app_state'],
   }
 }
 

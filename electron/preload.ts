@@ -5,7 +5,7 @@ import type { DedupCandidate } from './library/dedup'
 import type { MergeResult } from './backup/backupFormat'
 import type { SourceSummary, SourceType, SourceConfig } from './sources/sourceStore'
 import type { ScanProgress, ScanSummary } from './sources/scanImport'
-// Formes noyau, génériques : n'importe quel plugin catalogue (Spotify
+// Formes noyau, génériques : n'importe quel plugin catalogue (externe
 // aujourd'hui) peut alimenter getArtistDiscography/getAlbumTracks avec ces
 // formes — le noyau ne doit connaître aucun nom de plugin (cf. CLAUDE.md,
 // principe directeur Phase 3).
@@ -18,13 +18,13 @@ interface ExternalArtistAlbum {
   id: string
   name: string
   // 'ep' : MusicBrainz distingue les EP (discographie noyau,
-  // coreDiscography.ts) — Spotify ne les distingue jamais, cette valeur
+  // coreDiscography.ts) — le catalogue externe ne les distingue jamais, cette valeur
   // n'apparaît donc que pour un album fourni par le noyau, jamais le plugin.
   album_type: 'album' | 'single' | 'ep' | 'compilation'
   // Vocabulaire MusicBrainz brut, à côté de album_type (rétrocompatibilité
-  // plugin Spotify) plutôt qu'à sa place — cf. coreDiscography.ts. Le plugin
-  // Spotify les dérive de son propre album_type (secondaryTypes toujours
-  // vide : Spotify ne distingue jamais live/compilation/remix autrement).
+  // plugin) plutôt qu'à sa place — cf. coreDiscography.ts. Le plugin
+  // les dérive de son propre album_type (secondaryTypes toujours
+  // vide : le plugin ne distingue jamais live/compilation/remix autrement).
   primaryType: string
   secondaryTypes: string[]
   release_date: string
@@ -130,12 +130,14 @@ const despoteApi = {
   authLogin: (): Promise<{ connected: boolean }> => ipcRenderer.invoke('auth:login'),
   authLogout: (): Promise<{ connected: boolean }> => ipcRenderer.invoke('auth:logout'),
 
-  // stored : vrai seulement si CE PROFIL a sa propre valeur en base (jamais
-  // via le repli .env dev) — cf. le commentaire du handler dans main.ts.
-  getExternalClientId: (): Promise<{ clientId: string | null; stored: boolean }> =>
-    ipcRenderer.invoke('settings:getExternalClientId'),
-  setExternalClientId: (clientId: string): Promise<void> =>
-    ipcRenderer.invoke('settings:setExternalClientId', clientId),
+  // Config de pré-activation générique (module 16, étape 3) — remplace
+  // getExternalClientId/setExternalClientId. Lit/écrit
+  // app_state['plugin_config:<pluginId>:<key>']. Accessible avant activation
+  // du profil (l'OnboardingWizard en a besoin à l'écran d'accueil).
+  getPluginConfig: (pluginId: string, key: string): Promise<string | null> =>
+    ipcRenderer.invoke('plugins:getPreActivationConfig', pluginId, key),
+  setPluginConfig: (pluginId: string, key: string, value: string): Promise<void> =>
+    ipcRenderer.invoke('plugins:setPreActivationConfig', pluginId, key, value),
   validateClientId: (clientId: string): Promise<{ valid: boolean; message?: string }> =>
     ipcRenderer.invoke('auth:validateClientId', clientId),
   getRedirectUri: (): Promise<string> => ipcRenderer.invoke('auth:getRedirectUri'),
@@ -341,7 +343,7 @@ const despoteApi = {
     ipcRenderer.invoke('album:getTracks', albumExternalId, forceRefresh),
   // Résolution paresseuse total_tracks + date précise (module 12, §5) : noyau
   // uniquement (albumExternalId = MBID de release-group) — null pour un id
-  // Spotify (total_tracks déjà connu via fetchArtistAlbums, rien à résoudre).
+  // externe (total_tracks déjà connu via fetchArtistAlbums, rien à résoudre).
   getAlbumSummary: (albumExternalId: string): Promise<{ totalTracks: number; releaseDate: string } | null> =>
     ipcRenderer.invoke('album:getSummary', albumExternalId),
   syncAllDiscographies: (): Promise<{
@@ -531,7 +533,7 @@ const despoteApi = {
   },
 
   isPluginEnabled: (pluginId: string): Promise<boolean> => ipcRenderer.invoke('plugins:isEnabled', pluginId),
-  listPlugins: (): Promise<{ id: string; version: string; enabled: boolean }[]> =>
+  listPlugins: (): Promise<{ id: string; version: string; displayName: string | null; description: string | null; enabled: boolean }[]> =>
     ipcRenderer.invoke('plugins:list'),
   enablePlugin: (pluginId: string): Promise<boolean> => ipcRenderer.invoke('plugins:enable', pluginId),
   disablePlugin: (pluginId: string): Promise<boolean> => ipcRenderer.invoke('plugins:disable', pluginId),

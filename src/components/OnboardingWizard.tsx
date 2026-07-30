@@ -3,10 +3,10 @@ import { Spinner } from './Indicators'
 
 interface OnboardingWizardProps {
   // Le chemin emprunté : App.tsx en a besoin pour ne mettre `connected` à
-  // true QUE si une vraie connexion plugin (Spotify aujourd'hui) vient
+  // true QUE si une vraie connexion plugin vient
   // d'aboutir (handleConnect → 'plugin'), jamais pour le choix "mes fichiers"
   // (handleUseExternalSource → 'local'). Ces deux valeurs DOIVENT rester
-  // distinctes — un renommage global 'spotify'→'external' les avait fait
+  // distinctes — un renommage global les avait fait
   // collisionner par le passé (les deux devenaient 'external'), cassant tout
   // gating post-onboarding (bug du 30/07/2026).
   onComplete: (source: 'plugin' | 'local') => void
@@ -33,13 +33,13 @@ export default function OnboardingWizard({ onComplete, onCancel }: OnboardingWiz
 
   const [choosingExternal, setChoosingExternal] = useState(false)
 
-  // Présence du plugin Spotify : détermine si l'entrée "Se connecter à
-  // Spotify" est affichée à l'écran d'accueil (module 13, Option B).
+  // Présence d'un plugin externe : détermine si l'entrée "Se connecter à
+  // externe" est affichée à l'écran d'accueil (module 13, Option B).
   const [spotifyAvailable, setSpotifyAvailable] = useState(false)
 
   useEffect(() => {
     window.despote.getRedirectUri().then(setRedirectUri)
-    window.despote.getExternalClientId().then(({ clientId }) => {
+    window.despote.getPluginConfig('spotify', 'clientId').then((clientId) => {
       if (clientId) setClientIdInput(clientId)
     })
     window.despote.isPluginEnabled('spotify').then(setSpotifyAvailable)
@@ -80,7 +80,7 @@ export default function OnboardingWizard({ onComplete, onCancel }: OnboardingWiz
     setConnecting(true)
     setConnectError(null)
     try {
-      await window.despote.setExternalClientId(clientIdInput)
+      await window.despote.setPluginConfig('spotify', 'clientId', clientIdInput)
       await window.despote.authLogin()
       await window.despote.setAppState('onboardingSource', 'plugin')
       onComplete('plugin')
@@ -153,12 +153,14 @@ export default function OnboardingWizard({ onComplete, onCancel }: OnboardingWiz
                 </button>
               </div>
             </div>
-            <p className="small-text">
-              Usage strictement privé, sans garantie. Si vous connectez Spotify, le téléchargement
-              des musiques passe par des sources tierces (YouTube) : une zone grise légale assumée
-              pour un usage personnel — ne partagez jamais les fichiers obtenus. En continuant,
-              vous acceptez ces conditions.
-            </p>
+            {spotifyAvailable && (
+              <p className="small-text">
+                Usage strictement privé, sans garantie. Si vous connectez Spotify, le téléchargement
+                des musiques passe par des sources tierces (YouTube) : une zone grise légale assumée
+                pour un usage personnel — ne partagez jamais les fichiers obtenus. En continuant,
+                vous acceptez ces conditions.
+              </p>
+            )}
           </>
         )}
 

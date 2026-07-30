@@ -2,6 +2,8 @@
   "id": "spotify",
   "version": "1.0.0",
   "coreVersionRange": "^0.4.0",
+  "displayName": "Spotify",
+  "description": "Connexion à un compte Spotify, import de playlists et titres likés, téléchargement via spotDL.",
   "capabilities": {
     "network": {
       "domains": [
@@ -21,7 +23,7 @@
     "database": {
       "tablePrefix": "plugin_spotify_",
       "columns": {
-        "tracks": ["spotify_id", "spotify_metadata_json", "removed_from_source"],
+        "tracks": ["removed_from_source"],
         "artists": ["spotify_artist_id"],
         "playlists": ["snapshot_id", "last_synced_at"]
       }

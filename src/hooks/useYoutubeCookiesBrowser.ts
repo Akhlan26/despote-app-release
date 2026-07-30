@@ -18,18 +18,20 @@ export const COOKIE_BROWSERS: { key: string; label: string }[] = [
   { key: 'whale', label: 'Whale' },
 ]
 
-const STATE_KEY = 'youtubeCookiesBrowser'
+const PLUGIN_ID = 'spotify'
+const CONFIG_KEY = 'youtubeCookiesBrowser'
 
 // Persiste le navigateur choisi pour réduire les blocages anti-scraping
 // YouTube (cf. le commentaire complet dans spotdlRunner.ts::
 // getYoutubeCookiesBrowser) — `null` par défaut (jamais activé
-// automatiquement), même mécanisme app_state que useTheme.ts.
+// automatiquement), stocké via plugins:getPreActivationConfig/
+// setPreActivationConfig (plugin_config:spotify:youtubeCookiesBrowser).
 export function useYoutubeCookiesBrowser() {
   const [browser, setBrowserState] = useState<string | null>(null)
   const [loaded, setLoaded] = useState(false)
 
   useEffect(() => {
-    window.despote.getAppState('youtubeCookiesBrowser').then((raw) => {
+    window.despote.getPluginConfig(PLUGIN_ID, CONFIG_KEY).then((raw) => {
       setBrowserState(raw && raw.length > 0 ? raw : null)
       setLoaded(true)
     })
@@ -37,7 +39,7 @@ export function useYoutubeCookiesBrowser() {
 
   function setBrowser(next: string | null) {
     setBrowserState(next)
-    window.despote.setAppState(STATE_KEY, next ?? '')
+    window.despote.setPluginConfig(PLUGIN_ID, CONFIG_KEY, next ?? '')
   }
 
   return { browser, loaded, setBrowser }

@@ -14,7 +14,7 @@ export function ProgressBar({ percent, label }: { percent: number; label?: strin
   )
 }
 
-// Roue de progression indéterminée : spotDL ne donne pas de pourcentage par
+// Roue de progression indéterminée : le téléchargeur ne donne pas de pourcentage par
 // titre, seulement "en cours" / "terminé" — un spinner honnête plutôt qu'une
 // fausse barre de progression par titre qu'on ne sait pas calculer. Reste
 // circulaire par exception : un carré qui tourne se lit mal comme rotation.

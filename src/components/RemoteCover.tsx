@@ -9,7 +9,7 @@ interface RemoteCoverProps {
   // despote-media applique la chaîne de repli complète côté main process
   // (override utilisateur > Cover Art Archive > pochette locale > portrait
   // artiste) plutôt que de servir directement l'image distante — cf. main.ts,
-  // route 'remote-cover'. Sans effet pour une pochette Spotify (l'URL ne
+  // route 'remote-cover'. Sans effet pour une pochette externe (l'URL ne
   // correspond alors pas au domaine Cover Art Archive épinglé côté main.ts).
   coreAlbumContext?: { artistId: number; albumTitle: string }
 }

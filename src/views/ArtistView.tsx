@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
-  ArrowLeft,
   CheckCircle,
   ChevronDown,
   ChevronRight,
@@ -24,7 +23,8 @@ import type { LibraryTrack } from '../lib/types'
 interface ArtistViewProps {
   artistId: number
   artistName: string
-  onBack: () => void
+  spotifyEnabled: boolean
+  onGoToArtistsGrid: () => void
   onOpenAlbum: (album: ExternalArtistAlbum) => void
   onPlayAlbum: (tracks: LibraryTrack[], trackId: number, albumName: string) => void
   // Rituel des 5 failles (28/07/2026) : un échec réseau/rate-limit pendant
@@ -44,7 +44,7 @@ const ALBUM_TYPE_LABEL: Record<ExternalArtistAlbum['album_type'], string> = {
 type SectionKey = 'studio' | 'live' | 'compilations' | 'remix' | 'singles'
 
 // Ordre d'affichage ET priorité de classification (module 12 §3) : dans
-// l'esprit Roon/Spotify/Apple Music, rien n'est jeté, tout est catégorisé —
+// l'esprit Roon/Apple Music, rien n'est jeté, tout est catégorisé —
 // remplace l'ancien filtre qui masquait purement singles/EP.
 const SECTION_DEFS: { key: SectionKey; label: string }[] = [
   { key: 'studio', label: 'Albums studio' },
@@ -100,7 +100,7 @@ function groupByEdition(albums: ExternalArtistAlbum[]) {
 // Un id d'album fourni par le noyau (discographie MusicBrainz,
 // coreDiscography.ts) est un MBID de release-group — aucun fournisseur de
 // fichier audio n'existe pour une source catalogue générique aujourd'hui
-// (00_PHASE3_INDEX.md Q1 : l'acquisition hors Spotify passe par le module
+// (00_PHASE3_INDEX.md Q1 : l'acquisition hors source externe passe par le module
 // 03, pas par un téléchargement automatique). Le bouton Télécharger n'a donc
 // de sens que pour un album fourni par un plugin (id de forme différente).
 const RECORDING_MBID_SHAPE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
@@ -154,7 +154,7 @@ const IMAGE_SOURCE_LABEL: Record<string, string> = {
 // purement un regroupement d'affichage, aucune donnée n'est modifiée ni
 // masquée définitivement — le toggle "afficher toutes les éditions" révèle le
 // jeu complet à tout moment.
-export default function ArtistView({ artistId, artistName, onBack, onOpenAlbum, onPlayAlbum, onError }: ArtistViewProps) {
+export default function ArtistView({ artistId, artistName, spotifyEnabled, onGoToArtistsGrid, onOpenAlbum, onPlayAlbum, onError }: ArtistViewProps) {
   const [state, setState] = useState<LoadState>({ status: 'loading' })
   const [refreshing, setRefreshing] = useState(false)
   const [showAllEditions, setShowAllEditions] = useState(false)
@@ -261,7 +261,7 @@ export default function ArtistView({ artistId, artistName, onBack, onOpenAlbum, 
 
   // Fusionne un album avec sa résolution paresseuse (total_tracks + date
   // précise, module 12 §5) si elle est arrivée — n'écrase jamais un
-  // total_tracks déjà connu (ex. un album Spotify, cf. fetchArtistAlbums).
+  // total_tracks déjà connu (ex. un album externe, cf. fetchArtistAlbums).
   function withSummary(album: ExternalArtistAlbum): ExternalArtistAlbum {
     const summary = albumSummaries.get(album.id)
     if (!summary) return album
@@ -282,7 +282,7 @@ export default function ArtistView({ artistId, artistName, onBack, onOpenAlbum, 
   // Résolution paresseuse total_tracks + date précise (module 12 §5) :
   // uniquement pour les albums NOYAU (id = MBID) des sections OUVERTES —
   // "Albums studio" par défaut, ou toute autre section une fois dépliée par
-  // l'utilisateur (openSections). Un album Spotify a déjà total_tracks, rien
+  // l'utilisateur (openSections). Un album externe a déjà total_tracks, rien
   // à résoudre (album:getSummary renvoie null pour un id non-MBID, cf.
   // main.ts). pendingSummaryIds évite de renvoyer la même requête tant que la
   // réponse précédente n'est pas encore arrivée.
@@ -463,9 +463,13 @@ export default function ArtistView({ artistId, artistName, onBack, onOpenAlbum, 
 
   return (
     <>
-      <button className="view-back" onClick={onBack}>
-        <ArrowLeft size={16} /> Retour
-      </button>
+      <nav className="breadcrumb">
+        <button type="button" className="breadcrumb-link" onClick={onGoToArtistsGrid}>
+          Artistes
+        </button>
+        <ChevronRight size={14} className="breadcrumb-sep" />
+        <span className="breadcrumb-current">{artistName}</span>
+      </nav>
 
       <div className="playlist-hero">
         <div className="playlist-hero-cover">
@@ -591,7 +595,7 @@ export default function ArtistView({ artistId, artistName, onBack, onOpenAlbum, 
       {state.status === 'not-linked' && (
         <div className="empty-state">
           <p className="small-text">
-            Aucune source de discographie trouvée pour cet artiste (ni MusicBrainz, ni Spotify) — probablement un
+            Aucune source de discographie trouvée pour cet artiste (ni MusicBrainz, ni aucune source externe active) — probablement un
             artiste autoproduit absent de tout catalogue connu.
           </p>
         </div>
@@ -653,7 +657,7 @@ export default function ArtistView({ artistId, artistName, onBack, onOpenAlbum, 
                         >
                           {loadingPlayAlbum === album.id ? <Spinner /> : <Play size={16} />}
                         </button>
-                        {!RECORDING_MBID_SHAPE.test(album.id) && (
+                        {spotifyEnabled && !RECORDING_MBID_SHAPE.test(album.id) && (
                           <button
                             onClick={() => handleDownloadAlbum(album)}
                             disabled={downloadingAlbums.has(album.id)}
@@ -715,7 +719,7 @@ export default function ArtistView({ artistId, artistName, onBack, onOpenAlbum, 
                           >
                             {loadingPlayAlbum === album.id ? <Spinner /> : <Play size={16} />}
                           </button>{' '}
-                          {!RECORDING_MBID_SHAPE.test(album.id) && (
+                          {spotifyEnabled && !RECORDING_MBID_SHAPE.test(album.id) && (
                             <button
                               className="track-row-icon-btn"
                               onClick={() => handleDownloadAlbum(album)}

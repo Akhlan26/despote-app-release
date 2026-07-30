@@ -70,6 +70,7 @@ import {
   setPlaylistCoverFromFile,
   removePlaylistCover,
   getPlaylistCoverFile,
+  listPlaylists,
 } from './library/playlists'
 import { getAppState, setAppState, type AppStateKey } from './library/appState'
 import {
@@ -248,23 +249,30 @@ ipcMain.handle('profiles:list', () => listProfiles())
 
 ipcMain.handle('profiles:getLastActive', () => getLastActiveProfileId())
 
-// Client ID Spotify — doit être accessible AVANT activation d'un profil
-// (l'OnboardingWizard l'appelle à l'écran d'accueil). Lit/écrit la clé
-// 'spotify_client_id' dans app_state. Sans profil actif, renvoie
-// clientId:null/stored:false (aucune DB à interroger).
-ipcMain.handle('settings:getExternalClientId', () => {
+// Config de pré-activation générique — accessible AVANT activation d'un
+// profil (l'OnboardingWizard l'appelle à l'écran d'accueil). Lit/écrit
+// app_state avec la clé 'plugin_config:<pluginId>:<key>'. Sans profil actif,
+// get renvoie null (aucune DB à interroger).
+// Remplace l'ancien settings:getExternalClientId/setExternalClientId qui
+// lisait/écrivait 'plugin_client_id' en dur (module 16, étape 3).
+ipcMain.handle('plugins:getPreActivationConfig', (_event, pluginId: unknown, key: unknown) => {
+  if (typeof pluginId !== 'string' || typeof key !== 'string') throw new Error('pluginId et key doivent être des chaînes')
   try {
-    const stored = getAppState('spotify_client_id' as AppStateKey)
-    if (stored && stored.length > 0) return { clientId: stored, stored: true }
+    const db = getDb()
+    const row = db.prepare('SELECT value FROM app_state WHERE key = ?').get(`plugin_config:${pluginId}:${key}`) as
+      | { value: string }
+      | undefined
+    return row?.value ?? null
   } catch {
-    // Pas de profil actif — pas d'erreur, juste pas de Client ID.
+    return null
   }
-  return { clientId: null, stored: false }
 })
 
-ipcMain.handle('settings:setExternalClientId', (_event, clientId: unknown) => {
-  if (typeof clientId !== 'string') throw new Error('clientId invalide')
-  setAppState('spotify_client_id' as AppStateKey, clientId.trim())
+ipcMain.handle('plugins:setPreActivationConfig', (_event, pluginId: unknown, key: unknown, value: unknown) => {
+  if (typeof pluginId !== 'string' || typeof key !== 'string') throw new Error('pluginId et key doivent être des chaînes')
+  if (typeof value !== 'string') throw new Error('value doit être une chaîne')
+  const k = `plugin_config:${pluginId}:${key}`
+  getDb().prepare('INSERT INTO app_state (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(k, value)
 })
 
 // URI de redirection OAuth — constante, pas de dépendance DB. Enregistrée ici
@@ -277,7 +285,7 @@ ipcMain.handle('settings:setExternalClientId', (_event, clientId: unknown) => {
 ipcMain.removeHandler('auth:getRedirectUri')
 ipcMain.handle('auth:getRedirectUri', () => 'http://127.0.0.1:42813/callback')
 
-// Stubs pour les handlers du plugin Spotify — enregistrés ici pour que le
+// Stubs pour les handlers d'un plugin externe — enregistrés ici pour que le
 // renderer ne reçoive pas "No handler registered" avant l'activation du
 // plugin (qui n'a lieu qu'après profiles:activate). removeHandler() avant
 // chaque handle() rend ces stubs idempotents : le plugin les remplace via
@@ -290,7 +298,7 @@ ipcMain.handle('download:status', () => ({ enqueued: 0, active: 0, paused: 0, co
 ipcMain.removeHandler('download:listFailed')
 ipcMain.handle('download:listFailed', () => [])
 ipcMain.removeHandler('library:listPlaylists')
-ipcMain.handle('library:listPlaylists', () => [])
+ipcMain.handle('library:listPlaylists', () => listPlaylists())
 
 ipcMain.handle('profiles:hasPin', (_event, profileId: string) => profileHasPin(profileId))
 
@@ -462,7 +470,7 @@ ipcMain.handle('profiles:activate', async (_event, profileId: string, pin: strin
 // par "Changer de profil" d'abord — cf. tests/app.spec.ts, où ça laissait le
 // renderer croire sa base encore valide). Dans les deux cas, l'état en
 // mémoire du profil précédent (token externe en cache, file de
-// téléchargement, process spotDL actifs) ne doit jamais "fuiter" vers la
+// téléchargement, process de téléchargement actifs) ne doit jamais "fuiter" vers la
 // suite — qu'il s'agisse du profil suivant ou de rien du tout.
 //
 // Ordre important : on arrête TOUT téléchargement en cours (queue + chaque
@@ -471,7 +479,7 @@ ipcMain.handle('profiles:activate', async (_event, profileId: string, pin: strin
 // partagée dans ce process (cf. db/connection.ts) ; si un worker écrivait
 // encore pendant la fermeture, l'écriture échouerait ou irait dans la
 // mauvaise base une fois un nouveau profil activé. Le délai de 15s est une
-// limite de sécurité, pas une attente normale : killActiveSpotdlProcesses()
+// limite de sécurité, pas une attente normale : killActiveDownloadProcesses()
 // devrait faire redescendre isDownloading()/isAnyPlaylistDownloading() à
 // false en quelques centaines de ms dans l'immense majorité des cas.
 //
@@ -802,7 +810,7 @@ ipcMain.handle('album:getTracks', async (_event, albumExternalId: unknown, force
 })
 
 // Résolution paresseuse total_tracks + date précise (module 12, §5) : noyau
-// uniquement — un album Spotify a déjà total_tracks via fetchArtistAlbums,
+// uniquement — un album externe a déjà total_tracks via fetchArtistAlbums,
 // rien à résoudre (null, pas une erreur : cf. contrat côté preload.ts).
 ipcMain.handle('album:getSummary', (_event, albumExternalId: unknown) => {
   const id = String(albumExternalId)
@@ -895,7 +903,7 @@ if (!app.isPackaged && process.env.DESPOTE_E2E_SEED === '1') {
 // contraignent la valeur. L'exposer via le canal générique app:setState
 // laisserait le renderer y écrire une chaîne quelconque — sans gravité, mais
 // sans raison non plus.
-const APP_STATE_KEYS: readonly AppStateKey[] = ['playback', 'theme', 'youtubeCookiesBrowser', 'onboardingSource']
+const APP_STATE_KEYS: readonly AppStateKey[] = ['playback', 'theme', 'onboardingSource']
 
 function assertAppStateKey(key: unknown): AppStateKey {
   if (typeof key !== 'string' || !APP_STATE_KEYS.includes(key as AppStateKey)) {
@@ -1032,7 +1040,7 @@ ipcMain.handle('sources:scan', async (_event, id: number) => {
 })
 
 // Phase 3 — plugins. Interroge l'état activé/désactivé d'un plugin depuis le
-// renderer (par ex. pour décider d'afficher ou non l'entrée Spotify à l'écran
+// renderer (par ex. pour décider d'afficher ou non l'entrée du plugin à l'écran
 // d'accueil). Ne dépend pas de getDb() — la Map plugins est en mémoire.
 ipcMain.handle('plugins:isEnabled', (_event, pluginId: string) => isPluginEnabled(pluginId))
 
@@ -1040,6 +1048,8 @@ ipcMain.handle('plugins:list', () =>
   getLoadedPlugins().map((p) => ({
     id: p.manifest.id,
     version: p.manifest.version,
+    displayName: p.manifest.displayName ?? null,
+    description: p.manifest.description ?? null,
     enabled: p.enabled,
   })),
 )
@@ -1155,7 +1165,7 @@ app.whenReady().then(async () => {
 
   // Content-Security-Policy stricte appliquée à toutes les réponses.
   // 'self' uniquement : aucun script/style/media externe ne doit charger
-  // depuis le renderer. Les appels réseau (externe, spotDL...) passent tous
+  // depuis le renderer. Les appels réseau (externe, téléchargement...) passent tous
   // par le main process, jamais par une requête initiée dans la page.
   //
   // En dev, Vite/React Fast Refresh injecte un script "preamble" inline dans
@@ -1374,9 +1384,9 @@ app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit()
 })
 
-// Tue les process spotDL encore actifs avant de quitter pour de bon — sans
+// Tue les process de téléchargement encore actifs avant de quitter pour de bon — sans
 // ça, un enfant Windows non détaché peut survivre à la fermeture de l'app
-// (cf. commentaire de killActiveSpotdlProcesses dans spotdlRunner.ts).
+// (cf. commentaire de killActiveDownloadProcesses dans le runner de téléchargement).
 app.on('before-quit', () => {
   notifyPluginsAppQuit()
 })

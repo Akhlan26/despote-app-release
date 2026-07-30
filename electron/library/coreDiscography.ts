@@ -374,7 +374,7 @@ export async function getAlbumCoverCore(
 
 // Présent/fantôme par TITRE normalisé, pas par id externe : MusicBrainz n'a
 // aucun identifiant stocké côté titres locaux aujourd'hui (contrairement au
-// chemin Spotify, qui a spotify_id). Scanne les tracklists déjà mises en
+// chemin plugin, qui a external_id). Scanne les tracklists déjà mises en
 // cache (core:release-group-tracks:*, écrites par getAlbumTracksCore
 // ci-dessus) pour retrouver titre + artiste de chaque recording MBID demandé,
 // puis rejoint sur l'artiste local par nom normalisé et le titre par nom

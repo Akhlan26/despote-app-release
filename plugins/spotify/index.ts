@@ -28,7 +28,6 @@ import {
   resetQueueState,
 } from './download/downloadManager'
 import {
-  listPlaylists,
   downloadPlaylist,
   isPlaylistDownloading,
   requestPlaylistStop,
@@ -49,7 +48,7 @@ import {
   getSpotifyCoverFile,
 } from './library/discography'
 import { killActiveSpotdlProcesses } from './download/spotdlRunner'
-import { registerRemoteCoverProvider, registerDiscographyProvider } from '../../electron/plugins/loader'
+import { registerRemoteCoverProvider, registerDiscographyProvider, registerTrackDeletedCallback } from '../../electron/plugins/loader'
 import type { SpotifyArtistAlbum } from './api'
 
 // Vocabulaire MusicBrainz (module 12) côté noyau : Spotify ne distingue
@@ -81,12 +80,6 @@ const migrations: PluginMigration[] = [
   {
     version: 1,
     up(db: Database.Database) {
-      if (!hasColumn(db, 'tracks', 'spotify_id') && !hasColumn(db, 'tracks', 'external_id')) {
-        db.exec('ALTER TABLE tracks ADD COLUMN spotify_id TEXT UNIQUE')
-      }
-      if (!hasColumn(db, 'tracks', 'spotify_metadata_json') && !hasColumn(db, 'tracks', 'external_metadata_json')) {
-        db.exec('ALTER TABLE tracks ADD COLUMN spotify_metadata_json TEXT')
-      }
       if (!hasColumn(db, 'tracks', 'removed_from_source')) {
         db.exec('ALTER TABLE tracks ADD COLUMN removed_from_source INTEGER NOT NULL DEFAULT 0')
       }
@@ -127,84 +120,14 @@ const migrations: PluginMigration[] = [
     },
   },
   {
-    // Annule les renommages external_* → spotify_* introduits par
-    // l'ancienne migration noyau v8 (retirée de electron/db/migrations.ts
-    // le 29/07/2026). Idempotent : vérifie l'existence de la colonne/table
-    // source avant chaque renommage.
+    // Bascule de la clé app_state autrefois lue/écrite en dur par le noyau
+    // (settings:getExternalClientId → 'spotify_client_id'). Depuis le module 16,
+    // le noyau expose plugins:getPreActivationConfig/setPreActivationConfig qui
+    // lit/écrit 'plugin_config:spotify:clientId'. Simple UPDATE sur une table
+    // clé/valeur générique — 0 ligne affectée si la clé n'existe pas.
     version: 2,
     up(db: Database.Database) {
-      const tableExists = (name: string): boolean =>
-        db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name=?").get(name) !== undefined
-
-      // Colonnes de tracks : external_* → spotify_*
-      if (hasColumn(db, 'tracks', 'external_id')) {
-        if (hasColumn(db, 'tracks', 'spotify_id')) {
-          db.exec('UPDATE tracks SET spotify_id = COALESCE(spotify_id, external_id) WHERE external_id IS NOT NULL')
-        } else {
-          db.exec('ALTER TABLE tracks RENAME COLUMN external_id TO spotify_id')
-        }
-      }
-      if (hasColumn(db, 'tracks', 'external_metadata_json')) {
-        if (hasColumn(db, 'tracks', 'spotify_metadata_json')) {
-          db.exec('UPDATE tracks SET spotify_metadata_json = COALESCE(spotify_metadata_json, external_metadata_json) WHERE external_metadata_json IS NOT NULL')
-        } else {
-          db.exec('ALTER TABLE tracks RENAME COLUMN external_metadata_json TO spotify_metadata_json')
-        }
-      }
-
-      // Colonnes d'artists : external_artist_id → spotify_artist_id
-      if (hasColumn(db, 'artists', 'external_artist_id')) {
-        if (hasColumn(db, 'artists', 'spotify_artist_id')) {
-          db.exec('UPDATE artists SET spotify_artist_id = COALESCE(spotify_artist_id, external_artist_id) WHERE external_artist_id IS NOT NULL')
-        } else {
-          db.exec('ALTER TABLE artists RENAME COLUMN external_artist_id TO spotify_artist_id')
-          db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_artists_spotify_id ON artists(spotify_artist_id) WHERE spotify_artist_id IS NOT NULL')
-        }
-      }
-
-      // Tables plugin_external_* → plugin_spotify_*
-      if (tableExists('plugin_external_oauth_tokens')) {
-        if (tableExists('plugin_spotify_oauth_tokens')) {
-          db.exec('INSERT OR IGNORE INTO plugin_spotify_oauth_tokens (provider, refresh_token, updated_at) SELECT provider, refresh_token, updated_at FROM plugin_external_oauth_tokens')
-          db.exec('DROP TABLE plugin_external_oauth_tokens')
-        } else {
-          db.exec('ALTER TABLE plugin_external_oauth_tokens RENAME TO plugin_spotify_oauth_tokens')
-        }
-      }
-      if (tableExists('plugin_external_download_queue')) {
-        if (hasColumn(db, 'plugin_external_download_queue', 'external_track_id')) {
-          db.exec('ALTER TABLE plugin_external_download_queue RENAME COLUMN external_track_id TO spotify_track_id')
-        }
-        if (tableExists('plugin_spotify_download_queue')) {
-          db.exec('INSERT OR IGNORE INTO plugin_spotify_download_queue SELECT * FROM plugin_external_download_queue')
-          db.exec('DROP TABLE plugin_external_download_queue')
-        } else {
-          db.exec('ALTER TABLE plugin_external_download_queue RENAME TO plugin_spotify_download_queue')
-        }
-      }
-      if (tableExists('plugin_external_ignored_downloads')) {
-        if (hasColumn(db, 'plugin_external_ignored_downloads', 'external_id')) {
-          db.exec('ALTER TABLE plugin_external_ignored_downloads RENAME COLUMN external_id TO spotify_id')
-        }
-        if (tableExists('plugin_spotify_ignored_downloads')) {
-          db.exec('INSERT OR IGNORE INTO plugin_spotify_ignored_downloads SELECT * FROM plugin_external_ignored_downloads')
-          db.exec('DROP TABLE plugin_external_ignored_downloads')
-        } else {
-          db.exec('ALTER TABLE plugin_external_ignored_downloads RENAME TO plugin_spotify_ignored_downloads')
-        }
-      }
-
-      // app_state : external_client_id → spotify_client_id.
-      // Si spotify_client_id existe déjà (coexistence temporaire laissée par
-      // une migration noyau antérieure), on le garde (le plus récent a priori)
-      // et on supprime l'ancienne clé au lieu de la renommer — un UPDATE
-      // échouerait sur la contrainte UNIQUE de app_state.key.
-      const exists = db.prepare("SELECT 1 FROM app_state WHERE key = 'spotify_client_id'").get()
-      if (exists) {
-        db.exec("DELETE FROM app_state WHERE key = 'external_client_id'")
-      } else {
-        db.exec("UPDATE app_state SET key = 'spotify_client_id' WHERE key = 'external_client_id'")
-      }
+      db.exec("UPDATE app_state SET key = 'plugin_config:spotify:clientId' WHERE key = 'spotify_client_id'")
     },
   },
 ]
@@ -248,7 +171,6 @@ export function activate(): void {
     'download:ignoreFailedTrack',
     'download:enqueueAndPrioritize',
     'download:track',
-    'library:listPlaylists',
     'download:playlist',
     'download:pausePlaylist',
     'download:listPlaylistFailed',
@@ -391,8 +313,6 @@ export function activate(): void {
     }),
   )
 
-  ipcMain.handle('library:listPlaylists', () => listPlaylists())
-
   ipcMain.handle('download:playlist', (_event, playlistId: number) => {
     if (isPlaylistDownloading(playlistId)) return { started: false }
     const { BrowserWindow } = require('electron')
@@ -446,6 +366,17 @@ export function activate(): void {
     },
     getAlbumTracks: (albumExternalId, forceRefresh) =>
       getAlbumTracks(assertSpotifyId(albumExternalId, 'albumExternalId'), forceRefresh),
+  })
+
+  // Nettoie la file de téléchargement du plugin quand un titre est supprimé
+  // (pas de FK entre plugin_spotify_download_queue et tracks — spotify_track_id
+  // est un TEXT libre). Le noyau ne connaît pas cette table : il délègue via
+  // ce callback plutôt que de référencer le nom de table en dur.
+  registerTrackDeletedCallback((_trackId, externalId) => {
+    if (!externalId) return
+    try {
+      getDb().prepare('DELETE FROM plugin_spotify_download_queue WHERE spotify_track_id = ?').run(externalId)
+    } catch { /* échec silencieux : la suppression du titre est déjà actée */ }
   })
 
   log('Plugin Spotify activé — handlers IPC enregistrés.')

@@ -180,7 +180,7 @@ interface SettingsViewProps {
   sourceScanResult: ScanSummary | null
   sourceScanError: string | null
 
-  plugins: { id: string; version: string; enabled: boolean }[]
+  plugins: { id: string; version: string; displayName: string | null; description: string | null; enabled: boolean }[]
   onTogglePlugin: (pluginId: string, enable: boolean) => void
 }
 
@@ -270,6 +270,8 @@ export default function SettingsView(props: SettingsViewProps) {
     onTogglePlugin,
   } = props
 
+  const spotifyEnabled = plugins.some((p) => p.id === 'spotify' && p.enabled)
+
   return (
     <>
       <section className="settings-section">
@@ -351,98 +353,102 @@ export default function SettingsView(props: SettingsViewProps) {
           </div>
           {updateStatus && <p className="small-text">{updateStatusLabel(updateStatus)}</p>}
 
-          <p className="settings-external-status">externe : {connected ? 'connecté' : 'non connecté'}</p>
-          {!connected && usingExternalSource && (
-            <p className="small-text">
-              Vous utilisez une source externe (dossier, NAS, SFTP) — connecter externe reste
-              possible à tout moment.
-            </p>
-          )}
-          <div className="settings-row">
-            {connected ? (
-              <button onClick={onLogout}>Se déconnecter</button>
-            ) : (
-              <button className="btn-primary" onClick={onLogin} disabled={loggingIn}>
-                {loggingIn ? 'Connexion en cours (voir le navigateur)...' : 'Se connecter à externe'}
-              </button>
-            )}
-            <button onClick={onOpenOnboardingWizard}>Modifier ma clé externe</button>
-          </div>
-          {authError && <p className="error-text">Erreur : {authError}</p>}
-
-          {connected && (
+          {spotifyEnabled ? (
             <>
-              <div className="settings-row settings-row-mt">
-                <button className="btn-primary" onClick={onImport} disabled={importing}>
-                  {importing ? 'Import en cours (peut prendre plusieurs minutes)...' : 'Importer playlists + titres likés'}
-                </button>
-                <button onClick={onSync} disabled={syncing}>
-                  {syncing ? 'Synchronisation...' : 'Synchroniser (rapide)'}
-                </button>
-              </div>
-              {importResult && (
-                <ul className="small-text">
-                  <li>Playlists importées : {importResult.playlistsImported}</li>
-                  {importResult.playlistsSkipped.length > 0 && (
-                    <li>
-                      Playlists ignorées (inaccessibles via l'API, ex. playlists de marque) :{' '}
-                      {importResult.playlistsSkipped.map((p) => p.name).join(', ')}
-                    </li>
-                  )}
-                  <li>Titres dans la bibliothèque : {importResult.totalTracksInLibrary}</li>
-                </ul>
-              )}
-              {importError && <p className="error-text">Erreur : {importError}</p>}
-              {syncResult && (
-                <ul className="small-text">
-                  <li>Playlists inchangées (ignorées, aucun appel réseau) : {syncResult.playlistsFastPathSkipped}</li>
-                  <li>Playlists resynchronisées : {syncResult.playlistsRefetched}</li>
-                  {syncResult.playlistsSkipped.length > 0 && (
-                    <li>
-                      Playlists ignorées (inaccessibles via l'API) :{' '}
-                      {syncResult.playlistsSkipped.map((p) => p.name).join(', ')}
-                    </li>
-                  )}
-                  <li>Nouveaux titres likés : {syncResult.likedTracksAdded}</li>
-                  {syncResult.likedTracksRemoved > 0 && (
-                    <li>Titres retirés des likés (conservés dans la bibliothèque) : {syncResult.likedTracksRemoved}</li>
-                  )}
-                  <li>Titres dans la bibliothèque : {syncResult.totalTracksInLibrary}</li>
-                </ul>
-              )}
-              {syncError && <p className="error-text">Erreur : {syncError}</p>}
-              <div className="settings-row settings-row-mt-sm">
-                <button onClick={onReconcile} disabled={reconciling}>
-                  {reconciling ? 'Réconciliation...' : 'Réconciliation complète des titres likés'}
-                </button>
-              </div>
-              {reconcileResult && (
+              <p className="settings-external-status">externe : {connected ? 'connecté' : 'non connecté'}</p>
+              {!connected && usingExternalSource && (
                 <p className="small-text">
-                  {reconcileResult.likedTracksAdded} ajout(s), {reconcileResult.likedTracksRemoved} retrait(s) détecté(s).
+                  Vous utilisez une source externe (dossier, NAS, SFTP) — connecter externe reste
+                  possible à tout moment.
                 </p>
               )}
-              {reconcileError && <p className="error-text">Erreur : {reconcileError}</p>}
-              <div className="settings-row settings-row-mt-sm">
-                <button onClick={onSyncDiscographies} disabled={syncingDiscographies}>
-                  {syncingDiscographies ? 'Synchronisation...' : 'Synchroniser les discographies (Pages Artiste)'}
-                </button>
+              <div className="settings-row">
+                {connected ? (
+                  <button onClick={onLogout}>Se déconnecter</button>
+                ) : (
+                  <button className="btn-primary" onClick={onLogin} disabled={loggingIn}>
+                    {loggingIn ? 'Connexion en cours (voir le navigateur)...' : 'Se connecter à externe'}
+                  </button>
+                )}
+                <button onClick={onOpenOnboardingWizard}>Modifier ma clé externe</button>
               </div>
-              <p className="small-text">
-                Pré-charge la discographie de chaque artiste connu depuis externe, en une seule fois — évite qu'ouvrir
-                une page Artiste jamais visitée déclenche un appel réseau à chaque clic (endpoint au quota serré).
-              </p>
-              {syncDiscographiesResult && (
-                <p className="small-text">
-                  {syncDiscographiesResult.reason === 'already-running' && 'Une synchronisation est déjà en cours.'}
-                  {syncDiscographiesResult.reason === 'done' &&
-                    `Terminé : ${syncDiscographiesResult.synced} synchronisé(s), ${syncDiscographiesResult.skipped} déjà à jour ou ignoré(s), sur ${syncDiscographiesResult.total} artiste(s).`}
-                  {syncDiscographiesResult.reason === 'rate-limited' &&
-                    `Limite externe atteinte après ${syncDiscographiesResult.synced} artiste(s) synchronisé(s) sur ${syncDiscographiesResult.total} — réessayez dans ${formatWaitDuration(syncDiscographiesResult.retryAfterSeconds ?? 0)}. Les artistes déjà synchronisés sont conservés, relancer reprendra là où ça s'est arrêté.`}
-                </p>
+              {authError && <p className="error-text">Erreur : {authError}</p>}
+
+              {connected && (
+                <>
+                  <div className="settings-row settings-row-mt">
+                    <button className="btn-primary" onClick={onImport} disabled={importing}>
+                      {importing ? 'Import en cours (peut prendre plusieurs minutes)...' : 'Importer playlists + titres likés'}
+                    </button>
+                    <button onClick={onSync} disabled={syncing}>
+                      {syncing ? 'Synchronisation...' : 'Synchroniser (rapide)'}
+                    </button>
+                  </div>
+                  {importResult && (
+                    <ul className="small-text">
+                      <li>Playlists importées : {importResult.playlistsImported}</li>
+                      {importResult.playlistsSkipped.length > 0 && (
+                        <li>
+                          Playlists ignorées (inaccessibles via l'API, ex. playlists de marque) :{' '}
+                          {importResult.playlistsSkipped.map((p) => p.name).join(', ')}
+                        </li>
+                      )}
+                      <li>Titres dans la bibliothèque : {importResult.totalTracksInLibrary}</li>
+                    </ul>
+                  )}
+                  {importError && <p className="error-text">Erreur : {importError}</p>}
+                  {syncResult && (
+                    <ul className="small-text">
+                      <li>Playlists inchangées (ignorées, aucun appel réseau) : {syncResult.playlistsFastPathSkipped}</li>
+                      <li>Playlists resynchronisées : {syncResult.playlistsRefetched}</li>
+                      {syncResult.playlistsSkipped.length > 0 && (
+                        <li>
+                          Playlists ignorées (inaccessibles via l'API) :{' '}
+                          {syncResult.playlistsSkipped.map((p) => p.name).join(', ')}
+                        </li>
+                      )}
+                      <li>Nouveaux titres likés : {syncResult.likedTracksAdded}</li>
+                      {syncResult.likedTracksRemoved > 0 && (
+                        <li>Titres retirés des likés (conservés dans la bibliothèque) : {syncResult.likedTracksRemoved}</li>
+                      )}
+                      <li>Titres dans la bibliothèque : {syncResult.totalTracksInLibrary}</li>
+                    </ul>
+                  )}
+                  {syncError && <p className="error-text">Erreur : {syncError}</p>}
+                  <div className="settings-row settings-row-mt-sm">
+                    <button onClick={onReconcile} disabled={reconciling}>
+                      {reconciling ? 'Réconciliation...' : 'Réconciliation complète des titres likés'}
+                    </button>
+                  </div>
+                  {reconcileResult && (
+                    <p className="small-text">
+                      {reconcileResult.likedTracksAdded} ajout(s), {reconcileResult.likedTracksRemoved} retrait(s) détecté(s).
+                    </p>
+                  )}
+                  {reconcileError && <p className="error-text">Erreur : {reconcileError}</p>}
+                  <div className="settings-row settings-row-mt-sm">
+                    <button onClick={onSyncDiscographies} disabled={syncingDiscographies}>
+                      {syncingDiscographies ? 'Synchronisation...' : 'Synchroniser les discographies (Pages Artiste)'}
+                    </button>
+                  </div>
+                  <p className="small-text">
+                    Pré-charge la discographie de chaque artiste connu depuis externe, en une seule fois — évite qu'ouvrir
+                    une page Artiste jamais visitée déclenche un appel réseau à chaque clic (endpoint au quota serré).
+                  </p>
+                  {syncDiscographiesResult && (
+                    <p className="small-text">
+                      {syncDiscographiesResult.reason === 'already-running' && 'Une synchronisation est déjà en cours.'}
+                      {syncDiscographiesResult.reason === 'done' &&
+                        `Terminé : ${syncDiscographiesResult.synced} synchronisé(s), ${syncDiscographiesResult.skipped} déjà à jour ou ignoré(s), sur ${syncDiscographiesResult.total} artiste(s).`}
+                      {syncDiscographiesResult.reason === 'rate-limited' &&
+                        `Limite externe atteinte après ${syncDiscographiesResult.synced} artiste(s) synchronisé(s) sur ${syncDiscographiesResult.total} — réessayez dans ${formatWaitDuration(syncDiscographiesResult.retryAfterSeconds ?? 0)}. Les artistes déjà synchronisés sont conservés, relancer reprendra là où ça s'est arrêté.`}
+                    </p>
+                  )}
+                  {syncDiscographiesError && <p className="error-text">Erreur : {syncDiscographiesError}</p>}
+                </>
               )}
-              {syncDiscographiesError && <p className="error-text">Erreur : {syncDiscographiesError}</p>}
             </>
-          )}
+          ) : null}
         </div>
       </section>
 
@@ -462,10 +468,11 @@ export default function SettingsView(props: SettingsViewProps) {
         </div>
       </section>
 
-      <section className="settings-section">
-        <div className="settings-section-header">
-          <span className="settings-section-index">05</span>
-          <h2>Téléchargement de la bibliothèque</h2>
+      {spotifyEnabled && (
+        <section className="settings-section">
+          <div className="settings-section-header">
+            <span className="settings-section-index">05</span>
+            <h2>Téléchargement de la bibliothèque</h2>
         </div>
         <div className="card">
           {downloadStatus && (
@@ -562,7 +569,9 @@ export default function SettingsView(props: SettingsViewProps) {
           )}
         </div>
       </section>
+      )}
 
+      {spotifyEnabled && (
       <section className="settings-section">
         <div className="settings-section-header">
           <span className="settings-section-index">06</span>
@@ -593,6 +602,7 @@ export default function SettingsView(props: SettingsViewProps) {
           </select>
         </div>
       </section>
+      )}
 
       <section className="settings-section">
         <div className="settings-section-header">
@@ -709,10 +719,10 @@ export default function SettingsView(props: SettingsViewProps) {
             {plugins.map((p) => (
               <div key={p.id} className="settings-row" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
                 <div>
-                  <strong>{pluginLabel(p.id)}</strong>{' '}
+                  <strong>{pluginLabel(p)}</strong>{' '}
                   <span className="small-text">v{p.version}</span>
                   <br />
-                  <span className="small-text">{pluginDescription(p.id)}</span>
+                  <span className="small-text">{pluginDescription(p)}</span>
                 </div>
                 <div className="segmented" role="group" aria-label={`État du module ${p.id}`}>
                   <button
@@ -737,20 +747,10 @@ export default function SettingsView(props: SettingsViewProps) {
   )
 }
 
-function pluginLabel(id: string): string {
-  switch (id) {
-    case 'spotify':
-      return 'Spotify'
-    default:
-      return id
-  }
+function pluginLabel(p: { id: string; displayName: string | null }): string {
+  return p.displayName ?? (p.id.charAt(0).toUpperCase() + p.id.slice(1))
 }
 
-function pluginDescription(id: string): string {
-  switch (id) {
-    case 'spotify':
-      return 'Connexion à un compte Spotify, import de playlists et titres likés, téléchargement via spotDL.'
-    default:
-      return ''
-  }
+function pluginDescription(p: { id: string; description: string | null }): string {
+  return p.description ?? ''
 }

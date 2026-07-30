@@ -3,7 +3,7 @@ import { fetchWithTimeout, EXTERNAL_API_USER_AGENT, proprietarySourcesEnabled } 
 
 // Vérification croisée de la discographie affichée (module 12, extension) :
 // pour chaque album montré à l'utilisateur (quelle que soit sa source réelle
-// — noyau MusicBrainz ou plugin Spotify), recherche le même album sur iTunes
+// — noyau MusicBrainz ou plugin), recherche le même album sur iTunes
 // puis, en repli, Deezer — mêmes sources propriétaires que les portraits
 // (coreMetadata.ts), même réglage on/off (proprietarySourcesEnabled). Compare
 // année de sortie et nombre de titres ; ne compare jamais l'audio lui-même.
