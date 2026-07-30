@@ -541,6 +541,55 @@ ipcMain.handle('lyrics:save', async (_event, trackId: number, content: string) =
   }
 })
 
+// Module 15 — Gamification (15_GAMIFICATION.md). play_history est noyau : aucun
+// plugin ne peut y écrire, seule la lecture réelle via usePlayback.ts l'alimente.
+ipcMain.handle('playback:recordPlay', (_event, trackId: unknown, playDurationSeconds: unknown) => {
+  const tid = Number(trackId)
+  const dur = Number(playDurationSeconds)
+  if (!Number.isInteger(tid) || tid <= 0 || !Number.isInteger(dur) || dur < 0) return
+  getDb().prepare('INSERT INTO play_history (track_id, play_duration_seconds) VALUES (?, ?)').run(tid, dur)
+})
+
+// Lecture seule — dérivée UNIQUEMENT de play_history + tracks + l'activité .lrc
+// (tracks.lyrics_path). Aucun appel réseau, aucune notification, aucun minuteur.
+ipcMain.handle('playback:getStats', () => {
+  const db = getDb()
+  const fullListens = (
+    db
+      .prepare(
+        `SELECT COUNT(DISTINCT ph.track_id) AS count
+         FROM play_history ph
+         WHERE ph.play_duration_seconds >= 30`,
+      )
+      .get() as { count: number }
+  ).count
+  const totalPlays = (
+    db.prepare('SELECT COUNT(*) AS count FROM play_history').get() as { count: number }
+  ).count
+  const totalListeningSeconds = (
+    db
+      .prepare('SELECT COALESCE(SUM(play_duration_seconds), 0) AS total FROM play_history')
+      .get() as { total: number }
+  ).total
+  const distinctArtists = (
+    db
+      .prepare(
+        `SELECT COUNT(DISTINCT t.artist_id) AS count
+         FROM play_history ph
+         JOIN tracks t ON t.id = ph.track_id
+         WHERE ph.play_duration_seconds >= 30`,
+      )
+      .get() as { count: number }
+  ).count
+  const lrcEdited = (
+    db.prepare('SELECT COUNT(*) AS count FROM tracks WHERE lyrics_path IS NOT NULL').get() as { count: number }
+  ).count
+  const firstListenAt = (
+    db.prepare('SELECT MIN(played_at) AS first FROM play_history').get() as { first: string | null }
+  ).first
+  return { fullListens, totalPlays, totalListeningSeconds, distinctArtists, lrcEdited, firstListenAt }
+})
+
 // Suppression d'un titre depuis n'importe quelle liste (menu déroulant de
 // TrackMenu) : supprime le fichier audio/paroles s'il était téléchargé, et la
 // ligne SQL elle-même (cf. le commentaire de deleteTrack, tracks.ts).

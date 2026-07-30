@@ -48,6 +48,47 @@ export function usePlayback(currentTrack: PlayableTrack | null, resumeState: Res
   // deux fondus concurrents qui se marcheraient dessus (ex. duck() puis
   // unduck() appelés coup sur coup).
   const cancelFadeRef = useRef<(() => void) | null>(null)
+  // Module 15 — accumule les secondes réellement écoutées (timer 1s actif
+  // seulement quand isPlaying est true). Enregistré en fin de lecture
+  // (handleEnded, cleanup du titre) et jamais au simple clic play si le
+  // fichier échoue à charger (play() rejeté → isPlaying reste false).
+  const listenedSecondsRef = useRef(0)
+  const timerRef = useRef<ReturnType<typeof setInterval> | null>(null)
+
+  useEffect(() => {
+    if (isPlaying) {
+      timerRef.current = setInterval(() => {
+        listenedSecondsRef.current += 1
+      }, 1000)
+    } else {
+      if (timerRef.current) {
+        clearInterval(timerRef.current)
+        timerRef.current = null
+      }
+    }
+    return () => {
+      if (timerRef.current) {
+        clearInterval(timerRef.current)
+        timerRef.current = null
+      }
+    }
+  }, [isPlaying])
+
+  function recordPlayAtomique() {
+    if (!currentTrack) return
+    const secs = Math.round(listenedSecondsRef.current)
+    listenedSecondsRef.current = 0
+    if (secs <= 0) return
+    window.despote.recordPlay(currentTrack.id, secs)
+  }
+
+  // handleEnded : appelé quand l'élément <audio> émet 'ended', donc une
+  // lecture réelle terminée (pas un échec de chargement — celui-ci bloque
+  // isPlaying avant de démarrer la lecture).
+  function handleEnded() {
+    recordPlayAtomique()
+    setIsPlaying(false)
+  }
 
   // Anime audio.volume vers `target` sur FADE_MS — pas d'équivalent natif (Web
   // Animations API n'anime pas les propriétés des éléments média, seulement
@@ -113,6 +154,17 @@ export function usePlayback(currentTrack: PlayableTrack | null, resumeState: Res
       setCurrentTime(resumeState.timeSeconds)
     } else {
       audio.play().then(() => setIsPlaying(true)).catch(() => setIsPlaying(false))
+    }
+
+    // Module 15 — enregistre l'historique du titre qu'on quitte (cleanup de
+    // l'effet). La durée accumulée correspond à ce qui a été réellement écouté
+    // (timer 1s actif seulement quand isPlaying).
+    const quittingTrackId = currentTrack.id
+    return () => {
+      if (listenedSecondsRef.current > 0) {
+        window.despote.recordPlay(quittingTrackId, Math.round(listenedSecondsRef.current))
+        listenedSecondsRef.current = 0
+      }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentTrack?.id])
@@ -202,5 +254,6 @@ export function usePlayback(currentTrack: PlayableTrack | null, resumeState: Res
     handleLoadedMetadata: (e: React.SyntheticEvent<HTMLAudioElement>) => setDuration(e.currentTarget.duration),
     handlePlay: () => setIsPlaying(true),
     handlePause: () => setIsPlaying(false),
+    handleEnded,
   }
 }

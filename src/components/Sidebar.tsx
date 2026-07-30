@@ -1,4 +1,4 @@
-import { Heart, LayoutGrid, Mic2, Music, PanelLeftClose, PanelLeftOpen, Settings } from 'lucide-react'
+import { Heart, LayoutGrid, Mic2, Music, PanelLeftClose, PanelLeftOpen, Settings, Trophy } from 'lucide-react'
 
 // 'duplicates' : vue de gestion des doublons, atteinte depuis Réglages (pas
 // d'entrée de sidebar dédiée), mais reste un viewMode à part entière côté App.
@@ -15,6 +15,7 @@ export type ViewMode =
   | 'settings'
   | 'artist'
   | 'album'
+  | 'achievements'
 
 interface SidebarProps {
   viewMode: ViewMode
@@ -26,6 +27,7 @@ interface SidebarProps {
   onSelectPlaylistsGrid: () => void
   onSelectArtistsGrid: () => void
   onSelectSettings: () => void
+  onSelectAchievements: () => void
 }
 
 // Sidebar présentationnelle pilotée par le state `viewMode` d'App.tsx — pas de
@@ -43,6 +45,7 @@ export default function Sidebar({
   onSelectPlaylistsGrid,
   onSelectArtistsGrid,
   onSelectSettings,
+  onSelectAchievements,
 }: SidebarProps) {
   return (
     <nav className={`sidebar${collapsed ? ' collapsed' : ''}`}>
@@ -89,6 +92,13 @@ export default function Sidebar({
       </div>
 
       <div className="sidebar-section" style={{ marginTop: 'auto' }}>
+        <button
+          className={`sidebar-item${viewMode === 'achievements' ? ' active' : ''}`}
+          onClick={onSelectAchievements}
+          title="Succès"
+        >
+          <Trophy size={18} /> {!collapsed && 'Succès'}
+        </button>
         <button
           className={`sidebar-item${viewMode === 'settings' || viewMode === 'duplicates' ? ' active' : ''}`}
           onClick={onSelectSettings}

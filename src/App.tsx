@@ -10,6 +10,7 @@ import QueuePanel from './components/QueuePanel'
 import PlaylistsGrid from './components/PlaylistsGrid'
 import ArtistsGrid from './components/ArtistsGrid'
 import DuplicatesView from './components/DuplicatesView'
+import AchievementsView from './components/AchievementsView'
 import SettingsView from './views/SettingsView'
 import SourcesSection from './components/SourcesSection'
 import PlaylistView from './views/PlaylistView'
@@ -1517,6 +1518,7 @@ export default function App({ activeProfile, onSwitchProfile }: AppProps) {
         onSelectPlaylistsGrid={() => goToView('playlists-grid')}
         onSelectArtistsGrid={() => goToView('artists-grid')}
         onSelectSettings={() => goToView('settings')}
+        onSelectAchievements={() => goToView('achievements')}
       />
 
       <main className="main-content">
@@ -1849,6 +1851,8 @@ export default function App({ activeProfile, onSwitchProfile }: AppProps) {
                 onTogglePlugin={handleTogglePlugin}
               />
             )}
+
+            {viewMode === 'achievements' && <AchievementsView />}
           </>
         )}
       </main>
@@ -1915,6 +1919,7 @@ export default function App({ activeProfile, onSwitchProfile }: AppProps) {
         onTimeUpdate={playback.handleTimeUpdate}
         onLoadedMetadata={playback.handleLoadedMetadata}
         onEnded={() => {
+          playback.handleEnded()
           if (playback.repeatMode === 'one') {
             playback.seek(0)
             playback.audioRef.current?.play()

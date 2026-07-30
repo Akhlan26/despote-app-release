@@ -132,4 +132,8 @@ Termine par le rituel des 5 failles (§8 de DESPOTE_PHASE1.md).
 
 ## Journal des écarts
 
-*(vide — aucun code écrit pour cette phase)*
+- **30/07/2026** — Module 15 codé (migration v10 `play_history`, IPC `playback:recordPlay` + `playback:getStats`, composant `AchievementsView.tsx`, intégration `usePlayback.ts`, fusion `mergeTracks`). Écarts constatés :
+  1. `mergeTracks` est dans `electron/library/tracks.ts`, pas dans `electron/library/dedup.ts` (la tâche le cherchait dans `dedup.ts` — le fichier correct a été modifié).
+  2. Seuil `fullListens` fixé à 30 secondes (le doc §3 dit "à définir" sans trancher).
+  3. L'activité `.lrc` est dérivée de `tracks.lyrics_path IS NOT NULL` (pas de table `lrc_edit_activity` séparée). Le module 14 écrit `lyrics_path` dans `tracks` à la sauvegarde, donc le comptage est correct sans schéma supplémentaire.
+  4. Dark patterns respectés : zéro streak, zéro notification, zéro récompense aléatoire, zéro classement. La vue `AchievementsView` est une lecture SQL pure, aucun appel réseau, aucun minuteur en arrière-plan.

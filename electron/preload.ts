@@ -259,6 +259,21 @@ const despoteApi = {
     ipcRenderer.invoke('library:getTrackCover', trackId),
   deleteTrack: (trackId: number): Promise<void> => ipcRenderer.invoke('library:deleteTrack', trackId),
 
+  // Module 15 — Gamification. recordPlay : alimente play_history en fin de
+  // lecture réelle (piste terminée, changement de piste, ou pause prolongée).
+  // getPlaybackStats : lecture seule, dérivée UNIQUEMENT de play_history +
+  // tracks + l'activité .lrc — aucun appel réseau, aucune notification.
+  recordPlay: (trackId: number, playDurationSeconds: number): Promise<void> =>
+    ipcRenderer.invoke('playback:recordPlay', trackId, playDurationSeconds),
+  getPlaybackStats: (): Promise<{
+    fullListens: number
+    totalPlays: number
+    totalListeningSeconds: number
+    distinctArtists: number
+    lrcEdited: number
+    firstListenAt: string | null
+  }> => ipcRenderer.invoke('playback:getStats'),
+
   createPlaylist: (name: string): Promise<{ id: number }> => ipcRenderer.invoke('library:createPlaylist', name),
   renamePlaylist: (playlistId: number, name: string): Promise<void> =>
     ipcRenderer.invoke('library:renamePlaylist', playlistId, name),

@@ -369,6 +369,11 @@ export async function mergeTracks(keepId: number, dropId: number, fileAction: 't
        WHERE id = @keep`,
     ).run({ keep: keepId, drop: dropId })
 
+    // play_history : réassigner dropId → keepId (même règle que playlist_tracks/
+    // liked_tracks ci-dessus, doc 15_GAMIFICATION.md §7). Pas de suppression : un
+    // historique d'écoute légitime ne doit jamais disparaître à la fusion.
+    db.prepare('UPDATE play_history SET track_id = ? WHERE track_id = ?').run(keepId, dropId)
+
     // Même nettoyage plugin_spotify_download_queue que deleteTrack (pas de FK sur
     // spotify_track_id) avant de retirer la ligne : un job de téléchargement
     // encore en attente pour le titre absorbé n'a plus lieu d'être.
