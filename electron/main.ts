@@ -1164,8 +1164,8 @@ ipcMain.on('app:confirmQuit', () => {
 app.whenReady().then(async () => {
   // Associe les notifications Windows à l'icône de l'application dans le
   // centre de notifications (sans ça, les notifications apparaissent avec
-  // une icône générique).
-  app.setAppUserModelId('com.despotehifi.app')
+  // une icône générique). API Windows-only, no-op sur macOS/Linux.
+  if (process.platform === 'win32') app.setAppUserModelId('com.despotehifi.app')
 
   // Premier lancement après l'introduction du multi-profil : si une
   // despote.db à l'ancien emplacement fixe existe déjà, l'enregistre comme
