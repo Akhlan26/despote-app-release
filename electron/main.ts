@@ -197,7 +197,7 @@ function createWindow(): void {
     // build.win.icon dans package.json) sans rien à préciser ici — utile
     // seulement en dev, où l'app tourne via l'electron.exe générique
     // (icône Electron par défaut) plutôt que l'exe packagé.
-    icon: VITE_DEV_SERVER_URL ? path.join(__dirname, '../build/icon.png') : undefined,
+    icon: path.join(__dirname, '../build/icon.png'),
     webPreferences: {
       // Isolation obligatoire : le renderer ne partage jamais son contexte JS
       // avec le preload/main. Sans ça, une injection côté renderer (ex. via
@@ -1162,6 +1162,11 @@ ipcMain.on('app:confirmQuit', () => {
 })
 
 app.whenReady().then(async () => {
+  // Associe les notifications Windows à l'icône de l'application dans le
+  // centre de notifications (sans ça, les notifications apparaissent avec
+  // une icône générique).
+  app.setAppUserModelId('com.despotehifi.app')
+
   // Premier lancement après l'introduction du multi-profil : si une
   // despote.db à l'ancien emplacement fixe existe déjà, l'enregistre comme
   // profil "legacy" sans rien déplacer ni rechiffrer (cf. profileStore.ts).

@@ -326,6 +326,10 @@ a {
   white-space: nowrap;
 }
 
+.sidebar-logo-img {
+  flex-shrink: 0;
+}
+
 .sidebar-logo::after {
   content: '';
   display: block;
@@ -976,6 +980,11 @@ a {
   width: 100%;
 }
 
+.onboarding-logo {
+  display: block;
+  margin: 0 auto 1rem;
+}
+
 .onboarding-cancel {
   position: absolute;
   top: 1rem;
@@ -1021,6 +1030,11 @@ a {
   position: relative;
   max-width: 40rem;
   width: 100%;
+}
+
+.profile-picker-logo {
+  display: block;
+  margin: 0 auto 0.75rem;
 }
 
 .profile-picker-centered {

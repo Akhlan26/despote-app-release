@@ -1,6 +1,7 @@
 import fs from 'node:fs/promises'
+import fsSync from 'node:fs'
 import path from 'node:path'
-import { Notification } from 'electron'
+import { app, nativeImage, Notification } from 'electron'
 import type Database from 'better-sqlite3-multiple-ciphers'
 import { getDb } from '../db/connection'
 import { getActiveProfile } from '../profiles/activeProfile'
@@ -205,9 +206,11 @@ export async function maybeAutoBackup(): Promise<void> {
   // native (déjà dans Electron, zéro dépendance) puisqu'aucune UI n'est
   // forcément ouverte au moment de cet échec.
   if (!result.success && Notification.isSupported()) {
+    const iconPath = path.join(app.getAppPath(), '..', 'build', 'icon.png')
     new Notification({
       title: 'Sauvegarde Déspote Hi-Fi échouée',
       body: result.error ?? 'La sauvegarde automatique a échoué.',
+      icon: fsSync.existsSync(iconPath) ? nativeImage.createFromPath(iconPath) : undefined,
     }).show()
   }
 }

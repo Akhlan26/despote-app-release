@@ -118,6 +118,7 @@ export default function OnboardingWizard({ onComplete, onCancel }: OnboardingWiz
         {screen === 1 && (
           <>
             {/* SCREENSHOT: écran de bienvenue */}
+            <img src="/icons/icon.png" alt="" className="onboarding-logo" width={64} height={64} />
             <h2>Bienvenue dans Déspote Hi-Fi</h2>
             <p className="small-text">
               Choisissez comment remplir votre bibliothèque — vous pourrez changer d'avis plus tard

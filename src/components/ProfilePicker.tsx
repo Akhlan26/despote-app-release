@@ -251,6 +251,7 @@ function GridScreen({
 }) {
   return (
     <>
+      <img src="/icons/icon.png" alt="" className="profile-picker-logo" width={48} height={48} />
       <h2>Qui utilise Déspote Hi-Fi ?</h2>
       <p className="small-text">Chaque profil a sa propre bibliothèque, son propre compte externe.</p>
 
